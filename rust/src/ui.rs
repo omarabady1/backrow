@@ -79,6 +79,7 @@ pub struct Ui {
     engine: Option<Engine>,
     video: Option<Video>,
     mpv: Option<Mpv>,
+    waker: Option<Waker>,
     /// Why nothing can play here.
     broken: Option<String>,
     s: Snapshot,
@@ -115,6 +116,7 @@ impl Ui {
             engine: None,
             video: None,
             mpv: None,
+            waker: None,
             broken: None,
             s: Snapshot::default(),
             name: TextEdit::new(launch.name),
@@ -174,6 +176,7 @@ impl Ui {
 }
 
 pub fn setup(ui: &mut Ui, waker: Waker) {
+    ui.waker = Some(waker.clone());
     match crate::start(waker) {
         Ok((mpv, video, engine)) => {
             (ui.mpv, ui.video, ui.engine) = (Some(mpv), Some(video), Some(engine));
@@ -210,6 +213,13 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
     let before = std::mem::replace(&mut ui.s, engine.snapshot());
     if let Some(video) = &mut ui.video {
         video.attach(ui.s.swapchain);
+        if ui.s.title.is_some()
+            && video.layer_missing()
+            && let (Some(mpv), Some(waker)) = (&ui.mpv, &ui.waker)
+            && let Err(e) = video.replace_layer(mpv, waker.clone(), ui.size)
+        {
+            ui.broken = Some(e);
+        }
     }
     let newest = |s: &Snapshot| s.room.as_ref().and_then(|r| r.chat.last()).map(|m| m.id);
     let heard = newest(&ui.s);

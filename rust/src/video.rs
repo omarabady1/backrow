@@ -2,13 +2,22 @@
 //!
 //! On Windows mpv draws into its own Direct3D swap chain (video, subtitles and HDR included) and
 //! the window shows that chain in a layer beneath Rune's: nothing is copied. Anywhere else, or if
-//! that isn't available, mpv draws into memory and Rune uploads each frame.
+//! that isn't available, mpv draws into memory and Rune uploads each frame. Without a real
+//! graphics card (a virtual machine, say) Rune draws its window on the processor and never makes
+//! the layer, which only shows once the window is up: `replace_layer` changes over then.
 
 use crate::mpv::Mpv;
 use rune::native_surface::{ByteFrame, Format, PlaneRecycler, StridedByteFrame};
 use rune::{ColorInfo, El, NativeSurface, SurfaceFit, Waker};
 use std::ffi::c_void;
 use std::sync::{Arc, Condvar, Mutex};
+#[cfg(windows)]
+use std::time::Duration;
+
+/// How long the layer may take to appear. It comes with Rune's change from drawing on the processor
+/// to the graphics card, shortly after the window opens.
+#[cfg(windows)]
+const LAYER_WAIT: Duration = Duration::from_secs(3);
 
 pub type Options = Vec<(String, String)>;
 
@@ -18,6 +27,9 @@ fn options(pairs: &[(&str, &str)]) -> Options {
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect()
 }
+
+/// What mpv needs to draw into memory.
+const SOFTWARE: [(&str, &str); 2] = [("vo", "libmpv"), ("hwdec", "auto-copy-safe")];
 
 /// How the picture gets to the window.
 pub enum Video {
@@ -29,10 +41,7 @@ pub enum Video {
 impl Video {
     /// The ways to show video on this PC, best first, each with the options mpv needs for it.
     pub fn candidates() -> Vec<(bool, Options)> {
-        let software = (
-            false,
-            options(&[("vo", "libmpv"), ("hwdec", "auto-copy-safe")]),
-        );
+        let software = (false, options(&SOFTWARE));
         let forced = std::env::var("BACKROW_VIDEO").is_ok_and(|v| v == "software");
         if cfg!(windows) && !forced {
             let layer = options(&[
@@ -97,6 +106,33 @@ impl Video {
                 let _ = swapchain;
             }
         }
+    }
+
+    /// Whether the window is showing a movie through a layer it still hasn't got, after long enough
+    /// to be sure it won't. Called on the UI thread, while a movie is on screen.
+    pub fn layer_missing(&mut self) -> bool {
+        match self {
+            #[cfg(windows)]
+            Video::Layer(layer) => layer.missing_for() > LAYER_WAIT,
+            Video::Software(_) => false,
+        }
+    }
+
+    /// Changes over to drawing in memory. The movie, its place and the room carry on.
+    pub fn replace_layer(
+        &mut self,
+        mpv: &Mpv,
+        waker: Waker,
+        (width, height): (u32, u32),
+    ) -> Result<(), String> {
+        // mpv only takes `vo=libmpv` once there's a renderer for it.
+        let software = Video::Software(Software::new(mpv, waker)?);
+        for (name, value) in SOFTWARE {
+            mpv.set(name, value)?;
+        }
+        software.resize(mpv, width, height);
+        *self = software;
+        Ok(())
     }
 
     pub fn describe(&self) -> &'static str {
@@ -224,12 +260,15 @@ impl Drop for Software {
 mod layer {
     use rune::NativeView;
     use std::ffi::c_void;
+    use std::time::{Duration, Instant};
 
     /// The layer beneath Rune's own, which shows mpv's swap chain.
     pub struct Layer {
         pub view: NativeView,
         /// Which layer (Rune makes a new one if the graphics card resets) shows which chain.
         shown: (u64, i64),
+        /// Since when a movie has been waiting for the layer.
+        missing: Option<Instant>,
     }
 
     impl Default for Layer {
@@ -237,6 +276,7 @@ mod layer {
             Layer {
                 view: NativeView::new(),
                 shown: (0, 0),
+                missing: None,
             }
         }
     }
@@ -262,6 +302,14 @@ mod layer {
     const DEVICE_COMMIT: usize = 3;
 
     impl Layer {
+        pub fn missing_for(&mut self) -> Duration {
+            if self.view.dcomp_generation() != 0 {
+                self.missing = None;
+                return Duration::ZERO;
+            }
+            self.missing.get_or_insert_with(Instant::now).elapsed()
+        }
+
         pub fn attach(&mut self, swapchain: i64) {
             let wanted = (self.view.dcomp_generation(), swapchain);
             if wanted == self.shown || wanted.0 == 0 {

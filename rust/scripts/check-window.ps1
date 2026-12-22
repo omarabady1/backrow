@@ -4,6 +4,8 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 New-Item -ItemType Directory -Force $Pictures | Out-Null
 
+Add-Type -Name Window -Namespace Check -MemberDefinition '[DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr w, int x, int y, int width, int height, bool repaint);'
+
 function Picture($name) {
   $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
   $bitmap = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
@@ -24,7 +26,11 @@ function Try-Player($name, $video) {
   $env:BACKROW_VIDEO = $video
   $clip = Resolve-Path "$PSScriptRoot\..\testdata\clip.mkv"
   $app = Start-Process $Player -ArgumentList "`"$clip`"" -PassThru -RedirectStandardError "$Pictures\$name.log" -RedirectStandardOutput "$Pictures\$name.out"
-  Start-Sleep 8
+  Start-Sleep 4
+  # The whole window has to fit on the machine's small screen. It also tries a resize.
+  $app.Refresh()
+  [Check.Window]::MoveWindow($app.MainWindowHandle, 0, 0, 1000, 700, $true) | Out-Null
+  Start-Sleep 6
   Picture "$name-paused"
   (New-Object -ComObject WScript.Shell).AppActivate($app.Id) | Out-Null
   Start-Sleep 1
@@ -34,8 +40,14 @@ function Try-Player($name, $video) {
   if ($app.HasExited) { throw "The player closed by itself ($name), code $($app.ExitCode)" }
   $app.CloseMainWindow() | Out-Null
   if (-not $app.WaitForExit(8000)) { $app.Kill(); throw "The player didn't close ($name)" }
-  Get-Content "$Pictures\$name.log" | Select-String 'vo/|d3d11|hwdec|rune|error|Couldn' | Select-Object -First 60 | ForEach-Object { Write-Host "$name $_" }
+  Get-Content "$Pictures\$name.log" | Select-String '^rune|error|fail|Couldn|reconfig|backrow' | Select-Object -First 25 | ForEach-Object { Write-Host "$name $_" }
 }
 
+# GitHub's machines have no graphics card. "no-card" is what such a PC gets; "layer" makes Rune
+# and mpv use Windows' stand-in for one, so that what other PCs get is tried too.
+Try-Player "no-card" ""
+$env:RUNE_CPU_FIRST = "0"
+$env:WGPU_DX12_PRESENTATION_SYSTEM = "visual"
 Try-Player "layer" ""
+Remove-Item Env:RUNE_CPU_FIRST, Env:WGPU_DX12_PRESENTATION_SYSTEM
 Try-Player "software" "software"
