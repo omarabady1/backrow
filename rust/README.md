@@ -51,5 +51,6 @@ The GitHub check "Rust player" builds it on Windows, opens it on `testdata/clip.
 player and pictures of it.
 
 For testing: `backrow-player [movie] [--room] [--join LINK] [--name NAME]`. `BACKROW_SERVER` picks
-another room server, `BACKROW_VIDEO=software` skips the graphics card layer, `BACKROW_MPV` sets mpv
+another room server, `BACKROW_VIDEO=software` skips the graphics card layer
+(`layer` insists on it), `BACKROW_MPV` sets mpv
 options (`ao=null,mute=yes`), and `BACKROW_LOG=1` prints mpv's log.

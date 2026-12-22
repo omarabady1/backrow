@@ -113,7 +113,10 @@ impl Video {
     pub fn layer_missing(&mut self) -> bool {
         match self {
             #[cfg(windows)]
-            Video::Layer(layer) => layer.missing_for() > LAYER_WAIT,
+            Video::Layer(layer) => {
+                layer.missing_for() > LAYER_WAIT
+                    && std::env::var("BACKROW_VIDEO").as_deref() != Ok("layer")
+            }
             Video::Software(_) => false,
         }
     }
@@ -306,7 +309,11 @@ mod layer {
     impl Layer {
         pub fn missing_for(&mut self) -> Duration {
             if self.view.dcomp_generation() != 0 {
-                self.missing = None;
+                if let Some(since) = self.missing.take()
+                    && std::env::var_os("BACKROW_LOG").is_some()
+                {
+                    eprintln!("backrow: the layer took {:?}", since.elapsed());
+                }
                 return Duration::ZERO;
             }
             self.missing.get_or_insert_with(Instant::now).elapsed()
@@ -332,6 +339,9 @@ mod layer {
             };
             if done {
                 self.shown = wanted;
+                if std::env::var_os("BACKROW_LOG").is_some() {
+                    eprintln!("backrow: mpv's swap chain {swapchain:#x} is in the window");
+                }
             }
         }
     }
