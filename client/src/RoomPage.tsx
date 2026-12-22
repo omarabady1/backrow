@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import {
   MAX_CHAT_LENGTH,
   MAX_SUBTITLE_OFFSET_SEC,
@@ -357,73 +357,75 @@ function Room({
   });
 
   // Keyboard shortcuts, while nobody is typing and no dialog is open.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
-      const el = e.target as HTMLElement;
-      if (el instanceof HTMLTextAreaElement || el.isContentEditable) return;
-      const onRange = el instanceof HTMLInputElement && el.type === "range";
-      if (el instanceof HTMLInputElement && !onRange) return;
-      const arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
-      if (onRange && arrows.includes(e.code)) return;
-      const act = (fn: () => void) => {
-        e.preventDefault();
-        fn();
-      };
-      switch (e.code) {
-        case "Space":
-        case "KeyK":
-          if (enabled) act(togglePlay);
-          break;
-        case "ArrowLeft":
-        case "KeyJ":
-          if (enabled) act(() => skip(-SKIP_SEC));
-          break;
-        case "ArrowRight":
-        case "KeyL":
-          if (enabled) act(() => skip(SKIP_SEC));
-          break;
-        case "ArrowUp":
-        case "ArrowDown":
-          act(() => {
-            const v = changeVolume((sound.muted ? 0 : sound.volume) + (e.code === "ArrowUp" ? VOLUME_STEP : -VOLUME_STEP));
-            flash(v === 0 ? "Muted" : `Volume ${Math.round(v * 100)}%`);
-          });
-          break;
-        case "KeyM":
-          act(() => {
-            toggleMute();
-            flash(sound.muted ? `Volume ${Math.round((sound.volume || 0.5) * 100)}%` : "Muted");
-          });
-          break;
-        case "KeyF":
-          act(toggleFullscreen);
-          break;
-        case "KeyC":
-          if (!target) break;
-          act(() => {
-            if (subs.choice.kind !== "off") {
-              choose({ kind: "off" });
-              flash("Subtitles off");
-            } else if (subs.last) {
-              choose(subs.last);
-              flash(`Subtitles: ${choiceLabel(subs.last, target.embedded)}`);
-            } else setMenuOpen(true);
-          });
-          break;
-        case "BracketLeft":
-        case "BracketRight":
-          if (subs.choice.kind === "off") break;
-          act(() => {
-            const sec = shiftSubtitles(subs.offsetSec + (e.code === "BracketRight" ? OFFSET_STEP_SEC : -OFFSET_STEP_SEC));
-            flash(`Subtitles ${formatOffset(sec).toLowerCase()}`);
-          });
-          break;
-      }
+  const onKey = useEffectEvent((e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
+    const el = e.target as HTMLElement;
+    if (el instanceof HTMLTextAreaElement || el.isContentEditable) return;
+    const onRange = el instanceof HTMLInputElement && el.type === "range";
+    if (el instanceof HTMLInputElement && !onRange) return;
+    const arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+    if (onRange && arrows.includes(e.code)) return;
+    const act = (fn: () => void) => {
+      e.preventDefault();
+      fn();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    switch (e.code) {
+      case "Space":
+      case "KeyK":
+        if (enabled) act(togglePlay);
+        break;
+      case "ArrowLeft":
+      case "KeyJ":
+        if (enabled) act(() => skip(-SKIP_SEC));
+        break;
+      case "ArrowRight":
+      case "KeyL":
+        if (enabled) act(() => skip(SKIP_SEC));
+        break;
+      case "ArrowUp":
+      case "ArrowDown":
+        act(() => {
+          const v = changeVolume((sound.muted ? 0 : sound.volume) + (e.code === "ArrowUp" ? VOLUME_STEP : -VOLUME_STEP));
+          flash(v === 0 ? "Muted" : `Volume ${Math.round(v * 100)}%`);
+        });
+        break;
+      case "KeyM":
+        act(() => {
+          toggleMute();
+          flash(sound.muted ? `Volume ${Math.round((sound.volume || 0.5) * 100)}%` : "Muted");
+        });
+        break;
+      case "KeyF":
+        act(toggleFullscreen);
+        break;
+      case "KeyC":
+        if (!target) break;
+        act(() => {
+          if (subs.choice.kind !== "off") {
+            choose({ kind: "off" });
+            flash("Subtitles off");
+          } else if (subs.last) {
+            choose(subs.last);
+            flash(`Subtitles: ${choiceLabel(subs.last, target.embedded)}`);
+          } else setMenuOpen(true);
+        });
+        break;
+      case "BracketLeft":
+      case "BracketRight":
+        if (subs.choice.kind === "off") break;
+        act(() => {
+          const sec = shiftSubtitles(subs.offsetSec + (e.code === "BracketRight" ? OFFSET_STEP_SEC : -OFFSET_STEP_SEC));
+          flash(`Subtitles ${formatOffset(sec).toLowerCase()}`);
+        });
+        break;
+    }
   });
+  // Added once: swapped on every render, the listener would miss the key press that brings hidden controls back.
+  useEffect(() => {
+    const listener = (e: KeyboardEvent) => onKey(e);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
 
   // Back steps out of whatever is open, one thing at a time, and only then asks about leaving.
   const leaveSheet = useRef<HTMLDialogElement>(null);
