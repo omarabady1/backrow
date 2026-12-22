@@ -126,6 +126,12 @@ export const Icon = {
       <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" />
     </svg>
   ),
+  episodes: (
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 6h16M4 12h8M4 18h8" />
+      <path d="M16 11.5v7l5-3.5z" />
+    </svg>
+  ),
   minus: (
     <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M6 12h12" />

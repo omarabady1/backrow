@@ -18,6 +18,9 @@ import { useSeekFeedback } from "./useSeekFeedback";
 import { useMovieCopy, type CopyState } from "./useMovieCopy";
 import { CopyCard } from "./CopyCard";
 import { HostTools } from "./HostTools";
+import { EpisodePanel } from "./EpisodePanel";
+import { episodeCode, playingShow } from "./playing";
+import { SourceSheet, type Watch } from "./SourceSheet";
 import { ChatLog } from "./ChatLog";
 import { useBackButton } from "./backButton";
 import { useSessionRecorder, useStartAgain } from "./sessions";
@@ -57,7 +60,7 @@ const FLOAT_OUT_MS = 350;
 
 /** Clicks on buttons, links or forms over the picture aren't clicks on the picture. */
 function onScreenControl(target: EventTarget): boolean {
-  return Boolean((target as Element).closest("button, input, a, form, label, .subs-menu"));
+  return Boolean((target as Element).closest("button, input, a, form, label, .subs-menu, .episodes-panel"));
 }
 
 const CLOSED: Record<CloseReason, { title: string; text: string }> = {
@@ -246,6 +249,11 @@ function Room({
   // The chat drawer over the player, for writing while the movie fills the screen.
   const [chatOpen, setChatOpen] = useState(false);
   const closeChat = useCallback(() => setChatOpen(false), []);
+  // The show this episode is from, for the host to play its other episodes.
+  const show = useMemo(() => (source && room.isHost && backrow ? playingShow(source) : null), [source, room.isHost]);
+  const [episodesOpen, setEpisodesOpen] = useState(false);
+  const closeEpisodes = useCallback(() => setEpisodesOpen(false), []);
+  const [nextUp, setNextUp] = useState<Watch | null>(null);
   const search = useSubtitleSearch(target, menuOpen);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const clickTimer = useRef<number | undefined>(undefined);
@@ -264,7 +272,7 @@ function Room({
       if (!onControls) timer = window.setTimeout(() => setIdle(true), IDLE_MS);
     };
     const onOver = (e: PointerEvent) => {
-      onControls = Boolean((e.target as Element).closest(".deck, .subs-menu, .chat-drawer"));
+      onControls = Boolean((e.target as Element).closest(".deck, .subs-menu, .chat-drawer, .episodes-panel"));
       wake();
     };
     const onLeave = () => {
@@ -449,6 +457,7 @@ function Room({
     const sheet = document.querySelector<HTMLDialogElement>("dialog[open]");
     if (sheet) return sheet.close();
     if (menuOpen) return setMenuOpen(false);
+    if (episodesOpen) return setEpisodesOpen(false);
     if (chatOpen) return setChatOpen(false);
     if (document.fullscreenElement) return void document.exitFullscreen();
     leaveSheet.current?.showModal();
@@ -517,7 +526,7 @@ function Room({
 
       <main className="stage">
         <section
-          className={["player", idle && playing && !menuOpen && !chatOpen && "idle", chatOpen && "chatting"].filter(Boolean).join(" ")}
+          className={["player", idle && playing && !menuOpen && !chatOpen && !episodesOpen && "idle", chatOpen && "chatting"].filter(Boolean).join(" ")}
           ref={playerRef}
           aria-label="Player"
           onDragOver={(e) => {
@@ -590,6 +599,16 @@ function Room({
               onClose={closeMenu}
             />
           )}
+          {episodesOpen && show && (
+            <EpisodePanel
+              show={show}
+              onPlay={(e) => {
+                setEpisodesOpen(false);
+                setNextUp({ type: show.type, id: e.id, title: `${show.name} ${episodeCode(e)}`, show: { id: show.id, name: show.name } });
+              }}
+              onClose={closeEpisodes}
+            />
+          )}
           <Chat
             client={client}
             messages={room.chat}
@@ -613,6 +632,15 @@ function Room({
             onToggleMute={toggleMute}
             subtitlesOn={subs.choice.kind !== "off"}
             menuOpen={menuOpen}
+            episodesOpen={episodesOpen}
+            onToggleEpisodes={
+              show &&
+              (() => {
+                setChatOpen(false);
+                setMenuOpen(false);
+                setEpisodesOpen((open) => !open);
+              })
+            }
             onToggleMenu={() => {
               setChatOpen(false);
               setMenuOpen((open) => !open);
@@ -653,8 +681,8 @@ function Room({
         <h2 id="leave-title">Leave the party?</h2>
         <p className="lede">
           {room.isHost
-            ? "The party stays open for a week after everyone goes, and you can come back to it from Home. To close it for everyone, end it in Host tools."
-            : "Everyone else keeps watching. You can rejoin from Home while the party is open."}
+            ? "The party stays open for a week after everyone goes, and you can come back to it from Join party. To close it for everyone, end it in Host tools."
+            : "Everyone else keeps watching. You can rejoin from Join party while the party is open."}
         </p>
         <div className="actions">
           <button className="btn btn-pri" disabled={leaving} onClick={() => void leave()}>
@@ -665,6 +693,19 @@ function Room({
           </button>
         </div>
       </dialog>
+
+      {nextUp && (
+        <SourceSheet
+          watch={nextUp}
+          like={show?.from}
+          inUse={source?.kind === "torrent" ? source.infoHash : null}
+          onPlay={(next) => {
+            client.send({ type: "setSource", source: next, rightsConfirmed: true });
+            setNextUp(null);
+          }}
+          onClose={() => setNextUp(null)}
+        />
+      )}
 
       {room.isHost && (
         <dialog className="sheet" ref={hostSheet} aria-labelledby="host-title">
@@ -895,6 +936,8 @@ function Controls({
   subtitlesOn,
   menuOpen,
   onToggleMenu,
+  episodesOpen,
+  onToggleEpisodes,
   chatOpen,
   onToggleChat,
   onFullscreen,
@@ -916,6 +959,9 @@ function Controls({
   subtitlesOn: boolean;
   menuOpen: boolean;
   onToggleMenu: () => void;
+  episodesOpen: boolean;
+  /** Null when this isn't an episode the host picked from a show. */
+  onToggleEpisodes: (() => void) | null;
   chatOpen: boolean;
   onToggleChat: () => void;
   onFullscreen: () => void;
@@ -1033,6 +1079,19 @@ function Controls({
             "Nothing loaded yet"
           )}
         </p>
+        {onToggleEpisodes && (
+          <button
+            className="icon-btn toggle"
+            data-episodes-toggle
+            aria-label="Episodes"
+            aria-expanded={episodesOpen}
+            aria-haspopup="dialog"
+            title="Episodes"
+            onClick={onToggleEpisodes}
+          >
+            {Icon.episodes}
+          </button>
+        )}
         <button
           className={`icon-btn cc ${subtitlesOn ? "on" : ""}`}
           data-subtitle-toggle

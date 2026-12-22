@@ -6,6 +6,7 @@ import { categoryRows, kindName, rowTitle, type Category } from "./catalog";
 import { api } from "./desktop";
 import { LibraryView } from "./LibraryView";
 import { PartySheet } from "./PartySheet";
+import { returnTo, savedPlace, savePlace, type Place, type View } from "./place";
 import { message } from "./subtitles";
 import { TitlePage } from "./TitlePage";
 import { Icon, Mark } from "./ui";
@@ -24,16 +25,20 @@ const CATEGORIES: { id: Category; name: string; none: string }[] = [
 
 /**
  * The app's main screen. Finding a movie or show: rows of posters from the installed addons, and search. A title opens
- * over this page, so closing it comes back to the same spot.
+ * over this page, so closing it comes back to the same spot, and so does leaving a party.
  */
 export function BrowsePage() {
+  // Where the person was before a party. It counts until they move on.
+  const [place, setPlace] = useState(savedPlace);
+  const [openTop, setOpenTop] = useState(place?.openTop ?? 0);
   const [lists, setLists] = useState<{ rows: CatalogRow[]; failed: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<TitleCard | null>(null);
+  const [open, setOpen] = useState<TitleCard | null>(place?.open ?? null);
   const [managing, setManaging] = useState(false);
   const [joining, setJoining] = useState(false);
-  const [view, setView] = useState<Category | "library">("home");
-  const [input, setInput] = useState("");
+  const [view, setView] = useState<View>(place?.view ?? "home");
+  const [input, setInput] = useState(place?.search ?? "");
+  const featured = useRef<Place["featured"]>(null);
   const { query, results, searchError } = useSearch(input);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -50,8 +55,18 @@ export function BrowsePage() {
   }, []);
   useEffect(load, [load]);
 
-  const show = (next: Category | "library") => {
+  // The page is full once the lists are in; until then there's nowhere to scroll to.
+  const loaded = lists !== null;
+  useEffect(() => (place && loaded ? returnTo(place) : undefined), [place, loaded]);
+  useEffect(() => {
+    const note = () => savePlace({ view, search: input, open, featured: featured.current });
+    window.addEventListener("pagehide", note);
+    return () => window.removeEventListener("pagehide", note);
+  }, [view, input, open]);
+
+  const show = (next: View) => {
     setInput("");
+    if (next !== view) setPlace(null);
     setView(next);
     window.scrollTo(0, 0);
   };
@@ -129,9 +144,17 @@ export function BrowsePage() {
           <LibraryView />
         ) : (
           <>
-            {rows[0] && <Featured key={rowKey(rows[0])} row={rows[0]} onOpen={setOpen} />}
+            {rows[0] && (
+              <Featured
+                key={rowKey(rows[0])}
+                row={rows[0]}
+                kept={place?.featured?.key === rowKey(rows[0]) ? place.featured.card : null}
+                shownRef={featured}
+                onOpen={setOpen}
+              />
+            )}
             {rows.map((row) => (
-              <Row key={rowKey(row)} row={row} showAddon={severalAddons} onOpen={setOpen} />
+              <Row key={rowKey(row)} row={row} left={place?.strips[rowKey(row)] ?? 0} showAddon={severalAddons} onOpen={setOpen} />
             ))}
             {lists && lists.failed.length > 0 && (
               <div className="browse-note" role="status">
@@ -161,7 +184,17 @@ export function BrowsePage() {
         )}
       </main>
 
-      {open && <TitlePage key={`${open.type}|${open.id}`} card={open} onClose={() => setOpen(null)} />}
+      {open && (
+        <TitlePage
+          key={`${open.type}|${open.id}`}
+          card={open}
+          top={openTop}
+          onClose={() => {
+            setOpenTop(0);
+            setOpen(null);
+          }}
+        />
+      )}
       {managing && <AddonsSheet onChange={load} onClose={() => setManaging(false)} />}
       {joining && <PartySheet onClose={() => setJoining(false)} />}
     </div>
@@ -252,9 +285,24 @@ function SearchView({
 }
 
 /** One title from the first list, large, with its backdrop. */
-function Featured({ row, onOpen }: { row: CatalogRow; onOpen: (card: TitleCard) => void }) {
-  const [card, setCard] = useState<TitleCard | null>(null);
+function Featured({
+  row,
+  kept,
+  shownRef,
+  onOpen,
+}: {
+  row: CatalogRow;
+  /** The one from before a party, to come back to. */
+  kept: TitleCard | null;
+  shownRef: { current: Place["featured"] };
+  onOpen: (card: TitleCard) => void;
+}) {
+  const [card, setCard] = useState(kept);
   useEffect(() => {
+    if (card) shownRef.current = { key: rowKey(row), card };
+  }, [card, row, shownRef]);
+  useEffect(() => {
+    if (kept) return;
     let live = true;
     api()
       .catalogPage(row, 0)
@@ -268,7 +316,7 @@ function Featured({ row, onOpen }: { row: CatalogRow; onOpen: (card: TitleCard) 
     return () => {
       live = false;
     };
-  }, [row]);
+  }, [row, kept]);
   if (!card) return null;
   return (
     <section className="featured">
@@ -299,7 +347,18 @@ export function TitleName({ card, level: Heading }: { card: TitleCard; level: "h
 }
 
 /** A row of posters. It loads when it nears the screen, and brings more as it's scrolled. */
-function Row({ row, showAddon, onOpen }: { row: CatalogRow; showAddon: boolean; onOpen: (card: TitleCard) => void }) {
+function Row({
+  row,
+  left,
+  showAddon,
+  onOpen,
+}: {
+  row: CatalogRow;
+  /** How far along to begin, coming back to it. */
+  left: number;
+  showAddon: boolean;
+  onOpen: (card: TitleCard) => void;
+}) {
   const [titles, setTitles] = useState<TitleCard[]>([]);
   const [next, setNext] = useState<number | null>(0);
   const [failed, setFailed] = useState(false);
@@ -328,6 +387,9 @@ function Row({ row, showAddon, onOpen }: { row: CatalogRow; showAddon: boolean; 
 
   // The first page as the row nears the screen, later ones as the end of the strip nears its edge.
   const started = titles.length > 0;
+  useEffect(() => {
+    if (started && left > 0) strip.current?.scrollTo({ left, behavior: "instant" });
+  }, [started, left]);
   useEffect(() => {
     const target = started ? end.current : shelf.current;
     if (!target || failed || next === null) return;
@@ -358,7 +420,7 @@ function Row({ row, showAddon, onOpen }: { row: CatalogRow; showAddon: boolean; 
           </button>
         </div>
       </div>
-      <ul className="poster-strip" ref={strip}>
+      <ul className="poster-strip" ref={strip} data-row={rowKey(row)}>
         {titles.map((card) => (
           <li key={`${card.type}|${card.id}`}>
             <Poster card={card} onOpen={onOpen} />

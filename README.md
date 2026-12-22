@@ -56,7 +56,8 @@ open to other programs). The window reaches the app only through `window.backrow
   network (`safe-fetch.ts`), and keeps answers and posters in `%APPDATA%\BackRow\cache`.
 - **Video from addons.** An addon that supplies video offers sources for a movie or episode: direct
   links and torrents. The person picks one and confirms the rights, and it opens in a new room, so
-  watching alone and starting a party are the same thing. BackRow comes with no such addon. Every
+  watching alone and starting a party are the same thing. During a show the host can switch season
+  and episode from the player, in the same room; which show a room is playing is kept on their PC only. BackRow comes with no such addon. Every
   app reads a direct link itself (`link-files.ts`), so MKV and DTS play and a dropped connection
   resumes. HLS and DASH streams, and links that need special headers, aren't supported.
 - **Player shortcuts.** Space or K play/pause, ← → (J L) jump 10 s, for everyone. Just for you:

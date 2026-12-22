@@ -177,6 +177,19 @@ a.btn { text-decoration: none; color: var(--text); }
 .chat-float.out { animation: float-out 0.35s cubic-bezier(0.55, 0, 0.75, 0.2) forwards; }
 @keyframes float-in { from { opacity: 0; transform: translateX(calc(100% + 24px)); } }
 @keyframes float-out { to { opacity: 0; transform: translateX(calc(100% + 24px)); } }
+.episodes-panel { position: absolute; right: 16px; top: 16px; bottom: 124px; z-index: 5; width: min(440px, calc(100% - 32px)); display: flex; flex-direction: column; gap: 8px; padding: 16px; background: #1a1a1a; border-radius: 18px; box-shadow: 0 20px 56px rgba(0, 0, 0, 0.6); animation: rise 0.2s var(--ease); } /* taste-skill-ignore: app control outline or a floating dialog */
+.episodes-panel:focus { outline: none; }
+.episodes-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -4px -6px 0 0; }
+.episodes-panel-head b { font-size: var(--fs-section); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.episodes-panel > .note { color: var(--muted); }
+.episodes-panel .episodes { flex: 1; min-height: 0; margin: 0; display: flex; flex-direction: column; }
+.episodes-panel .episodes-head { justify-content: space-between; margin-bottom: 8px; }
+.episodes-panel .episodes h2 { font-size: var(--fs-body); font-weight: 500; color: var(--muted); }
+.episodes-panel .episodes ol { overflow-y: auto; overscroll-behavior: contain; align-content: start; gap: 2px; margin: 0 -8px; }
+.episodes-panel .episodes li { grid-template-columns: 96px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px; border-radius: var(--radius-inner); }
+.episodes-panel .episodes li[aria-current] { background: rgba(255, 255, 255, 0.08); }
+.episodes-panel .episodes h3 { font-size: 14px; line-height: 20px; }
+.episodes-panel .episode-story { display: none; }
 .chat-drawer { position: absolute; right: 16px; bottom: 124px; height: max(220px, 40%); z-index: 5; width: min(340px, calc(100% - 32px)); padding: 16px; background: #1a1a1a; border-radius: 18px; box-shadow: 0 20px 56px rgba(0, 0, 0, 0.6); opacity: 0; visibility: hidden; transform: translateX(calc(100% + 24px)); transition: transform 0.35s var(--ease), opacity 0.35s var(--ease), visibility 0s linear 0.35s; } /* taste-skill-ignore: app control outline or a floating dialog */
 .chat-drawer.open { opacity: 1; visibility: visible; transform: none; transition: transform 0.4s var(--ease), opacity 0.4s var(--ease); }
 .chat-drawer h2 { font-size: var(--fs-section); font-weight: 600; display: flex; justify-content: space-between; align-items: center; min-height: 32px; margin-right: -8px; }
@@ -323,6 +336,7 @@ dialog.sheet form { margin-top: 16px; display: grid; gap: 12px; }
   .controls .icon-btn.skip, .vol-track { display: none; }
   .subs-menu { right: 8px; width: calc(100% - 16px); bottom: 100px; }
   .chat-drawer { right: 8px; width: calc(100% - 16px); bottom: 100px; }
+  .episodes-panel { right: 8px; top: 8px; width: calc(100% - 16px); bottom: 100px; }
   .chat-floats { bottom: 100px; }
   .panel h1 { font-size: 24px; line-height: 30px; }
   .toast { left: 10px; top: 10px; }

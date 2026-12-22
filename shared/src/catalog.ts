@@ -103,6 +103,8 @@ export interface TitleStream {
   /** What the addon calls it, often its quality. */
   name: string;
   description: string | null;
+  /** The addon's name for alike sources, such as one release of a whole season. */
+  group: string | null;
   source: StreamSource;
 }
 

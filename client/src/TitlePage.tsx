@@ -4,6 +4,8 @@ import { useBackButton } from "./backButton";
 import { TitleName } from "./BrowsePage";
 import { episodeToPlay, lastEpisode } from "./catalog";
 import { api } from "./desktop";
+import { Episodes } from "./Episodes";
+import { episodeCode, savePlayingShow, type PlayingShow } from "./playing";
 import { useScrollLock } from "./scrollLock";
 import { SourceSheet, type Watch } from "./SourceSheet";
 import { movieKey, saveCopy } from "./ownCopies";
@@ -12,11 +14,27 @@ import { message } from "./subtitles";
 import { Icon } from "./ui";
 
 /** A movie or show, over the browse page: what it is, its episodes, and starting a party with a file of it. */
-export function TitlePage({ card, onClose }: { card: TitleCard; onClose: () => void }) {
+export function TitlePage({
+  card,
+  top,
+  onClose,
+}: {
+  card: TitleCard;
+  /** How far down to be on the page, coming back to it. */
+  top: number;
+  onClose: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [details, setDetails] = useState<TitleDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => dialog.current?.showModal(), []);
+  // The page is long enough to scroll once the details are in.
+  const returned = useRef(false);
+  useEffect(() => {
+    if (!details || returned.current) return;
+    returned.current = true;
+    dialog.current?.scrollTo(0, top);
+  }, [details, top]);
   useBackButton(onClose);
   useScrollLock();
   useEffect(() => {
@@ -43,7 +61,7 @@ export function TitlePage({ card, onClose }: { card: TitleCard; onClose: () => v
   const [watch, setWatch] = useState<Watch | null>(null);
   const next = useMemo(() => episodeToPlay(details?.episodes ?? [], lastEpisode(card.id)), [details, card]);
   const playEpisode = (e: Episode) =>
-    setWatch({ type: card.type, id: e.id, title: `${card.name} ${episodeCode(e)}`, showId: card.id });
+    setWatch({ type: card.type, id: e.id, title: `${card.name} ${episodeCode(e)}`, show: { id: card.id, name: card.name } });
   const facts = [shown.year, details?.runtime, details?.imdbRating && `IMDb ${details.imdbRating}`].filter(Boolean);
 
   return (
@@ -77,6 +95,7 @@ export function TitlePage({ card, onClose }: { card: TitleCard; onClose: () => v
         )}
         <StartParty
           episode={next}
+          show={next && { type: card.type, id: card.id, name: card.name, episodeId: null, from: null }}
           onPlay={
             details &&
             (() => (next ? playEpisode(next) : setWatch({ type: card.type, id: card.id, title: withYear(shown) })))
@@ -107,7 +126,7 @@ export function TitlePage({ card, onClose }: { card: TitleCard; onClose: () => v
         )}
         {details && <p className="title-source">Details from {details.addonName}</p>}
       </div>
-      {watch && <SourceSheet watch={watch} onClose={() => setWatch(null)} />}
+      {watch && <SourceSheet watch={watch} onPlay={(source) => startAgain({ source, positionSec: 0 })} onClose={() => setWatch(null)} />}
     </dialog>
   );
 }
@@ -115,11 +134,16 @@ export function TitlePage({ card, onClose }: { card: TitleCard; onClose: () => v
 /** "Charade (1963)": also what subtitle search looks for. */
 const withYear = (card: TitleCard) => (card.year ? `${card.name} (${card.year.slice(0, 4)})` : card.name);
 
-/** "S01E02", the way subtitle search knows episodes. */
-const episodeCode = (e: Episode) => `S${String(e.season).padStart(2, "0")}E${String(e.episode).padStart(2, "0")}`;
-
 /** Plays the title from an addon, or picks a file on this PC and opens a room with it; friends then pick their own copies. */
-function StartParty({ episode, onPlay }: { episode: Episode | null; onPlay: (() => void) | null }) {
+function StartParty({
+  episode,
+  show,
+  onPlay,
+}: {
+  episode: Episode | null;
+  show: PlayingShow | null;
+  onPlay: (() => void) | null;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const start = async () => {
@@ -139,6 +163,7 @@ function StartParty({ episode, onPlay }: { episode: Episode | null; onPlay: (() 
         durationSec: media?.durationSec ?? null,
       };
       saveCopy(movieKey(source)!, { id: copy.id, delaySec: 0 });
+      if (show) savePlayingShow(source, show);
       await startAgain({ source, positionSec: 0 });
     } catch (e) {
       setError(`Couldn't start a party: ${message(e)}`);
@@ -167,73 +192,5 @@ function StartParty({ episode, onPlay }: { episode: Episode | null; onPlay: (() 
         </p>
       )}
     </div>
-  );
-}
-
-/** The episodes, a season at a time, beginning with the season the Play button is at. */
-function Episodes({ episodes, first, onPlay }: { episodes: Episode[]; first?: number; onPlay: (episode: Episode) => void }) {
-  const seasons = useMemo(() => {
-    const all = [...new Set(episodes.map((e) => e.season))];
-    // Season 0 is the specials; they go last.
-    return [...all.filter((s) => s > 0), ...all.filter((s) => s === 0)];
-  }, [episodes]);
-  const [season, setSeason] = useState(first ?? seasons[0]!);
-  return (
-    <section className="episodes" aria-labelledby="episodes-title">
-      <div className="episodes-head">
-        <h2 id="episodes-title">Episodes</h2>
-        {seasons.length > 1 && (
-          <select className="select" aria-label="Season" value={season} onChange={(e) => setSeason(Number(e.target.value))}>
-            {seasons.map((s) => (
-              <option key={s} value={s}>
-                {seasonName(s)}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-      <ol>
-        {episodes
-          .filter((e) => e.season === season)
-          .map((e) => (
-            <EpisodeRow key={e.id} episode={e} onPlay={() => onPlay(e)} />
-          ))}
-      </ol>
-    </section>
-  );
-}
-
-const seasonName = (season: number) => (season === 0 ? "Specials" : `Season ${season}`);
-
-function EpisodeRow({ episode, onPlay }: { episode: Episode; onPlay: () => void }) {
-  const [failed, setFailed] = useState(false);
-  return (
-    <li>
-      <span className="episode-art">
-        {episode.thumbnail && !failed ? (
-          <img src={imageUrl(episode.thumbnail)} alt="" loading="lazy" onError={() => setFailed(true)} />
-        ) : (
-          <span className="num">{episode.episode}</span>
-        )}
-      </span>
-      <div>
-        <h3>
-          <span className="num">{episode.episode}.</span> {episode.name ?? `Episode ${episode.episode}`}
-        </h3>
-        {episode.releasedAt !== null && (
-          <p className="title-facts num">
-            {new Date(episode.releasedAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}
-          </p>
-        )}
-        {episode.overview && <p className="episode-story">{episode.overview}</p>}
-      </div>
-      <button
-        className="btn btn-out btn-sm"
-        aria-label={`Play episode ${episode.episode}${episode.name ? `, ${episode.name}` : ""}`}
-        onClick={onPlay}
-      >
-        Play
-      </button>
-    </li>
   );
 }

@@ -173,7 +173,7 @@ describe("parseStreams", () => {
             infoHash: HASH,
             fileIdx: 2,
             sources: ["tracker:udp://tracker.test:80/announce", "dht:abc", "tracker:file:///c:/x"],
-            behaviorHints: { filename: "Charade.mkv" },
+            behaviorHints: { filename: "Charade.mkv", bingeGroup: "films|1080p" },
           },
         ],
       },
@@ -181,10 +181,11 @@ describe("parseStreams", () => {
     );
     expect(unplayable).toBe(0);
     expect(streams).toEqual([
-      { name: "1080p", description: "Restored", source: { kind: "url", url: "https://films.test/charade.mkv" } },
+      { name: "1080p", description: "Restored", group: null, source: { kind: "url", url: "https://films.test/charade.mkv" } },
       {
         name: "Films",
         description: null,
+        group: "films|1080p",
         source: {
           kind: "torrent",
           magnet: `magnet:?xt=urn:btih:${HASH.toLowerCase()}&tr=udp%3A%2F%2Ftracker.test%3A80%2Fannounce`,

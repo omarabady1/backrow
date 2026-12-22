@@ -3,8 +3,8 @@ import type { PlaybackSource, StreamAddon, TitleStream, TitleStreams } from "@ba
 import { useBackButton } from "./backButton";
 import { saveLastEpisode } from "./catalog";
 import { api } from "./desktop";
+import { infoHashOf, savePlayingShow, similarStream, type PickedFrom } from "./playing";
 import { useScrollLock } from "./scrollLock";
-import { startAgain } from "./sessions";
 import { message } from "./subtitles";
 import { chooseFile } from "./torrentFiles";
 import { Icon } from "./ui";
@@ -15,17 +15,32 @@ export interface Watch {
   id: string;
   title: string;
   /** The show an episode belongs to. */
-  showId?: string;
+  show?: { id: string; name: string };
 }
 
 type Answer = TitleStreams | { error: string };
 
-/** Where a movie or episode can be watched, as the person's addons say; playing one opens a room with it. */
-export function SourceSheet({ watch, onClose }: { watch: Watch; onClose: () => void }) {
+/** Where a movie or episode can be watched, as the person's addons say. */
+export function SourceSheet({
+  watch,
+  like = null,
+  inUse = null,
+  onPlay,
+  onClose,
+}: {
+  watch: Watch;
+  /** Where the episode before came from: a source like it is chosen to begin with. */
+  like?: PickedFrom | null;
+  /** The torrent that's playing in the room now: giving up on a source must not stop it. */
+  inUse?: string | null;
+  /** Plays the source, in a new room or in the one that's open. */
+  onPlay: (source: PlaybackSource) => Promise<void> | void;
+  onClose: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [addons, setAddons] = useState<StreamAddon[] | null>(null);
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
-  const [chosen, setChosen] = useState<TitleStream | null>(null);
+  const [picked, setPicked] = useState<TitleStream | null>(null);
   const [rights, setRights] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,21 +71,36 @@ export function SourceSheet({ watch, onClose }: { watch: Watch; onClose: () => v
       );
     return () => {
       live = false;
-      stopTrying(attempt);
+      stopTrying(attempt, inUse);
     };
-  }, [watch]);
+  }, [watch, inUse]);
+
+  const likely = like && answers[like.addonId];
+  const chosen = picked ?? (likely && "streams" in likely ? similarStream(likely.streams, like) : null);
 
   const play = async (stream: TitleStream) => {
+    let playing = false;
     attempt.current = stream;
     setBusy(true);
     setError(null);
     try {
-      const source = await roomSource(stream, watch.title);
+      const source = await roomSource(stream, watch.title, inUse);
       if (attempt.current !== stream) return;
-      if (watch.showId) saveLastEpisode(watch.showId, watch.id);
-      await startAgain({ source, positionSec: 0 });
+      if (watch.show) {
+        const addonId = Object.keys(answers).find((id) => {
+          const answer = answers[id]!;
+          return "streams" in answer && answer.streams.includes(stream);
+        })!;
+        const from = { addonId, group: stream.group, infoHash: infoHashOf(stream), name: stream.name };
+        saveLastEpisode(watch.show.id, watch.id);
+        savePlayingShow(source, { type: watch.type, ...watch.show, episodeId: watch.id, from });
+      }
+      // The room has it now, so closing the sheet mustn't stop it.
+      attempt.current = null;
+      playing = true;
+      await onPlay(source);
     } catch (e) {
-      if (attempt.current !== stream) return;
+      if (attempt.current !== stream && !playing) return;
       attempt.current = null;
       setError(message(e));
       setBusy(false);
@@ -78,10 +108,10 @@ export function SourceSheet({ watch, onClose }: { watch: Watch; onClose: () => v
   };
 
   const choose = (stream: TitleStream) => {
-    stopTrying(attempt);
+    stopTrying(attempt, inUse);
     setBusy(false);
     setError(null);
-    setChosen(stream);
+    setPicked(stream);
   };
 
   return (
@@ -196,20 +226,19 @@ function AddonSources({
 }
 
 /** Ends a try to play. A torrent stops looking for people at once, so it isn't in the next one's way. */
-function stopTrying(attempt: { current: TitleStream | null }): void {
-  const source = attempt.current?.source;
+function stopTrying(attempt: { current: TitleStream | null }, inUse: string | null): void {
+  const infoHash = attempt.current && infoHashOf(attempt.current);
   attempt.current = null;
-  const infoHash = source?.kind === "torrent" && /btih:([0-9a-f]{40})/i.exec(source.magnet)?.[1];
-  if (infoHash) void api().release(infoHash.toLowerCase()).catch(() => undefined);
+  if (infoHash && infoHash !== inUse) void api().release(infoHash).catch(() => undefined);
 }
 
 /** What the room plays. A torrent has to be opened first, to know its files. */
-async function roomSource({ source }: TitleStream, title: string): Promise<PlaybackSource> {
+async function roomSource({ source }: TitleStream, title: string, inUse: string | null): Promise<PlaybackSource> {
   if (source.kind === "url") return { kind: "url", url: source.url, title };
   const info = await api().addTorrent(source.magnet);
   const file = chooseFile(info.files, source);
   if (!file) {
-    void api().release(info.infoHash).catch(() => undefined);
+    if (info.infoHash !== inUse) void api().release(info.infoHash).catch(() => undefined);
     throw new Error("There's no video in that torrent. Try another source.");
   }
   return {

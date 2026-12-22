@@ -268,6 +268,7 @@ export function parseStreams(json: unknown, addonName: string): TitleStreams {
         name: text(s.name, 200) ?? addonName,
         // "title" is the older name for it.
         description: text(s.description, 1000) ?? text(s.title, 1000),
+        group: isObject(s.behaviorHints) ? text(s.behaviorHints.bingeGroup, 200) : null,
         source,
       },
     ];
