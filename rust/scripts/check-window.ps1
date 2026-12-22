@@ -10,7 +10,12 @@ function Picture($name) {
   $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
   $graphics.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
   $bitmap.Save("$Pictures\$name.png")
-  $graphics.Dispose(); $bitmap.Dispose()
+  # The log gets a small copy, so the result can be seen without downloading anything.
+  $small = New-Object System.Drawing.Bitmap $bitmap, 960, ([int](960 * $screen.Height / $screen.Width))
+  $bytes = New-Object System.IO.MemoryStream
+  $small.Save($bytes, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+  Write-Host "picture $name $([Convert]::ToBase64String($bytes.ToArray()))"
+  $graphics.Dispose(); $bitmap.Dispose(); $small.Dispose()
 }
 
 function Try-Player($name, $video) {
@@ -29,6 +34,7 @@ function Try-Player($name, $video) {
   if ($app.HasExited) { throw "The player closed by itself ($name), code $($app.ExitCode)" }
   $app.CloseMainWindow() | Out-Null
   if (-not $app.WaitForExit(8000)) { $app.Kill(); throw "The player didn't close ($name)" }
+  Get-Content "$Pictures\$name.log" | Select-String 'vo/|d3d11|hwdec|rune|error|Couldn' | Select-Object -First 60 | ForEach-Object { Write-Host "$name $_" }
 }
 
 Try-Player "layer" ""
