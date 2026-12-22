@@ -140,6 +140,19 @@ impl Video {
         Ok(())
     }
 
+    /// For the log.
+    pub fn state(&self) -> String {
+        match self {
+            #[cfg(windows)]
+            Video::Layer(layer) => format!(
+                "layer {}, in the window: {}",
+                layer.view.dcomp_generation(),
+                layer.view.in_window()
+            ),
+            Video::Software(_) => "software video".into(),
+        }
+    }
+
     pub fn describe(&self) -> &'static str {
         match self {
             #[cfg(windows)]

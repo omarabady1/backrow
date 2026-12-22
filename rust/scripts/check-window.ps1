@@ -40,7 +40,7 @@ function Try-Player($name, $video) {
   if ($app.HasExited) { throw "The player closed by itself ($name), code $($app.ExitCode)" }
   $app.CloseMainWindow() | Out-Null
   if (-not $app.WaitForExit(8000)) { $app.Kill(); throw "The player didn't close ($name)" }
-  Get-Content "$Pictures\$name.log" | Select-String 'rune|adapter|error|Couldn|reconfig|backrow|vo/libmpv|Set property|first video|seek|VO:' | Select-Object -First 60 | ForEach-Object { Write-Host "$name $_" }
+  Get-Content "$Pictures\$name.log" | Select-String 'rune|adapter|error|Couldn|reconfig|backrow|vo/libmpv|Set property|first video|seek|VO:' | Select-Object -Last 90 | ForEach-Object { Write-Host "$name $_" }
 }
 
 # GitHub's machines have no graphics card. "no-card" is what such a PC gets; "layer" makes Rune

@@ -198,12 +198,30 @@ pub fn setup(ui: &mut Ui, waker: Waker) {
 }
 
 pub fn close(ui: &mut Ui, _: &mut Tx) {
+    if std::env::var_os("BACKROW_LOG").is_some() {
+        log_start(ui);
+    }
     // The picture stops before the player it comes from.
     ui.video = None;
     if let Some(engine) = ui.engine.take() {
         engine.quit();
     }
     ui.mpv = None;
+}
+
+/// How the window came up, for finding out why a PC shows no picture.
+fn log_start(ui: &Ui) {
+    let marks = rune::marks::marks();
+    if let Some((_, first)) = marks.first() {
+        for (name, at) in &marks {
+            eprintln!("backrow: {:>6} ms {name}", (*at - *first).as_millis());
+        }
+    }
+    for (name, note) in rune::marks::notes() {
+        eprintln!("backrow: {name}: {note}");
+    }
+    let state = ui.video.as_ref().map(Video::state).unwrap_or_default();
+    eprintln!("backrow: {state}, swap chain {:#x}", ui.s.swapchain);
 }
 
 pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
