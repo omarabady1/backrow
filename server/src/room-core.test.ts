@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import type { ClientMessage, ServerMessage } from "@backrow/shared";
-import { RECONNECT_GRACE_MS, RoomCore, type Connection, type RoomHooks } from "./room-core.js";
+import { PROTOCOL_VERSION, type ClientMessage, type ServerMessage } from "@backrow/shared";
+import { OLD_APP_SILENCE_MS, RECONNECT_GRACE_MS, RoomCore, SILENCE_MS, type Connection, type RoomHooks } from "./room-core.js";
 
 const secrets = { inviteToken: "invite_token_1", hostKey: "host_key_12345" };
 const URL_A = "https://example.com/movie.mp4";
@@ -52,7 +52,8 @@ function send(connection: FakeConnection, message: ClientMessage) {
   room.message(connection, JSON.stringify(message));
 }
 
-function join(memberId: string, name: string, host = false): FakeConnection {
+/** An app of today's version, unless told otherwise (null: from before apps said their version). */
+function join(memberId: string, name: string, host = false, protocolVersion: number | null = PROTOCOL_VERSION): FakeConnection {
   const connection = new FakeConnection();
   room.connect(connection);
   send(connection, {
@@ -61,6 +62,7 @@ function join(memberId: string, name: string, host = false): FakeConnection {
     memberId,
     name,
     ...(host && { hostKey: secrets.hostKey }),
+    ...(protocolVersion !== null && { protocolVersion }),
   });
   return connection;
 }
@@ -473,5 +475,129 @@ describe("restarts", () => {
     expect(saved.playback.status).toBe("waiting");
     room = new RoomCore(secrets, hooks, () => now, { state: saved, chat: [] });
     expect(join("host_member", "Omar", true).last("joined")?.playback.status).toBe("playing");
+  });
+});
+
+/** Time passes; everyone in pinging keeps in touch with the room. */
+function pass(ms: number, ...pinging: FakeConnection[]) {
+  for (let t = 0; t < ms; t += 1000) {
+    now += 1000;
+    if (now % 10_000 === 0) for (const c of pinging) send(c, { type: "ping", clientTime: now });
+    vi.advanceTimersByTime(1000);
+  }
+}
+
+describe("connections that die without closing", () => {
+  it("stops waiting for a buffering member who went silent, and lets their connection go", () => {
+    const { host, friend } = roomWithVideo();
+    send(host, { type: "play", positionSec: 0, baseVersion: 1 });
+    send(friend, { type: "buffering", isBuffering: true });
+    expect(playback(host)?.status).toBe("waiting");
+
+    pass(SILENCE_MS - 1000, host);
+    expect(playback(host)?.status).toBe("waiting");
+    pass(6000, host);
+    expect(playback(host)?.status).toBe("playing");
+    expect(friend.closed).toBe(true);
+    // Closed like any dropped connection, so an app that is still there connects again.
+    expect(friend.last("closed")).toBeUndefined();
+    expect(host.last("members")?.members[1]).toMatchObject({ name: "Sara", connected: false });
+
+    pass(RECONNECT_GRACE_MS, host);
+    expect(host.last("members")?.members.map((m) => m.name)).toEqual(["Omar"]);
+  });
+
+  it("keeps a quiet member who still pings", () => {
+    const { host, friend } = roomWithVideo();
+    pass(10 * 60_000, host, friend);
+    expect(friend.closed).toBe(false);
+    expect(room.memberCount).toBe(2);
+  });
+
+  it("gives apps from before protocol 5 longer, since they slow down while minimized", () => {
+    const host = join("host_member", "Omar", true);
+    const old = join("friend_member", "Sara", false, null);
+    pass(OLD_APP_SILENCE_MS - 1000, host);
+    expect(old.closed).toBe(false);
+    pass(6000, host);
+    expect(old.closed).toBe(true);
+  });
+
+  it("empties a room where everyone went silent", () => {
+    roomWithVideo();
+    pass(SILENCE_MS + 5000 + RECONNECT_GRACE_MS);
+    expect(room.memberCount).toBe(0);
+    expect(hooks.onEmpty).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("carrying on without someone", () => {
+  function waitingForFriend() {
+    const r = roomWithVideo();
+    send(r.host, { type: "play", positionSec: 0, baseVersion: 1 });
+    now += 60_000;
+    send(r.friend, { type: "buffering", isBuffering: true });
+    return r;
+  }
+
+  it("plays on from the same spot when anyone says so, until they catch up", () => {
+    const { host, friend } = waitingForFriend();
+    const third = join("third_member", "Ali");
+    now += 5000;
+    send(third, { type: "skipWaiting" });
+    expect(playback(host)).toMatchObject({ status: "playing", positionSec: 60, lastAction: { kind: "play", name: "Ali" } });
+
+    // Still loading: seeks and pauses don't bring the wait back.
+    send(friend, { type: "buffering", isBuffering: true });
+    send(host, { type: "pause", positionSec: 61, baseVersion: 99 });
+    send(host, { type: "play", positionSec: 61, baseVersion: 99 });
+    expect(playback(host)?.status).toBe("playing");
+
+    // Caught up: from now on the room waits for them again.
+    send(friend, { type: "buffering", isBuffering: false });
+    send(friend, { type: "buffering", isBuffering: true });
+    expect(playback(host)?.status).toBe("waiting");
+  });
+
+  it("still waits for someone else who starts loading", () => {
+    const { host } = waitingForFriend();
+    send(host, { type: "skipWaiting" });
+    const third = join("third_member", "Ali");
+    send(third, { type: "buffering", isBuffering: true });
+    expect(playback(host)?.status).toBe("waiting");
+  });
+
+  it("does nothing when the room isn't waiting, and starts over with a new movie", () => {
+    const { host, friend } = waitingForFriend();
+    send(host, { type: "skipWaiting" });
+    const version = playback(host)!.version;
+    send(host, { type: "skipWaiting" });
+    expect(playback(host)!.version).toBe(version);
+
+    send(host, { type: "setSource", source: { kind: "url", url: URL_A }, rightsConfirmed: false });
+    send(friend, { type: "buffering", isBuffering: true });
+    send(host, { type: "play", positionSec: 0, baseVersion: 99 });
+    expect(playback(host)?.status).toBe("waiting");
+  });
+
+  it("doesn't wait for a copy that can't be played, and shows everyone", () => {
+    const { host, friend } = waitingForFriend();
+    send(friend, { type: "buffering", isBuffering: false, failed: true });
+    expect(playback(host)?.status).toBe("playing");
+    expect(host.last("members")?.members[1]).toMatchObject({ failed: true, buffering: false });
+    send(friend, { type: "buffering", isBuffering: false });
+    expect(host.last("members")?.members[1]?.failed).toBe(false);
+  });
+});
+
+describe("app versions", () => {
+  it("tells an old app to update, and shows the others", () => {
+    const host = join("host_member", "Omar", true);
+    const old = join("friend_member", "Sara", false, null);
+    expect(old.last("joined")).toBeDefined();
+    expect(old.last("error")?.message).toContain("out of date");
+    expect(host.last("error")).toBeUndefined();
+    expect(host.last("members")?.members.map((m) => m.outdated)).toEqual([false, true]);
   });
 });

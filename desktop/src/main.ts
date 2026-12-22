@@ -305,6 +305,9 @@ function createWindow(path: string): BrowserWindow {
       nodeIntegration: false,
       // A watch party starts playing when the room does, without a click first.
       autoplayPolicy: "no-user-gesture-required",
+      // Minimized, Chromium would slow the app's timers to one a minute: it would answer the
+      // room too rarely to stay in it, and fall out of sync.
+      backgroundThrottling: false,
     },
   });
   window.removeMenu();

@@ -1,5 +1,7 @@
 import {
   ClockSync,
+  PING_INTERVAL_MS,
+  PROTOCOL_VERSION,
   parseServerMessage,
   type ChatMessage,
   type ClientMessage,
@@ -31,10 +33,15 @@ export interface RoomSnapshot {
   subtitleShift: HostSubtitleShift | null;
   closedReason: CloseReason | null;
   error: string | null;
+  /** The room server is newer than this app, so some things may not work until it updates. */
+  outdated: boolean;
   roundTripMs: number | null;
 }
 
-const PING_INTERVAL_MS = 10_000;
+/** This many pings in a row with no word from the room: the connection is dead, so start a new one. */
+const MAX_UNANSWERED_PINGS = 2;
+/** Give up on a connection that hasn't opened after this long, and try again. */
+const CONNECT_TIMEOUT_MS = 15_000;
 /** Leaving waits this long at most for the room to let go. */
 const LEAVE_TIMEOUT_MS = 1500;
 const MAX_RECONNECT_DELAY_MS = 10_000;
@@ -51,6 +58,8 @@ export class RoomClient {
   private timers: number[] = [];
   private reconnectDelay = 1000;
   private stopped = false;
+  /** Pings sent since the room last said anything. */
+  private unanswered = 0;
   /** Callers waiting for a shared subtitle's text, by id. */
   private subtitleWaiters = new Map<string, ((text: string | null) => void)[]>();
   readonly clock = new ClockSync();
@@ -68,6 +77,7 @@ export class RoomClient {
     subtitleShift: null,
     closedReason: null,
     error: null,
+    outdated: false,
     roundTripMs: null,
   };
 
@@ -162,17 +172,34 @@ export class RoomClient {
   private open(): void {
     const socket = new WebSocket(`${serverOrigin.replace(/^http/, "ws")}/ws/${this.code}`);
     this.socket = socket;
+    this.timers.push(
+      window.setTimeout(() => {
+        if (socket.readyState === WebSocket.CONNECTING) this.dropped(socket);
+      }, CONNECT_TIMEOUT_MS),
+    );
 
     socket.onopen = () => {
+      if (this.socket !== socket) return;
+      this.unanswered = 0;
       this.reconnectDelay = 1000;
       this.update({ connection: "open", error: null });
-      this.send(this.join);
+      this.send({ ...this.join, protocolVersion: PROTOCOL_VERSION });
       // A few quick pings first, so the clock estimate is good before playback starts.
       for (const delay of [0, 300, 600, 900]) this.timers.push(window.setTimeout(() => this.ping(), delay));
-      this.timers.push(window.setInterval(() => this.ping(), PING_INTERVAL_MS));
+      this.timers.push(
+        window.setInterval(() => {
+          // A connection can die without closing (Wi-Fi gone, the PC slept): silence is the only sign.
+          if (this.unanswered >= MAX_UNANSWERED_PINGS) return this.dropped(socket);
+          this.unanswered++;
+          this.ping();
+        }, PING_INTERVAL_MS),
+      );
     };
 
     socket.onmessage = (event: MessageEvent<string>) => {
+      // A connection given up on may still deliver something late, such as being replaced by this one.
+      if (this.socket !== socket) return;
+      this.unanswered = 0;
       const message = parseServerMessage(event.data);
       if (!message) return;
       switch (message.type) {
@@ -215,19 +242,24 @@ export class RoomClient {
         case "error":
           return this.update({ error: message.message });
         case "hello":
-          return;
+          return this.update({ outdated: message.protocolVersion > PROTOCOL_VERSION });
       }
     };
 
-    socket.onclose = () => {
-      if (this.socket !== socket) return;
-      this.clearTimers();
-      this.socket = null;
-      if (this.stopped) return;
-      this.update({ connection: "reconnecting", joined: false });
-      this.timers.push(window.setTimeout(() => this.open(), this.reconnectDelay));
-      this.reconnectDelay = Math.min(this.reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
-    };
+    socket.onclose = () => this.dropped(socket);
+  }
+
+  /** The connection closed, or stopped answering: connects again shortly. */
+  private dropped(socket: WebSocket): void {
+    if (this.socket !== socket) return;
+    this.clearTimers();
+    this.socket = null;
+    // A dead connection can take minutes to finish closing; the new one doesn't wait for it.
+    socket.close();
+    if (this.stopped) return;
+    this.update({ connection: "reconnecting", joined: false });
+    this.timers.push(window.setTimeout(() => this.open(), this.reconnectDelay));
+    this.reconnectDelay = Math.min(this.reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
   }
 
   private ping(): void {

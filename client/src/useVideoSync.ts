@@ -22,6 +22,7 @@ const RESEND_TICKS = 10;
  * A newly loaded movie starts by itself: the first copy that's ready presses play for the room,
  * which then waits for anyone still loading (unless the host turned that off).
  * media is what this person's copy plays from (null while it isn't available yet).
+ * failed: this copy can't be played at all; the room hears so, and doesn't wait for it.
  * Returns whether the browser blocked playback until the person clicks something.
  */
 export function useVideoSync(
@@ -29,6 +30,7 @@ export function useVideoSync(
   client: RoomClient,
   playback: PlaybackState | null,
   media: PlayerMedia | null,
+  failed: boolean,
 ): { autoplayBlocked: boolean; unblock: () => void } {
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const playbackRef = useRef(playback);
@@ -46,6 +48,7 @@ export function useVideoSync(
   useEffect(() => {
     let stalledSince: number | null = null;
     let reported = false;
+    let failureReported = false;
     let ticks = 0;
     /** The room version this copy already pressed play for, so it presses once per new movie. */
     let autoStarted: number | null = null;
@@ -59,13 +62,19 @@ export function useVideoSync(
       const state = playbackRef.current;
       if (!video || !state?.source) return;
       player.keepLoading();
+      ticks++;
+      if (failed) {
+        // Repeated now and then, like buffering, so someone back after a while still says so.
+        if (!failureReported || ticks % RESEND_TICKS === 0) client.send({ type: "buffering", isBuffering: false, failed: true });
+        failureReported = true;
+        return;
+      }
       const stalled =
         state.status === "playing"
           ? // HAVE_FUTURE_DATA: enough to keep playing from here.
             video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA && !player.loadedToEnd()
           : // Stopped, paused or waiting for others: ready once this copy can start.
             !player.readyToStart(READY_BUFFER_SEC);
-      ticks++;
       if (stalled) {
         stalledSince ??= performance.now();
         // Repeat now and then, so a reconnect (which resets it on the server) doesn't lose it.
@@ -103,9 +112,9 @@ export function useVideoSync(
 
     return () => {
       window.clearInterval(timer);
-      if (reported) client.send({ type: "buffering", isBuffering: false });
+      if (reported || failureReported) client.send({ type: "buffering", isBuffering: false });
     };
-  }, [player, client]);
+  }, [player, client, failed]);
 
   const unblock = () => {
     const state = playbackRef.current;

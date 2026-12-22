@@ -1,6 +1,7 @@
 import {
   MAX_MEMBERS,
   MAX_SHARED_SUBTITLES,
+  PING_INTERVAL_MS,
   PROTOCOL_VERSION,
   expectedPosition,
   parseClientMessage,
@@ -53,12 +54,25 @@ export interface SavedRoomState {
 export const RECONNECT_GRACE_MS = 30_000;
 /** A stale action (older baseVersion) arriving this soon after a change is dropped. */
 export const CONFLICT_WINDOW_MS = 500;
+/**
+ * A connection this quiet is dead, even if nothing closed it (a cut cable, a PC that went to
+ * sleep): the app pings every PING_INTERVAL_MS. Apps before protocol 5 can slow to one ping a
+ * minute while minimized, so they get longer.
+ */
+export const SILENCE_MS = 3 * PING_INTERVAL_MS;
+export const OLD_APP_SILENCE_MS = 90_000;
+const SILENCE_CHECK_MS = 5_000;
 export const CHAT_HISTORY_LIMIT = 500;
 
 interface MemberEntry {
   member: Member;
   connection: Connection | null;
   graceTimer: ReturnType<typeof setTimeout> | null;
+  /** When this member's app last sent anything. */
+  heardAt: number;
+  silenceMs: number;
+  /** Someone chose to carry on without them; the room doesn't wait for them until they catch up. */
+  skipped: boolean;
 }
 
 /** Compares secrets without leaking where they differ through timing. */
@@ -85,6 +99,8 @@ export class RoomCore {
   /** The host's subtitle timing, which everyone else's app uses too. */
   private subtitleShift: HostSubtitleShift | null = null;
   private ended = false;
+  /** Runs while anyone is connected. */
+  private silenceTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly secrets: RoomSecrets,
@@ -120,6 +136,8 @@ export class RoomCore {
     const message = parseClientMessage(raw);
     if (!message) return connection.send({ type: "error", message: "Invalid message" });
     if (message.type === "ping") {
+      const from = this.members.get(this.memberOf.get(connection) ?? "");
+      if (from) from.heardAt = this.now();
       return connection.send({ type: "pong", clientTime: message.clientTime, serverTime: this.now() });
     }
     if (message.type === "join") return this.join(connection, message);
@@ -127,7 +145,8 @@ export class RoomCore {
     const memberId = this.memberOf.get(connection);
     const entry = memberId ? this.members.get(memberId) : undefined;
     if (!entry) return connection.send({ type: "error", message: "Join the room first" });
-    this.handle(entry.member, message);
+    entry.heardAt = this.now();
+    this.handle(entry, message);
   }
 
   disconnect(connection: Connection): void {
@@ -142,6 +161,22 @@ export class RoomCore {
     // Someone who has dropped out shouldn't hold the room while they're gone.
     this.setBuffering(entry.member, false);
     this.broadcastMembers();
+    if (this.memberOf.size === 0) this.stopSilenceCheck();
+  }
+
+  /** Lets go of connections that died without closing, so nobody waits for someone who is gone. */
+  private dropSilent(): void {
+    for (const { connection, heardAt, silenceMs } of [...this.members.values()]) {
+      if (!connection || this.now() - heardAt < silenceMs) continue;
+      // Like any dropped connection: an app that is still there connects again by itself.
+      this.disconnect(connection);
+      connection.close();
+    }
+  }
+
+  private stopSilenceCheck(): void {
+    if (this.silenceTimer) clearInterval(this.silenceTimer);
+    this.silenceTimer = null;
   }
 
   get memberCount(): number {
@@ -162,6 +197,9 @@ export class RoomCore {
 
     const isHost = join.hostKey !== undefined && sameSecret(join.hostKey, this.secrets.hostKey);
     const wasEmpty = this.members.size === 0;
+    const outdated = (join.protocolVersion ?? 0) < PROTOCOL_VERSION;
+    const heardAt = this.now();
+    const silenceMs = join.protocolVersion === undefined ? OLD_APP_SILENCE_MS : SILENCE_MS;
     if (entry) {
       // Reconnect, or the same person opening a second tab: the newest socket wins.
       if (entry.graceTimer) clearTimeout(entry.graceTimer);
@@ -172,7 +210,8 @@ export class RoomCore {
         entry.connection.close();
       }
       entry.connection = connection;
-      entry.member = { ...entry.member, name: join.name, isHost, connected: true, buffering: false };
+      entry.member = { ...entry.member, name: join.name, isHost, connected: true, buffering: false, outdated };
+      Object.assign(entry, { heardAt, silenceMs });
     } else {
       entry = {
         member: {
@@ -181,15 +220,21 @@ export class RoomCore {
           isHost,
           connected: true,
           buffering: false,
+          failed: false,
+          outdated,
           stats: null,
           copy: null,
         },
         connection,
         graceTimer: null,
+        heardAt,
+        silenceMs,
+        skipped: false,
       };
       this.members.set(join.memberId, entry);
     }
     this.memberOf.set(connection, join.memberId);
+    this.silenceTimer ??= setInterval(() => this.dropSilent(), SILENCE_CHECK_MS);
     if (wasEmpty) this.hooks.onActive();
 
     connection.send({
@@ -204,10 +249,15 @@ export class RoomCore {
       subtitlePick: this.subtitlePick,
       subtitleShift: this.subtitleShift,
     });
+    // Apps from protocol 5 on notice by themselves; older ones show what the room says.
+    if (join.protocolVersion === undefined) {
+      connection.send({ type: "error", message: "Your BackRow is out of date. Close it and open it again to update." });
+    }
     this.broadcastMembers();
   }
 
-  private handle(member: Member, message: Exclude<ClientMessage, { type: "join" | "ping" }>): void {
+  private handle(entry: MemberEntry, message: Exclude<ClientMessage, { type: "join" | "ping" }>): void {
+    const member = entry.member;
     switch (message.type) {
       case "play":
       case "pause":
@@ -215,8 +265,16 @@ export class RoomCore {
       case "stop":
         return this.control(member, message);
       case "buffering":
+        member.failed = message.failed ?? false;
+        // Caught up: the room waits for them again next time.
+        if (!message.isBuffering) entry.skipped = false;
         this.setBuffering(member, message.isBuffering);
         return this.broadcastMembers();
+      case "skipWaiting":
+        if (this.playback.status !== "waiting") return;
+        for (const e of this.members.values()) if (e.member.connected && e.member.buffering) e.skipped = true;
+        // "play", not a new kind of action: apps before protocol 5 only know the kinds they shipped with.
+        return this.setPlayback({ status: "playing" }, { kind: "play", member });
       case "chat":
         return this.addChat(member, message.text);
       case "setSource":
@@ -232,6 +290,8 @@ export class RoomCore {
         for (const entry of this.members.values()) {
           entry.member.stats = null;
           entry.member.copy = null;
+          entry.member.failed = false;
+          entry.skipped = false;
         }
         // Subtitles belong to a movie: a new one starts with none.
         if (this.subtitles.length > 0) {
@@ -340,7 +400,7 @@ export class RoomCore {
   private setBuffering(member: Member, buffering: boolean): void {
     if (member.buffering === buffering) return;
     member.buffering = buffering;
-    if (buffering && this.settings.waitForBuffering && this.playback.status === "playing") {
+    if (buffering && this.someoneBuffering() && this.playback.status === "playing") {
       this.setPlayback(
         { status: "waiting", positionSec: expectedPosition(this.playback, this.now()) },
         { kind: "wait", member },
@@ -358,8 +418,8 @@ export class RoomCore {
 
   private someoneBuffering(): boolean {
     if (!this.settings.waitForBuffering) return false;
-    for (const { member } of this.members.values()) {
-      if (member.connected && member.buffering) return true;
+    for (const { member, skipped } of this.members.values()) {
+      if (member.connected && member.buffering && !skipped) return true;
     }
     return false;
   }
@@ -426,6 +486,7 @@ export class RoomCore {
     }
     this.members.clear();
     this.memberOf.clear();
+    this.stopSilenceCheck();
     this.hooks.onEnded();
   }
 
@@ -436,6 +497,7 @@ export class RoomCore {
     this.members.delete(memberId);
     this.setBuffering(entry.member, false);
     this.broadcastMembers();
+    if (this.memberOf.size === 0) this.stopSilenceCheck();
     if (this.members.size > 0) return;
     // Nobody is watching: hold the spot, so whoever comes back (days later) starts where they left.
     if (this.playback.status === "playing" || this.playback.status === "waiting") {

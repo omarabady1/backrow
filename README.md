@@ -20,7 +20,10 @@ The room's Durable Object owns one playback state (status, position, server time
 Anyone's play, pause, seek or stop goes to the room, which bumps the version and broadcasts
 the new state to everyone. Clients estimate the server clock from ping/pong, follow the
 expected position, nudge the playback rate for drift under 2 s, and seek beyond that. Anyone
-stalled for over 2 s makes the room wait (the host can turn this off). Chat messages are stamped
+stalled for over 2 s makes the room wait (the host can turn this off, and anyone can choose to keep
+watching without them). A copy that can't be played at all doesn't hold the room. The app pings
+every 10 s; the room lets go of anyone silent for 30 s, and the app reconnects after two pings
+without an answer, since a connection can die without closing. Chat messages are stamped
 with the room's movie time, and tapping a time seeks everyone there.
 
 ## The desktop app
