@@ -48,7 +48,9 @@ function Try-Player($name, $video) {
 Try-Player "no-card" ""
 $env:WGPU_ADAPTER_NAME = "Microsoft Basic Render Driver"
 $env:WGPU_DX12_PRESENTATION_SYSTEM = "visual"
+$env:RUNE_CPU_FIRST = "off"
+$env:RUNE_RESIZE_SYNC = "on"
 $env:RUNE_GPU_LOG = "1"
 Try-Player "layer" "layer"
-Remove-Item Env:RUNE_GPU_LOG, Env:WGPU_ADAPTER_NAME, Env:WGPU_DX12_PRESENTATION_SYSTEM
+Remove-Item Env:RUNE_CPU_FIRST, Env:RUNE_RESIZE_SYNC, Env:RUNE_GPU_LOG, Env:WGPU_ADAPTER_NAME, Env:WGPU_DX12_PRESENTATION_SYSTEM
 Try-Player "software" "software"
