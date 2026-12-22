@@ -1,7 +1,7 @@
 {
   "name": "@backrow/desktop",
   "productName": "BackRow",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Watch movies with friends, in sync.",
   "author": "Omar",
   "private": true,
