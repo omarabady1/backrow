@@ -29,14 +29,14 @@ export function SourceSheet({ watch, onClose }: { watch: Watch; onClose: () => v
   const [rights, setRights] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const open = useRef(true);
+  /** The try to play that counts; closing the sheet or choosing another source ends it. */
+  const attempt = useRef<TitleStream | null>(null);
   useEffect(() => dialog.current?.showModal(), []);
   useBackButton(onClose);
   useScrollLock();
 
   useEffect(() => {
     let live = true;
-    open.current = true;
     const { type, id } = watch;
     api()
       .streamAddons(type, id)
@@ -56,23 +56,32 @@ export function SourceSheet({ watch, onClose }: { watch: Watch; onClose: () => v
       );
     return () => {
       live = false;
-      open.current = false;
+      stopTrying(attempt);
     };
   }, [watch]);
 
   const play = async (stream: TitleStream) => {
+    attempt.current = stream;
     setBusy(true);
     setError(null);
     try {
       const source = await roomSource(stream, watch.title);
-      // Closed while a torrent's file list was on its way: let it go again.
-      if (!open.current) return void (source.kind === "torrent" && api().release(source.infoHash).catch(() => undefined));
+      if (attempt.current !== stream) return;
       if (watch.showId) saveLastEpisode(watch.showId, watch.id);
       await startAgain({ source, positionSec: 0 });
     } catch (e) {
+      if (attempt.current !== stream) return;
+      attempt.current = null;
       setError(message(e));
       setBusy(false);
     }
+  };
+
+  const choose = (stream: TitleStream) => {
+    stopTrying(attempt);
+    setBusy(false);
+    setError(null);
+    setChosen(stream);
   };
 
   return (
@@ -98,7 +107,7 @@ export function SourceSheet({ watch, onClose }: { watch: Watch; onClose: () => v
         ) : (
           <div className="sources">
             {addons?.map((addon) => (
-              <AddonSources key={addon.id} addon={addon} answer={answers[addon.id]} chosen={chosen} onChoose={setChosen} />
+              <AddonSources key={addon.id} addon={addon} answer={answers[addon.id]} chosen={chosen} onChoose={choose} />
             ))}
             {!addons && !error && (
               <p className="note" role="status">
@@ -112,6 +121,11 @@ export function SourceSheet({ watch, onClose }: { watch: Watch; onClose: () => v
             <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />I have the rights to share and
             watch this.
           </label>
+        )}
+        {busy && chosen?.source.kind === "torrent" && (
+          <p className="lede" role="status">
+            This can take a minute or more when few people share it. You can choose another source meanwhile.
+          </p>
         )}
         {error && (
           <p className="alert" role="alert">
@@ -179,6 +193,14 @@ function AddonSources({
       <div className="files">{body}</div>
     </div>
   );
+}
+
+/** Ends a try to play. A torrent stops looking for people at once, so it isn't in the next one's way. */
+function stopTrying(attempt: { current: TitleStream | null }): void {
+  const source = attempt.current?.source;
+  attempt.current = null;
+  const infoHash = source?.kind === "torrent" && /btih:([0-9a-f]{40})/i.exec(source.magnet)?.[1];
+  if (infoHash) void api().release(infoHash.toLowerCase()).catch(() => undefined);
 }
 
 /** What the room plays. A torrent has to be opened first, to know its files. */

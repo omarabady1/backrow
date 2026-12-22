@@ -100,7 +100,7 @@ async function main(): Promise<void> {
   );
   const sessions = await SessionStore.open(dataDir);
   const addons = await Addons.open(dataDir);
-  const engine = new TorrentEngine(store, (name) => log(`Party for "${name}" ended; waiting for keep or delete`));
+  const engine = new TorrentEngine(store, (name) => log(`Party for "${name}" ended; waiting for keep or delete`), log);
   const localFiles = await LocalFiles.open(dataDir);
   const links = new LinkFiles((hostname) => addons.isOwnServer(hostname));
   const media = new MediaFiles(engine, localFiles, links, store);

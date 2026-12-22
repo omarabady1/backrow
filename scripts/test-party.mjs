@@ -4,6 +4,7 @@
 // Builds first, so the windows run the code as it is now. Closing both windows ends it.
 //   npm run test:party      (or double-click "Test party.bat")
 import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, openSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,18 +60,25 @@ if (await serverUp()) {
   }
 }
 
-function open(name, env) {
+/** Each window's messages go to test-party.log in its data folder, new each time. */
+function open(name, dataDir, env) {
+  mkdirSync(dataDir, { recursive: true });
+  const log = openSync(join(dataDir, "test-party.log"), "w");
   const child = spawn(electron, ["."], {
     cwd: join(root, "desktop"),
-    stdio: "ignore",
+    stdio: ["ignore", log, log],
     env: { ...process.env, BACKROW_SERVER_ORIGIN: origin, ...env },
   });
   console.log(`Opened ${name}`);
   return new Promise((resolve) => child.on("exit", resolve));
 }
 
-const friendData = join(process.env.APPDATA ?? "", "BackRow-friend");
-await Promise.all([open("your window", {}), open("the friend's window", { BACKROW_DATA_DIR: friendData })]);
+const appData = process.env.APPDATA ?? "";
+const friendData = join(appData, "BackRow-friend");
+await Promise.all([
+  open("your window", join(appData, "BackRow"), {}),
+  open("the friend's window", friendData, { BACKROW_DATA_DIR: friendData }),
+]);
 
 if (server) stop(server);
 console.log("Both windows closed.");

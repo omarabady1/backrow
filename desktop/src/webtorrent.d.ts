@@ -55,7 +55,7 @@ declare module "webtorrent" {
     constructor(opts?: { uploadLimit?: number; utp?: boolean; dht?: boolean; webSeeds?: boolean });
     readonly torrents: Torrent[];
     /** The DHT, false when turned off. */
-    readonly dht: { lookup(infoHash: string): void } | false | null;
+    readonly dht: { lookup(infoHash: string, done?: () => void): void } | false | null;
     add(torrentId: string | Uint8Array, opts?: AddOptions): Torrent;
     get(torrentId: string): Promise<Torrent | null>;
     remove(torrentId: string | Torrent, opts?: { destroyStore?: boolean }): Promise<void>;
