@@ -70,7 +70,7 @@ function Try-Torrent($name) {
   $env:BACKROW_VIDEO = ""
   $env:BACKROW_FOLDER = Join-Path $env:TEMP "backrow-torrent"
   $clip = Resolve-Path "$PSScriptRoot\..\testdata\clip.mkv"
-  $sharing = Start-Process $Share -ArgumentList "`"$clip`"", 60 -PassThru -NoNewWindow -RedirectStandardOutput "$Pictures\share.out" -RedirectStandardError "$Pictures\share.log"
+  $sharing = Start-Process $Share -ArgumentList "`"$clip`"", 40 -PassThru -NoNewWindow -RedirectStandardOutput "$Pictures\share.out" -RedirectStandardError "$Pictures\share.log"
   try {
     Start-Sleep 5
     $magnet = Get-Content "$Pictures\share.out" -TotalCount 1
@@ -87,6 +87,8 @@ function Try-Torrent($name) {
     Click $app -222 101
     Start-Sleep 5
     Picture "$name-playing"
+    Start-Sleep 12
+    Picture "$name-later"
     Get-ChildItem -Recurse -File $env:BACKROW_FOLDER | ForEach-Object { Write-Host "$name $($_.FullName) $($_.Length)" }
     if ($app.HasExited) { throw "The player closed by itself ($name), code $($app.ExitCode)" }
     $app.CloseMainWindow() | Out-Null

@@ -29,6 +29,8 @@ pub const PROTOCOL: &str = "backrow";
 const UPLOAD_BYTES_PER_SEC: u32 = 50 * 1024;
 /// Torrents opened within this time of each other share a session.
 const GOES_QUIET: Duration = Duration::from_secs(5);
+/// Past this much in one go, mpv is reading ahead.
+const READS_AHEAD: usize = 1024 * 1024;
 const VIDEO_EXTENSIONS: [&str; 10] = [
     "mkv", "mp4", "m4v", "webm", "avi", "mov", "ts", "m2ts", "wmv", "mpg",
 ];
@@ -76,8 +78,8 @@ struct Shared {
     data: PathBuf,
     /// Runs while torrents are being searched or downloaded, and says nothing to anyone otherwise.
     session: tokio::sync::Mutex<Option<Arc<Session>>>,
-    /// How many times the session was asked for.
-    uses: AtomicU64,
+    /// How many searches and downloads were started.
+    starts: AtomicU64,
     current: Mutex<Option<Current>>,
     /// Starting and stopping torrents run one at a time.
     turn: tokio::sync::Mutex<()>,
@@ -114,7 +116,7 @@ impl Torrents {
                     .join(own)
             }),
             session: tokio::sync::Mutex::new(None),
-            uses: AtomicU64::new(0),
+            starts: AtomicU64::new(0),
             current: Mutex::new(None),
             turn: tokio::sync::Mutex::new(()),
             number: AtomicU64::new(0),
@@ -139,6 +141,7 @@ impl Torrents {
         done: impl FnOnce(Result<Found, String>) + Send + 'static,
     ) {
         self.stop();
+        self.shared.starts.fetch_add(1, Ordering::Relaxed);
         let (shared, stop) = (self.shared.clone(), self.stop.clone());
         self.runtime().spawn(async move {
             tokio::select! {
@@ -158,6 +161,7 @@ impl Torrents {
         done: impl FnOnce(Result<(), String>) + Send + 'static,
     ) {
         self.stop();
+        self.shared.starts.fetch_add(1, Ordering::Relaxed);
         let number = self.shared.number.fetch_add(1, Ordering::Relaxed) + 1;
         let (shared, stop) = (self.shared.clone(), self.stop.clone());
         self.runtime().spawn(async move {
@@ -172,12 +176,12 @@ impl Torrents {
     pub fn stop(&mut self) {
         std::mem::take(&mut self.stop).cancel();
         let upto = self.shared.number.load(Ordering::Relaxed);
+        let starts = self.shared.starts.load(Ordering::Relaxed);
         let shared = self.shared.clone();
         self.runtime().spawn(async move {
             shared.stop(upto).await;
-            let uses = shared.uses.load(Ordering::Relaxed);
             tokio::time::sleep(GOES_QUIET).await;
-            shared.close(uses).await;
+            shared.close(starts).await;
         });
     }
 
@@ -233,6 +237,7 @@ impl Torrents {
                 runtime: runtime.clone(),
                 stop,
                 moved_on: shared.moved_on.subscribe(),
+                run: 0,
             };
             Some((
                 Box::new(stream) as Box<dyn ByteStream>,
@@ -253,7 +258,7 @@ impl Drop for Torrents {
         runtime.block_on(async move {
             let goodbye = async {
                 shared.stop(u64::MAX).await;
-                shared.close(shared.uses.load(Ordering::Relaxed)).await;
+                shared.close(shared.starts.load(Ordering::Relaxed)).await;
             };
             tokio::time::timeout(Duration::from_secs(3), goodbye)
                 .await
@@ -266,7 +271,6 @@ impl Drop for Torrents {
 impl Shared {
     async fn session(&self) -> Result<Arc<Session>, String> {
         let mut session = self.session.lock().await;
-        self.uses.fetch_add(1, Ordering::Relaxed);
         if let Some(session) = &*session {
             return Ok(session.clone());
         }
@@ -309,10 +313,10 @@ impl Shared {
         .await
     }
 
-    /// Ends the session if nobody asked for it again.
-    async fn close(&self, uses: u64) {
+    /// Ends the session if nothing was started since.
+    async fn close(&self, starts: u64) {
         let mut session = self.session.lock().await;
-        if self.uses.load(Ordering::Relaxed) == uses
+        if self.starts.load(Ordering::Relaxed) == starts
             && let Some(session) = session.take()
         {
             session.stop().await;
@@ -501,25 +505,34 @@ struct TorrentStream {
     runtime: tokio::runtime::Handle,
     stop: CancellationToken,
     moved_on: watch::Receiver<Instant>,
+    /// Bytes read since mpv last chose a place to read from.
+    run: usize,
 }
 
 impl ByteStream for TorrentStream {
     fn read(&mut self, buffer: &mut [u8]) -> Option<usize> {
         let began = Instant::now();
         let (stream, stop, moved_on) = (&mut self.stream, &self.stop, &mut self.moved_on);
-        self.runtime
+        // Giving up is only for reading ahead. A short run is mpv on its way to a new place, and
+        // without the movie's index, which it reads then, it would search the whole movie.
+        let reads_ahead = self.run >= READS_AHEAD;
+        let read = self
+            .runtime
             .block_on(async {
                 tokio::select! {
                     biased;
                     () = stop.cancelled() => None,
                     read = stream.read(buffer) => Some(read),
-                    _ = moved_on.wait_for(|at| *at > began) => None,
+                    _ = moved_on.wait_for(|at| *at > began), if reads_ahead => None,
                 }
             })?
-            .ok()
+            .ok()?;
+        self.run += read;
+        Some(read)
     }
 
     fn seek(&mut self, to: u64) -> bool {
+        self.run = 0;
         let stream = &mut self.stream;
         self.runtime
             .block_on(async { stream.seek(std::io::SeekFrom::Start(to)).await })
