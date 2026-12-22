@@ -127,10 +127,12 @@ impl Video {
     ) -> Result<(), String> {
         // mpv only takes `vo=libmpv` once there's a renderer for it.
         let software = Video::Software(Software::new(mpv, waker)?);
-        for (name, value) in SOFTWARE {
+        // It waits for its first frame to be drawn, which takes a size.
+        software.resize(mpv, width, height);
+        // The output goes last: changing it is what makes a paused mpv show its frame again.
+        for (name, value) in SOFTWARE.iter().rev() {
             mpv.set(name, value)?;
         }
-        software.resize(mpv, width, height);
         *self = software;
         Ok(())
     }
