@@ -102,19 +102,9 @@ impl Torrents {
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?;
-        let own = "BackRow player test";
-        let folder = std::env::var_os("BACKROW_FOLDER").map(PathBuf::from);
-        let data = dirs::data_local_dir().unwrap_or_else(std::env::temp_dir);
         let shared = Shared {
-            data: folder
-                .as_ref()
-                .map_or(data.join(own), |folder| folder.join(".data")),
-            folder: folder.unwrap_or_else(|| {
-                dirs::video_dir()
-                    .or_else(dirs::download_dir)
-                    .unwrap_or(data)
-                    .join(own)
-            }),
+            data: crate::folders::data(),
+            folder: crate::folders::movies(),
             session: tokio::sync::Mutex::new(None),
             starts: AtomicU64::new(0),
             current: Mutex::new(None),

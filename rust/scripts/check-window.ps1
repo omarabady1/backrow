@@ -38,12 +38,12 @@ function Try-Player($name, $video, $movie = "clip.mkv") {
   $app.Refresh()
   [Check.Window]::MoveWindow($app.MainWindowHandle, 0, 0, 1000, 700, $true) | Out-Null
   Start-Sleep 6
-  Picture "$name-paused"
+  Picture "$name-playing"
   (New-Object -ComObject WScript.Shell).AppActivate($app.Id) | Out-Null
   Start-Sleep 1
   [System.Windows.Forms.SendKeys]::SendWait(" ")
-  Start-Sleep 6
-  Picture "$name-playing"
+  Start-Sleep 2
+  Picture "$name-paused"
   if ($app.HasExited) { throw "The player closed by itself ($name), code $($app.ExitCode)" }
   $app.CloseMainWindow() | Out-Null
   if (-not $app.WaitForExit(8000)) { $app.Kill(); throw "The player didn't close ($name)" }
@@ -61,6 +61,27 @@ function Click($app, $right, $down) {
   [Check.Window]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
   [Check.Window]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
   Start-Sleep -Milliseconds 400
+}
+
+# Opens the browsing screens, and the page of the title on top.
+function Try-Browsing($name, $video) {
+  $env:BACKROW_LOG = "1"
+  $env:BACKROW_VIDEO = $video
+  $env:BACKROW_FOLDER = Join-Path $env:TEMP "backrow-$name"
+  $app = Start-Process $Player -PassThru -RedirectStandardError "$Pictures\$name.log" -RedirectStandardOutput "$Pictures\$name.out"
+  Start-Sleep 5
+  $app.Refresh()
+  [Check.Window]::MoveWindow($app.MainWindowHandle, 0, 0, 1000, 700, $true) | Out-Null
+  Start-Sleep 7
+  Picture "$name-home"
+  Click $app -425 -6
+  Start-Sleep 4
+  Picture "$name-title"
+  if ($app.HasExited) { throw "The app closed by itself ($name), code $($app.ExitCode)" }
+  $app.CloseMainWindow() | Out-Null
+  if (-not $app.WaitForExit(8000)) { $app.Kill(); throw "The app didn't close ($name)" }
+  Get-Content "$Pictures\$name.log" | Select-String 'error|panicked|backrow: [^ ]' | Select-Object -Last 30 | ForEach-Object { Write-Host "$name $_" }
+  Remove-Item Env:BACKROW_FOLDER
 }
 
 # Plays the clip as a torrent that this machine shares with itself, slowly.
@@ -103,6 +124,7 @@ function Try-Torrent($name, $video) {
 
 # GitHub's machines have no graphics card. "no-card" is what such a PC gets; "layer" makes Rune
 # and mpv use Windows' stand-in for one, so that what other PCs get is tried too.
+Try-Browsing "browse" ""
 Try-Player "no-card" ""
 Try-Player "no-card-mp4" "" "clip.mp4"
 Try-Torrent "torrent" ""
@@ -111,6 +133,7 @@ $env:WGPU_DX12_PRESENTATION_SYSTEM = "visual"
 $env:RUNE_CPU_FIRST = "off"
 $env:RUNE_RESIZE_SYNC = "on"
 $env:RUNE_GPU_LOG = "1"
+Try-Browsing "layer-browse" "layer"
 Try-Player "layer" "layer"
 Try-Player "layer-mp4" "layer" "clip.mp4"
 Try-Torrent "layer-torrent" "layer"

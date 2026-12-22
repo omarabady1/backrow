@@ -2,6 +2,7 @@
 //! and mpv's events in one queue, keeps the movie in step with the room, and publishes a
 //! `Snapshot` for the window to draw. The window never waits for mpv or the network.
 
+use crate::addon_parse::StreamSource;
 use crate::mpv::{Kind, Mpv, MpvEvent, Value, Watcher};
 use crate::protocol::{
     ChatMessage, ClientMessage, MAX_CHAT_LENGTH, MAX_NAME_LENGTH, Member, MemberCopy, Playback,
@@ -35,7 +36,17 @@ pub enum Command {
     FindTorrent(String),
     /// Plays one of the movies `Finding` lists. The person has confirmed they may share it.
     PlayTorrent(usize),
+    /// Plays a title from what an addon gives for it. `Snapshot::answer` says how it went, by
+    /// this number. The person has confirmed they may share it.
+    PlayTitle {
+        number: u32,
+        title: String,
+        from: StreamSource,
+    },
     CancelTorrent,
+    /// Closes the movie, when there's no room.
+    Close,
+    ForgetNotice,
     StartRoom {
         name: String,
     },
@@ -96,6 +107,8 @@ pub struct Finding {
 
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
+    /// Which one this is: a new one has a higher number.
+    pub number: u64,
     pub room: Option<RoomView>,
     /// Opening a room, before there's one to show.
     pub opening_room: bool,
@@ -104,6 +117,8 @@ pub struct Snapshot {
     pub needs_file: Option<String>,
     /// A torrent the person is opening.
     pub finding: Option<Finding>,
+    /// What came of the `Command::PlayTitle` with this number.
+    pub answer: Option<(u32, Result<(), String>)>,
     /// Since when the open movie, a torrent, has been waiting for people who share it.
     pub fetching: Option<Instant>,
     pub download: Option<Progress>,
@@ -187,6 +202,7 @@ impl Engine {
             torrents: None,
             torrent_number: 0,
             found: None,
+            wanted: None,
         };
         let thread = std::thread::spawn(move || worker.run(&inputs));
         Engine {
@@ -216,6 +232,8 @@ impl Engine {
 /// The movie this PC has open.
 #[derive(Default)]
 struct Media {
+    /// What to call it, when that's better than its file's name.
+    name: Option<String>,
     /// As the room would describe it.
     source: Option<Source>,
     /// The room's source this copy stands for; None for a file opened outside a room.
@@ -263,6 +281,16 @@ struct Worker {
     torrent_number: u32,
     /// What `view.finding` lists.
     found: Option<Found>,
+    /// The title a torrent is being looked up for.
+    wanted: Option<Wanted>,
+}
+
+/// A title to play from a torrent, and which of its files the addon meant.
+struct Wanted {
+    number: u32,
+    title: String,
+    file_index: Option<usize>,
+    file_name: Option<String>,
 }
 
 impl Worker {
@@ -294,6 +322,13 @@ impl Worker {
                 Ok(Input::TorrentFound(..) | Input::TorrentReady(..)) => {}
                 Err(RecvTimeoutError::Timeout) => {
                     next_tick = Instant::now() + TICK;
+                    if self.media.source.is_none()
+                        && self.room.is_none()
+                        && self.view.finding.is_none()
+                    {
+                        // Nothing changes by itself while browsing.
+                        continue;
+                    }
                     self.tick();
                 }
             }
@@ -308,6 +343,7 @@ impl Worker {
 
     fn publish(&mut self) {
         let media = &self.media;
+        self.view.number += 1;
         self.view.loaded = media.loaded;
         self.view.loading = media.source.is_some() && !media.loaded && !media.failed;
         self.view.buffering = media.loaded && (media.starved || media.seeking);
@@ -316,7 +352,10 @@ impl Worker {
             _ => media.loaded && !media.paused,
         };
         self.view.download = self.torrents.as_ref().and_then(Torrents::progress);
-        self.view.title = media.source.as_ref().map(|s| s.title().to_string());
+        self.view.title = media.source.as_ref().map(|source| {
+            let name = media.name.as_deref();
+            name.unwrap_or_else(|| source.title()).to_string()
+        });
         *self.shared.lock().unwrap() = self.view.clone();
         (self.waker)();
     }
@@ -358,10 +397,22 @@ impl Worker {
             Command::FindTorrent(magnet) => self.find_torrent(magnet),
             Command::PlayTorrent(index) => self.play_found(index),
             Command::CancelTorrent => {
-                if self.view.finding.take().is_some() {
+                if self.view.finding.is_some() || self.wanted.is_some() {
                     self.stop_torrent();
                 }
             }
+            Command::PlayTitle {
+                number,
+                title,
+                from,
+            } => self.play_title(number, title, from),
+            Command::Close => {
+                if self.room.is_none() {
+                    self.view.notice = None;
+                    self.unload();
+                }
+            }
+            Command::ForgetNotice => self.view.notice = None,
             Command::StartRoom { name } => {
                 if self.room.is_some() || self.view.opening_room {
                     return;
@@ -530,6 +581,44 @@ impl Worker {
             .then(|| self.playback().and_then(|p| p.source.clone()))
             .flatten();
         self.load(&path.to_string_lossy(), source, stands_for, true);
+        self.start_alone();
+    }
+
+    /// They asked to watch it, so it starts by itself. A room starts it once everyone's ready.
+    fn start_alone(&mut self) {
+        if self.view.room.is_none() {
+            self.pause(false);
+        }
+    }
+
+    fn play_title(&mut self, number: u32, title: String, from: StreamSource) {
+        self.stop_search();
+        (self.view.notice, self.view.answer) = (None, None);
+        match from {
+            StreamSource::Url(url) => {
+                let source = Source::Url {
+                    url: url.clone(),
+                    title: Some(title),
+                };
+                self.load(&url, source, None, false);
+                self.start_alone();
+                self.view.answer = Some((number, Ok(())));
+            }
+            StreamSource::Torrent {
+                magnet,
+                file_index,
+                file_name,
+            } => {
+                self.unload();
+                self.wanted = Some(Wanted {
+                    number,
+                    title,
+                    file_index,
+                    file_name,
+                });
+                self.look_up(magnet);
+            }
+        }
     }
 
     fn load(&mut self, address: &str, source: Source, stands_for: Option<Source>, own_file: bool) {
@@ -611,20 +700,26 @@ impl Worker {
         {
             self.unload();
         }
-        self.torrent_number += 1;
-        let (number, input) = (self.torrent_number, self.input.clone());
         self.view.finding = Some(Finding {
             name: magnet_name(&magnet),
             since: Instant::now(),
             videos: None,
         });
-        if let Some(torrents) = self.torrents() {
-            torrents.find(magnet, move |found| {
-                input.send(Input::TorrentFound(number, found)).ok();
-            });
-        } else {
-            self.view.finding = None;
-        }
+        self.look_up(magnet);
+    }
+
+    /// Asks the people sharing a torrent for its file list, which comes to `torrent_found`.
+    fn look_up(&mut self, magnet: String) {
+        self.torrent_number += 1;
+        let (number, input) = (self.torrent_number, self.input.clone());
+        let found = move |found| {
+            input.send(Input::TorrentFound(number, found)).ok();
+        };
+        let Some(torrents) = self.torrents() else {
+            let why = self.view.notice.take().unwrap_or_default();
+            return self.torrent_found(Err(why));
+        };
+        torrents.find(magnet, found);
     }
 
     /// The file list is here. The person picks from it, or a guest gets what the room plays.
@@ -632,6 +727,10 @@ impl Worker {
         let found = match found {
             Ok(found) => found,
             Err(e) => {
+                if let Some(wanted) = self.wanted.take() {
+                    self.view.answer = Some((wanted.number, Err(e)));
+                    return;
+                }
                 if self.view.finding.take().is_none() {
                     self.media.failed = true;
                     self.view.fetching = None;
@@ -639,6 +738,12 @@ impl Worker {
                 return self.notice(e);
             }
         };
+        if let Some(wanted) = self.wanted.take() {
+            let index = wanted_file(&found.videos, &wanted);
+            self.play_file(found, index, Some(wanted.title));
+            self.view.answer = Some((wanted.number, Ok(())));
+            return;
+        }
         if let (None, Some(Source::Torrent { file_index, .. })) =
             (&self.view.finding, &self.media.source)
             && self.view.fetching.is_some()
@@ -656,9 +761,12 @@ impl Worker {
     }
 
     fn play_found(&mut self, index: usize) {
-        let Some(found) = self.found.take() else {
-            return;
-        };
+        if let Some(found) = self.found.take() {
+            self.play_file(found, index, None);
+        }
+    }
+
+    fn play_file(&mut self, found: Found, index: usize, name: Option<String>) {
         self.view.finding = None;
         let Some(video) = found.videos.iter().find(|video| video.index == index) else {
             return;
@@ -672,6 +780,7 @@ impl Worker {
         };
         self.unload();
         self.prepare(source, None, false);
+        self.media.name = name;
         self.fetch(found, index);
         // Friends start looking for it now, not once it plays here.
         self.offer_movie();
@@ -686,15 +795,7 @@ impl Worker {
         self.unload();
         self.prepare(source.clone(), Some(source), false);
         self.view.fetching = Some(Instant::now());
-        self.torrent_number += 1;
-        let (number, input) = (self.torrent_number, self.input.clone());
-        if let Some(torrents) = self.torrents() {
-            torrents.find(magnet, move |found| {
-                input.send(Input::TorrentFound(number, found)).ok();
-            });
-        } else {
-            self.media.failed = true;
-        }
+        self.look_up(magnet);
     }
 
     fn fetch(&mut self, found: Found, index: usize) {
@@ -714,10 +815,7 @@ impl Worker {
         match ready {
             Ok(()) => {
                 self.open_in_mpv(ADDRESS);
-                // They pressed Play. A room starts it once everyone's copy is ready.
-                if self.view.room.is_none() {
-                    self.pause(false);
-                }
+                self.start_alone();
             }
             Err(e) => {
                 self.view.fetching = None;
@@ -730,7 +828,7 @@ impl Worker {
     /// Forgets a torrent that was being looked up.
     fn stop_search(&mut self) {
         self.found = None;
-        if self.view.finding.take().is_some() {
+        if self.view.finding.is_some() || self.wanted.is_some() {
             self.stop_torrent();
         }
     }
@@ -738,7 +836,7 @@ impl Worker {
     /// Nothing downloads or uploads unless its movie is open.
     fn stop_torrent(&mut self) {
         self.torrent_number += 1;
-        self.found = None;
+        (self.found, self.wanted) = (None, None);
         (self.view.finding, self.view.fetching) = (None, None);
         if let Some(torrents) = &mut self.torrents {
             torrents.stop();
@@ -868,13 +966,9 @@ impl Worker {
         self.view.room = None;
         self.view.needs_file = None;
         self.view.drift = None;
-        self.media.stands_for = None;
-        self.pause(true);
         self.set_rate(1.0);
-        // A link belongs to the room it came from; a file of your own stays open.
-        if !self.media.own_file {
-            self.unload();
-        }
+        // Nothing plays or downloads outside the party it was for.
+        self.unload();
     }
 
     fn room_now(&self) -> f64 {
@@ -982,8 +1076,9 @@ impl Worker {
                 file_size: *file_size,
                 duration_sec: (self.view.duration > 0.0).then_some(self.view.duration),
             },
-            // Its rights were confirmed when it was picked (see `Command::PlayTorrent`).
-            Some(torrent @ Source::Torrent { .. }) => torrent.clone(),
+            // The rights were confirmed when it was picked: see `Command::PlayTorrent` and
+            // `Command::PlayTitle`.
+            Some(source @ (Source::Torrent { .. } | Source::Url { .. })) => source.clone(),
             _ => return,
         };
         let position = self.time();
@@ -1119,6 +1214,20 @@ impl Worker {
     }
 }
 
+/// The file an addon means: the one it numbers or names, else the biggest video.
+fn wanted_file(videos: &[TorrentFile], wanted: &Wanted) -> usize {
+    let named = |video: &&TorrentFile| {
+        let name = video.name.rsplit(['/', '\\']).next().unwrap_or_default();
+        let wanted = wanted.file_name.as_deref();
+        wanted.is_some_and(|wanted| wanted.to_lowercase() == name.to_lowercase())
+    };
+    let numbered = videos.iter().find(|v| Some(v.index) == wanted.file_index);
+    numbered
+        .or_else(|| videos.iter().find(named))
+        .or_else(|| videos.iter().max_by_key(|video| video.size))
+        .map_or(0, |video| video.index)
+}
+
 fn magnet_name(magnet: &str) -> String {
     librqbit::Magnet::parse(magnet)
         .ok()
@@ -1143,4 +1252,36 @@ fn member_id() -> String {
     let mut bytes = [0u8; 12];
     getrandom::fill(&mut bytes).expect("the system has random numbers");
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picks_the_file_an_addon_means() {
+        let file = |index, name: &str, size| TorrentFile {
+            index,
+            name: name.into(),
+            size,
+        };
+        let videos = [
+            file(1, "Show/E01.mkv", 10),
+            file(2, "Show/E02.mkv", 30),
+            file(4, "Show/E03.mkv", 20),
+        ];
+        let pick = |file_index, file_name: Option<&str>| {
+            let wanted = Wanted {
+                number: 0,
+                title: String::new(),
+                file_index,
+                file_name: file_name.map(Into::into),
+            };
+            wanted_file(&videos, &wanted)
+        };
+        assert_eq!(pick(Some(4), Some("E01.mkv")), 4);
+        // The number is of something that isn't a video, so the name counts.
+        assert_eq!(pick(Some(0), Some("e01.MKV")), 1);
+        assert_eq!(pick(None, None), 2);
+    }
 }

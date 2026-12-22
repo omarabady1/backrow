@@ -1,16 +1,27 @@
-//! BackRow's test player in Rust: one window that plays a movie with subtitles and chat on top,
+//! BackRow in Rust: browse, and play a movie with subtitles and chat on top,
 //! in step with a BackRow room. See `README.md`.
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod addon_parse;
+mod addons;
+mod browse;
+mod browse_view;
+mod catalog;
+mod disk_cache;
 mod engine;
+mod folders;
 mod mpv;
+mod pictures;
+mod player;
 mod protocol;
 mod room;
 mod sync;
 mod torrents;
 mod ui;
 mod video;
+mod web;
+mod widgets;
 
 use engine::Engine;
 use mpv::Mpv;
@@ -50,7 +61,7 @@ fn player_options() -> Vec<(String, String)> {
         ("subs-fallback", "yes"),
         ("sub-font-size", "46"),
         ("sub-border-size", "2.5"),
-        ("audio-client-name", "BackRow player test"),
+        ("audio-client-name", "BackRow (Rust test)"),
     ]
     .iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -89,7 +100,7 @@ pub fn start(waker: Waker) -> Result<(Mpv, Video, Engine), String> {
 /// `backrow-player [movie, .torrent file or magnet link] [--room] [--join LINK] [--name NAME]`
 fn launch() -> Launch {
     let mut launch = Launch {
-        name: std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default(),
+        name: None,
         file: None,
         magnet: None,
         invite: None,
@@ -100,7 +111,7 @@ fn launch() -> Launch {
         match arg.as_str() {
             "--room" => launch.start_room = true,
             "--join" => launch.invite = args.next().cloned(),
-            "--name" => launch.name = args.next().cloned().unwrap_or_default(),
+            "--name" => launch.name = args.next().cloned(),
             _ if arg.starts_with("magnet:") => launch.magnet = Some(arg.clone()),
             _ => launch.file = Some(PathBuf::from(arg)),
         }
@@ -115,7 +126,7 @@ fn main() {
         on_key: Some(ui::on_key),
         min_size: Some((720.0, 480.0)),
         ..AppSpec::new(
-            "BackRow player test",
+            "BackRow (Rust test)",
             (1200.0, 720.0),
             || Ui::new(launch()),
             ui::view,
