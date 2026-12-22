@@ -126,6 +126,12 @@ export const Icon = {
       <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" />
     </svg>
   ),
+  swap: (
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 8.5h15M15.5 5l3.5 3.5-3.5 3.5" />
+      <path d="M20 16.5H5M8.5 13L5 16.5 8.5 20" />
+    </svg>
+  ),
   episodes: (
     <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M4 6h16M4 12h8M4 18h8" />

@@ -507,6 +507,7 @@ dialog.title-page .backdrop { position: absolute; height: min(62vh, 600px); z-in
 .source-text small { color: var(--muted); font-size: 13px; line-height: 19px; white-space: pre-line; overflow-wrap: anywhere; }
 .source-sheet .check, .source-sheet .actions, .source-sheet .alert { margin-top: 16px; }
 .source-sheet .lede { padding-right: 24px; }
+.source-sheet .file:has(input:disabled) { cursor: default; color: var(--muted); }
 .sources .note { color: var(--muted); font-size: 13px; }
 
 .party-sheet { max-height: calc(100vh - 48px); overflow-y: auto; }

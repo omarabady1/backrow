@@ -19,8 +19,8 @@ import { useMovieCopy, type CopyState } from "./useMovieCopy";
 import { CopyCard } from "./CopyCard";
 import { HostTools } from "./HostTools";
 import { EpisodePanel } from "./EpisodePanel";
-import { episodeCode, playingShow } from "./playing";
-import { SourceSheet, type Watch } from "./SourceSheet";
+import { episodeCode, playingTitle, type Watch } from "./playing";
+import { SourceSheet } from "./SourceSheet";
 import { ChatLog } from "./ChatLog";
 import { useBackButton } from "./backButton";
 import { useSessionRecorder, useStartAgain } from "./sessions";
@@ -249,11 +249,22 @@ function Room({
   // The chat drawer over the player, for writing while the movie fills the screen.
   const [chatOpen, setChatOpen] = useState(false);
   const closeChat = useCallback(() => setChatOpen(false), []);
-  // The show this episode is from, for the host to play its other episodes.
-  const show = useMemo(() => (source && room.isHost && backrow ? playingShow(source) : null), [source, room.isHost]);
+  // What this movie is, when the host picked it while browsing: they can play it from another source,
+  // and a show's other episodes.
+  const title = useMemo(() => (source && room.isHost && backrow ? playingTitle(source) : null), [source, room.isHost]);
+  const { show } = title ?? {};
   const [episodesOpen, setEpisodesOpen] = useState(false);
   const closeEpisodes = useCallback(() => setEpisodesOpen(false), []);
   const [nextUp, setNextUp] = useState<Watch | null>(null);
+  const chooseSource =
+    title && title.id !== null
+      ? () => {
+          setEpisodesOpen(false);
+          setMenuOpen(false);
+          setChatOpen(false);
+          setNextUp({ type: title.type, id: title.id!, title: title.title, show });
+        }
+      : null;
   const search = useSubtitleSearch(target, menuOpen);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const clickTimer = useRef<number | undefined>(undefined);
@@ -579,6 +590,7 @@ function Room({
                   : []
               }
               skipWaiting={() => client.send({ type: "skipWaiting" })}
+              chooseSource={chooseSource}
             />
             <Toast action={playback?.lastAction ?? null} version={playback?.version ?? 0} />
             {hud && <Hud key={hud.id} text={hud.text} />}
@@ -599,12 +611,14 @@ function Room({
               onClose={closeMenu}
             />
           )}
-          {episodesOpen && show && (
+          {episodesOpen && title && show && (
             <EpisodePanel
+              type={title.type}
               show={show}
+              current={title.id}
               onPlay={(e) => {
                 setEpisodesOpen(false);
-                setNextUp({ type: show.type, id: e.id, title: `${show.name} ${episodeCode(e)}`, show: { id: show.id, name: show.name } });
+                setNextUp({ type: title.type, id: e.id, title: `${show.name} ${episodeCode(e)}`, show });
               }}
               onClose={closeEpisodes}
             />
@@ -634,13 +648,15 @@ function Room({
             menuOpen={menuOpen}
             episodesOpen={episodesOpen}
             onToggleEpisodes={
-              show &&
-              (() => {
-                setChatOpen(false);
-                setMenuOpen(false);
-                setEpisodesOpen((open) => !open);
-              })
+              show
+                ? () => {
+                    setChatOpen(false);
+                    setMenuOpen(false);
+                    setEpisodesOpen((open) => !open);
+                  }
+                : null
             }
+            onChooseSource={chooseSource}
             onToggleMenu={() => {
               setChatOpen(false);
               setMenuOpen((open) => !open);
@@ -697,10 +713,13 @@ function Room({
       {nextUp && (
         <SourceSheet
           watch={nextUp}
-          like={show?.from}
-          inUse={source?.kind === "torrent" ? source.infoHash : null}
+          like={nextUp.id === title?.id ? null : title?.from}
+          room={source}
+          isSame={nextUp.id === title?.id}
           onPlay={(next) => {
-            client.send({ type: "setSource", source: next, rightsConfirmed: true });
+            // The same movie carries on from where the room is; another episode starts at its beginning.
+            const positionSec = nextUp.id === title?.id && playback ? expectedPosition(playback, client.serverNow()) : 0;
+            client.send({ type: "setSource", source: next, rightsConfirmed: true, positionSec });
             setNextUp(null);
           }}
           onClose={() => setNextUp(null)}
@@ -772,6 +791,7 @@ function ScreenOverlay({
   loading,
   waitingFor,
   skipWaiting,
+  chooseSource,
 }: {
   isHost: boolean;
   source: PlaybackSource | null;
@@ -788,7 +808,14 @@ function ScreenOverlay({
   waitingFor: string[];
   /** Carry on without them. */
   skipWaiting: () => void;
+  /** For the host, when the movie came from browsing. */
+  chooseSource: (() => void) | null;
 }) {
+  const another = chooseSource && (
+    <button className="btn btn-out" onClick={chooseSource}>
+      Choose another source
+    </button>
+  );
   if (!source) {
     return (
       <div className="over">
@@ -814,6 +841,7 @@ function ScreenOverlay({
       <div className="over">
         <h2>Opening the video</h2>
         <p>Asking its server for the start of it.</p>
+        {another}
       </div>
     );
   }
@@ -831,6 +859,7 @@ function ScreenOverlay({
               ? "Nobody sharing this movie has answered yet. BackRow keeps trying, and it starts as soon as someone does."
               : `Connecting to ${source.fileName} (${formatBytes(source.fileSize)}). It downloads to your PC while you watch.`}
         </p>
+        {another}
       </div>
     );
   }
@@ -839,6 +868,7 @@ function ScreenOverlay({
       <div className="over">
         <h2>{source.kind === "file" ? "Your copy didn't start" : "The movie didn't start"}</h2>
         <p role="alert">{movie.error}</p>
+        {another}
       </div>
     );
   }
@@ -853,6 +883,7 @@ function ScreenOverlay({
         <button className="btn btn-out" onClick={retry}>
           Try again
         </button>
+        {another}
       </div>
     );
   }
@@ -938,6 +969,7 @@ function Controls({
   onToggleMenu,
   episodesOpen,
   onToggleEpisodes,
+  onChooseSource,
   chatOpen,
   onToggleChat,
   onFullscreen,
@@ -962,6 +994,8 @@ function Controls({
   episodesOpen: boolean;
   /** Null when this isn't an episode the host picked from a show. */
   onToggleEpisodes: (() => void) | null;
+  /** Null when the host didn't pick this movie while browsing. */
+  onChooseSource: (() => void) | null;
   chatOpen: boolean;
   onToggleChat: () => void;
   onFullscreen: () => void;
@@ -1079,6 +1113,11 @@ function Controls({
             "Nothing loaded yet"
           )}
         </p>
+        {onChooseSource && (
+          <button className="icon-btn" aria-label="Change source" aria-haspopup="dialog" title="Change source" onClick={onChooseSource}>
+            {Icon.swap}
+          </button>
+        )}
         {onToggleEpisodes && (
           <button
             className="icon-btn toggle"

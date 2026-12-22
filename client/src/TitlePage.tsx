@@ -5,9 +5,9 @@ import { TitleName } from "./BrowsePage";
 import { episodeToPlay, lastEpisode } from "./catalog";
 import { api } from "./desktop";
 import { Episodes } from "./Episodes";
-import { episodeCode, savePlayingShow, type PlayingShow } from "./playing";
+import { episodeCode, savePlaying, type PlayingTitle, type Watch } from "./playing";
 import { useScrollLock } from "./scrollLock";
-import { SourceSheet, type Watch } from "./SourceSheet";
+import { SourceSheet } from "./SourceSheet";
 import { movieKey, saveCopy } from "./ownCopies";
 import { startAgain } from "./sessions";
 import { message } from "./subtitles";
@@ -95,7 +95,11 @@ export function TitlePage({
         )}
         <StartParty
           episode={next}
-          show={next && { type: card.type, id: card.id, name: card.name, episodeId: null, from: null }}
+          title={
+            next
+              ? { type: card.type, id: null, title: card.name, show: { id: card.id, name: card.name }, from: null }
+              : { type: card.type, id: card.id, title: withYear(shown), from: null }
+          }
           onPlay={
             details &&
             (() => (next ? playEpisode(next) : setWatch({ type: card.type, id: card.id, title: withYear(shown) })))
@@ -137,11 +141,11 @@ const withYear = (card: TitleCard) => (card.year ? `${card.name} (${card.year.sl
 /** Plays the title from an addon, or picks a file on this PC and opens a room with it; friends then pick their own copies. */
 function StartParty({
   episode,
-  show,
+  title,
   onPlay,
 }: {
   episode: Episode | null;
-  show: PlayingShow | null;
+  title: PlayingTitle;
   onPlay: (() => void) | null;
 }) {
   const [busy, setBusy] = useState(false);
@@ -163,7 +167,7 @@ function StartParty({
         durationSec: media?.durationSec ?? null,
       };
       saveCopy(movieKey(source)!, { id: copy.id, delaySec: 0 });
-      if (show) savePlayingShow(source, show);
+      savePlaying(source, title);
       await startAgain({ source, positionSec: 0 });
     } catch (e) {
       setError(`Couldn't start a party: ${message(e)}`);

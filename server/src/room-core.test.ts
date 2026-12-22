@@ -148,6 +148,14 @@ describe("playback", () => {
     expect(playback(friend)).toMatchObject({ status: "idle", positionSec: 0, source: { url: URL_A } });
   });
 
+  it("carries on from the same spot with another source of the movie", () => {
+    const { host, friend } = roomWithVideo();
+    const source = { kind: "url" as const, url: "https://films.test/other.mp4" };
+    send(host, { type: "setSource", source, rightsConfirmed: true, positionSec: 600 });
+    // Idle after a new source: the first copy that's ready presses play from there.
+    expect(playback(friend)).toMatchObject({ status: "idle", positionSec: 600, source, lastAction: { kind: "source" } });
+  });
+
   it("needs the rights confirmation for a torrent", () => {
     const host = join("host_member", "Omar", true);
     const source = {

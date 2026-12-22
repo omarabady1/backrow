@@ -307,7 +307,7 @@ export class RoomCore {
           this.broadcast({ type: "subtitleShift", subtitleShift: null });
         }
         this.setPlayback(
-          { status: "idle", positionSec: 0, source: message.source },
+          { status: "idle", positionSec: message.positionSec ?? 0, source: message.source },
           { kind: "source", member },
         );
         return this.broadcastMembers();

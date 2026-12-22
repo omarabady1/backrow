@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent }
 import type { Episode } from "@backrow/shared";
 import { api } from "./desktop";
 import { Episodes } from "./Episodes";
-import type { PlayingShow } from "./playing";
 import { message } from "./subtitles";
 import { Icon } from "./ui";
 
@@ -15,11 +14,16 @@ function keepKeys(e: ReactKeyboardEvent): void {
 
 /** Over the player: every season and episode of the show that's playing, to switch without leaving. */
 export function EpisodePanel({
+  type,
   show,
+  current,
   onPlay,
   onClose,
 }: {
-  show: PlayingShow;
+  type: string;
+  show: { id: string; name: string };
+  /** The id of the episode that's playing, when it's known. */
+  current: string | null;
   onPlay: (episode: Episode) => void;
   onClose: () => void;
 }) {
@@ -27,7 +31,7 @@ export function EpisodePanel({
   const [episodes, setEpisodes] = useState<Episode[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const { type, id } = show;
+  const { id } = show;
   useEffect(() => {
     let live = true;
     api()
@@ -83,8 +87,8 @@ export function EpisodePanel({
       ) : (
         <Episodes
           episodes={episodes}
-          first={episodes.find((e) => e.id === show.episodeId)?.season}
-          current={show.episodeId}
+          first={episodes.find((e) => e.id === current)?.season}
+          current={current}
           onPlay={onPlay}
         />
       )}

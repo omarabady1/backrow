@@ -61,7 +61,8 @@ export type ClientMessage =
   /** Carry on without whoever the room is waiting for, until they catch up (anyone can). */
   | { type: "skipWaiting" }
   | { type: "chat"; text: string }
-  | { type: "setSource"; source: PlaybackSource; rightsConfirmed: boolean }
+  /** positionSec: where to start, when it takes over from another source of the same movie. */
+  | { type: "setSource"; source: PlaybackSource; rightsConfirmed: boolean; positionSec?: number }
   | { type: "stats"; stats: MemberStats | null }
   /** Which copy of the playing movie this member watches; null while they have none yet. */
   | { type: "copy"; copy: MemberCopy | null }
@@ -354,9 +355,14 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return text(d.text, MAX_CHAT_LENGTH) ? { type: "chat", text: d.text.trim() } : null;
     case "setSource": {
       const source = parseSource(d.source);
-      return source && typeof d.rightsConfirmed === "boolean"
-        ? { type: "setSource", source, rightsConfirmed: d.rightsConfirmed }
-        : null;
+      if (!source || typeof d.rightsConfirmed !== "boolean") return null;
+      if (d.positionSec !== undefined && !position(d.positionSec)) return null;
+      return {
+        type: "setSource",
+        source,
+        rightsConfirmed: d.rightsConfirmed,
+        ...(d.positionSec !== undefined && { positionSec: d.positionSec }),
+      };
     }
     case "stats": {
       const stats = parseStats(d.stats);

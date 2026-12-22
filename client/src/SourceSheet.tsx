@@ -3,20 +3,11 @@ import type { PlaybackSource, StreamAddon, TitleStream, TitleStreams } from "@ba
 import { useBackButton } from "./backButton";
 import { saveLastEpisode } from "./catalog";
 import { api } from "./desktop";
-import { infoHashOf, savePlayingShow, similarStream, type PickedFrom } from "./playing";
+import { infoHashOf, isPlaying, savePlaying, similarStream, type PickedFrom, type Watch } from "./playing";
 import { useScrollLock } from "./scrollLock";
 import { message } from "./subtitles";
 import { chooseFile } from "./torrentFiles";
 import { Icon } from "./ui";
-
-/** A movie or episode to watch: type and id as addons know it, and the name the room shows. */
-export interface Watch {
-  type: string;
-  id: string;
-  title: string;
-  /** The show an episode belongs to. */
-  show?: { id: string; name: string };
-}
 
 type Answer = TitleStreams | { error: string };
 
@@ -24,19 +15,23 @@ type Answer = TitleStreams | { error: string };
 export function SourceSheet({
   watch,
   like = null,
-  inUse = null,
+  room = null,
+  isSame = false,
   onPlay,
   onClose,
 }: {
   watch: Watch;
   /** Where the episode before came from: a source like it is chosen to begin with. */
   like?: PickedFrom | null;
-  /** The torrent that's playing in the room now: giving up on a source must not stop it. */
-  inUse?: string | null;
+  /** What the room plays now: giving up on another source must not stop it. */
+  room?: PlaybackSource | null;
+  /** The room already plays this movie or episode, from one of these sources. */
+  isSame?: boolean;
   /** Plays the source, in a new room or in the one that's open. */
   onPlay: (source: PlaybackSource) => Promise<void> | void;
   onClose: () => void;
 }) {
+  const inUse = room?.kind === "torrent" ? room.infoHash : null;
   const dialog = useRef<HTMLDialogElement>(null);
   const [addons, setAddons] = useState<StreamAddon[] | null>(null);
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
@@ -86,15 +81,12 @@ export function SourceSheet({
     try {
       const source = await roomSource(stream, watch.title, inUse);
       if (attempt.current !== stream) return;
-      if (watch.show) {
-        const addonId = Object.keys(answers).find((id) => {
-          const answer = answers[id]!;
-          return "streams" in answer && answer.streams.includes(stream);
-        })!;
-        const from = { addonId, group: stream.group, infoHash: infoHashOf(stream), name: stream.name };
-        saveLastEpisode(watch.show.id, watch.id);
-        savePlayingShow(source, { type: watch.type, ...watch.show, episodeId: watch.id, from });
-      }
+      const addonId = Object.keys(answers).find((id) => {
+        const answer = answers[id]!;
+        return "streams" in answer && answer.streams.includes(stream);
+      })!;
+      savePlaying(source, { ...watch, from: { addonId, group: stream.group, infoHash: infoHashOf(stream), name: stream.name } });
+      if (watch.show) saveLastEpisode(watch.show.id, watch.id);
       // The room has it now, so closing the sheet mustn't stop it.
       attempt.current = null;
       playing = true;
@@ -130,6 +122,7 @@ export function SourceSheet({
       </button>
       <section>
         <h2 id="sources-title">{watch.title}</h2>
+        {isSame && <p className="lede">Another source carries on from where you are, for everyone.</p>}
         {addons?.length === 0 ? (
           <p className="lede">
             None of your addons supplies video for this. Close this and use a file on your PC, or add an addon that does under Addons.
@@ -137,7 +130,7 @@ export function SourceSheet({
         ) : (
           <div className="sources">
             {addons?.map((addon) => (
-              <AddonSources key={addon.id} addon={addon} answer={answers[addon.id]} chosen={chosen} onChoose={choose} />
+              <AddonSources key={addon.id} addon={addon} answer={answers[addon.id]} chosen={chosen} playing={isSame ? room : null} onChoose={choose} />
             ))}
             {!addons && !error && (
               <p className="note" role="status">
@@ -165,7 +158,7 @@ export function SourceSheet({
         {chosen && (
           <div className="actions">
             <button className="btn btn-pri" disabled={busy || !rights} onClick={() => void play(chosen)}>
-              {busy ? (chosen.source.kind === "torrent" ? "Finding people sharing it…" : "Opening your room…") : "Play"}
+              {busy ? (chosen.source.kind === "torrent" ? "Finding people sharing it…" : room ? "Opening the video…" : "Opening your room…") : "Play"}
             </button>
           </div>
         )}
@@ -178,11 +171,14 @@ function AddonSources({
   addon,
   answer,
   chosen,
+  playing,
   onChoose,
 }: {
   addon: StreamAddon;
   answer: Answer | undefined;
   chosen: TitleStream | null;
+  /** What the room plays, if it's one of these. */
+  playing: PlaybackSource | null;
   onChoose: (stream: TitleStream) => void;
 }) {
   let body;
@@ -199,12 +195,22 @@ function AddonSources({
       <>
         {answer.streams.map((stream, i) => (
           <label key={i} className="file">
-            <input type="radio" name="source" checked={chosen === stream} onChange={() => onChoose(stream)} />
+            <input
+              type="radio"
+              name="source"
+              checked={chosen === stream}
+              disabled={playing !== null && isPlaying(stream, playing)}
+              onChange={() => onChoose(stream)}
+            />
             <span className="source-text">
               <b>{stream.name}</b>
               {stream.description && <small>{stream.description}</small>}
             </span>
-            <span className="file-meta">{stream.source.kind === "torrent" ? "Torrent" : "Direct"}</span>
+            {playing && isPlaying(stream, playing) ? (
+              <span className="pill">Playing</span>
+            ) : (
+              <span className="file-meta">{stream.source.kind === "torrent" ? "Torrent" : "Direct"}</span>
+            )}
           </label>
         ))}
         {answer.streams.length === 0 && answer.unplayable === 0 && <p className="note">Nothing for this one.</p>}

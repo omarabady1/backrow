@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlaybackSource, TitleStream } from "@backrow/shared";
-import { playingShow, savePlayingShow, similarStream, type PlayingShow } from "./playing";
+import { isPlaying, playingTitle, savePlaying, similarStream, type PlayingTitle } from "./playing";
 
 const HASH = "a".repeat(40);
 const OTHER = "b".repeat(40);
@@ -21,21 +21,21 @@ const torrent = (fileIndex: number): PlaybackSource => ({
   fileName: "a.mkv",
   fileSize: 1,
 });
-const show = (episodeId: string): PlayingShow => ({ type: "series", id: "tt1", name: "Show", episodeId, from: null });
+const episode = (id: string): PlayingTitle => ({ type: "series", id, title: "Show", show: { id: "tt1", name: "Show" }, from: null });
 
-describe("playingShow", () => {
+describe("playingTitle", () => {
   it("tells the episodes of one torrent apart", () => {
-    savePlayingShow(torrent(0), show("tt1:1:1"));
-    savePlayingShow(torrent(1), show("tt1:1:2"));
-    expect(playingShow(torrent(0))?.episodeId).toBe("tt1:1:1");
-    expect(playingShow(torrent(1))?.episodeId).toBe("tt1:1:2");
-    expect(playingShow(torrent(2))).toBeNull();
+    savePlaying(torrent(0), episode("tt1:1:1"));
+    savePlaying(torrent(1), episode("tt1:1:2"));
+    expect(playingTitle(torrent(0))?.id).toBe("tt1:1:1");
+    expect(playingTitle(torrent(1))?.id).toBe("tt1:1:2");
+    expect(playingTitle(torrent(2))).toBeNull();
   });
 
   it("knows a link by its address", () => {
-    savePlayingShow({ kind: "url", url: "https://films.test/1.mkv", title: "Show S01E01" }, show("tt1:1:1"));
-    expect(playingShow({ kind: "url", url: "https://films.test/1.mkv" })?.name).toBe("Show");
-    expect(playingShow({ kind: "url", url: "https://films.test/2.mkv" })).toBeNull();
+    savePlaying({ kind: "url", url: "https://films.test/1.mkv", title: "Show S01E01" }, episode("tt1:1:1"));
+    expect(playingTitle({ kind: "url", url: "https://films.test/1.mkv" })?.show?.name).toBe("Show");
+    expect(playingTitle({ kind: "url", url: "https://films.test/2.mkv" })).toBeNull();
   });
 });
 
@@ -59,5 +59,22 @@ describe("similarStream", () => {
 
   it("chooses nothing when nothing is like it", () => {
     expect(similarStream(streams, from)).toBeNull();
+  });
+});
+
+describe("isPlaying", () => {
+  const from = (fileIndex: number | null, infoHash = HASH): TitleStream => ({
+    name: "x",
+    description: null,
+    group: null,
+    source: { kind: "torrent", magnet: `magnet:?xt=urn:btih:${infoHash}&tr=x`, fileIndex, fileName: null },
+  });
+
+  it("knows the torrent and the file in it", () => {
+    expect(isPlaying(from(1), torrent(1))).toBe(true);
+    expect(isPlaying(from(null), torrent(1))).toBe(true);
+    expect(isPlaying(from(2), torrent(1))).toBe(false);
+    expect(isPlaying(from(1, OTHER), torrent(1))).toBe(false);
+    expect(isPlaying(from(1), { kind: "url", url: "https://films.test/1.mkv" })).toBe(false);
   });
 });
