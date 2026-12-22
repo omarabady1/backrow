@@ -625,7 +625,7 @@ impl Worker {
         match event {
             RoomEvent::Connected => {}
             RoomEvent::Dropped => room.online = false,
-            RoomEvent::Message(message) => match message {
+            RoomEvent::Message(message) => match *message {
                 ServerMessage::Hello { protocol_version } => {
                     if protocol_version > crate::protocol::PROTOCOL_VERSION {
                         self.notice("The room server is newer than this test player.");

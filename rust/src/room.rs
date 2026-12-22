@@ -36,7 +36,7 @@ pub struct Identity {
 pub enum RoomEvent {
     Connected,
     Dropped,
-    Message(ServerMessage),
+    Message(Box<ServerMessage>),
 }
 
 pub struct Room {
@@ -239,7 +239,7 @@ fn talk(
                     continue;
                 };
                 let closed = matches!(message, ServerMessage::Closed { .. });
-                on_event(RoomEvent::Message(message));
+                on_event(RoomEvent::Message(Box::new(message)));
                 if closed {
                     return End::Done;
                 }

@@ -394,7 +394,8 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     if !ui.controls {
         screen = screen.cursor(Cursor::Hidden);
     }
-    if let Some(video) = &ui.video {
+    // With nothing open, mpv's last picture would still be there.
+    if let Some(video) = ui.video.as_ref().filter(|_| ui.s.title.is_some()) {
         screen = video.show(screen);
     }
     let mut root = root.child(screen);
