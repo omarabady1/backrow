@@ -125,7 +125,7 @@ export class TorrentEngine {
         announce: parsed.announce ?? [],
       });
     }
-    await this.found(torrent);
+    await this.found(torrent, parsed.infoHash);
     if (this.paused) this.applyPause(torrent);
     if (!known) await this.saveMetadata(torrent);
     await this.store.markActive(torrent.infoHash, torrent.name);
@@ -389,9 +389,11 @@ export class TorrentEngine {
     this.lastUsed.set(infoHash, Date.now());
   }
 
-  /** Waits for a new torrent's file list, and removes the torrent if it never comes or nobody wants it any more. */
-  private async found(torrent: Torrent): Promise<void> {
-    const { infoHash } = torrent;
+  /**
+   * Waits for a new torrent's file list, and removes the torrent if it never comes or nobody wants
+   * it any more. The torrent itself doesn't know its infoHash yet right after it was added.
+   */
+  private async found(torrent: Torrent, infoHash: string): Promise<void> {
     const started = Date.now();
     const stopAsking = this.keepAsking(torrent);
     try {

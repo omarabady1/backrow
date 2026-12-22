@@ -34,8 +34,11 @@ vi.mock("webtorrent", async () => {
     torrentFile = null;
     pause = vi.fn();
     resume = vi.fn();
-    constructor(readonly infoHash: string) {
+    // Like the real one, it only knows its hash a moment after it was added.
+    infoHash: string | undefined;
+    constructor(hash: string) {
       super();
+      setImmediate(() => (this.infoHash = hash));
     }
     arrive() {
       this.ready = true;
