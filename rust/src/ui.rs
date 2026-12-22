@@ -1,9 +1,10 @@
 //! The window: the movie edge to edge, with the controls and chat drawn over it.
 
-use crate::engine::{Command, Engine, Snapshot, Track};
+use crate::engine::{Command, Engine, Finding, Snapshot, Track};
 use crate::mpv::Mpv;
 use crate::protocol::{Member, Status};
 use crate::sync::format_time;
+use crate::torrents::{Progress, TorrentFile};
 use crate::video::Video;
 use rune::tok::TextStyle;
 use rune::{
@@ -21,6 +22,8 @@ const CHAT_WIDTH: f32 = 340.0;
 const BAR_HEIGHT: f32 = 112.0;
 const JUMP_SEC: f64 = 10.0;
 
+/// How long finding people for a torrent is nothing unusual.
+const STILL_LOOKING: Duration = Duration::from_secs(90);
 const VIDEO_FILES: [&str; 10] = [
     "mkv", "mp4", "m4v", "webm", "avi", "mov", "ts", "m2ts", "wmv", "mpg",
 ];
@@ -71,6 +74,7 @@ mod icon {
     pub const CHAT: &str =
         "M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z";
     pub const TRACKS: &str = "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM7 12.5h4M13.5 12.5H17M7 15.5h7";
+    pub const CHECK: &str = "M5 12.5l4.5 4.5L19 7";
     pub const OPEN: &str =
         "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z";
 }
@@ -86,6 +90,10 @@ pub struct Ui {
     name: TextEdit,
     invite: TextEdit,
     draft: TextEdit,
+    /// Which movie of a torrent is picked; None is the first one listed.
+    picked: Option<usize>,
+    /// The person has the rights to share what they picked.
+    rights: bool,
     chat_open: bool,
     tracks_open: bool,
     /// Where the person is dragging the playhead to.
@@ -98,6 +106,7 @@ pub struct Ui {
     size: (u32, u32),
     /// A file named on the command line.
     first_file: Option<PathBuf>,
+    first_magnet: Option<String>,
     /// An invite named on the command line.
     first_invite: Option<String>,
     first_room: bool,
@@ -106,6 +115,7 @@ pub struct Ui {
 pub struct Launch {
     pub name: String,
     pub file: Option<PathBuf>,
+    pub magnet: Option<String>,
     pub invite: Option<String>,
     pub start_room: bool,
 }
@@ -122,6 +132,8 @@ impl Ui {
             name: TextEdit::new(launch.name),
             invite: TextEdit::new(""),
             draft: TextEdit::new(""),
+            picked: None,
+            rights: false,
             chat_open: true,
             tracks_open: false,
             scrub: None,
@@ -131,6 +143,7 @@ impl Ui {
             copied: None,
             size: (0, 0),
             first_file: launch.file,
+            first_magnet: launch.magnet,
             first_invite: launch.invite,
             first_room: launch.start_room,
         }
@@ -149,6 +162,19 @@ impl Ui {
         }
     }
 
+    /// Opens what was pasted: an invite, or a magnet link.
+    fn open_link(&mut self) {
+        let link = self.invite.text.trim().to_string();
+        if link.starts_with("magnet:") {
+            (self.picked, self.rights) = (None, false);
+            self.send(Command::FindTorrent(link));
+            self.invite.replace_text("");
+        } else {
+            let name = self.name.text.clone();
+            self.send(Command::JoinRoom { name, invite: link });
+        }
+    }
+
     /// On the start screen, nothing is open and there's no room.
     fn at_start(&self) -> bool {
         self.s.room.is_none() && self.s.title.is_none()
@@ -161,7 +187,10 @@ impl Ui {
         };
         let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
         options.filters = vec![
-            ("Movies".into(), list(&VIDEO_FILES)),
+            (
+                "Movies and torrents".into(),
+                list(&[&VIDEO_FILES[..], &["torrent"]].concat()),
+            ),
             (
                 "Subtitles".into(),
                 list(&["srt", "ass", "ssa", "vtt", "sub"]),
@@ -191,6 +220,9 @@ pub fn setup(ui: &mut Ui, waker: Waker) {
             }
             if let Some(file) = ui.first_file.take() {
                 ui.send(Command::Open(file));
+            }
+            if let Some(magnet) = ui.first_magnet.take() {
+                ui.send(Command::FindTorrent(magnet));
             }
         }
         Err(e) => ui.broken = Some(e),
@@ -249,7 +281,11 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
         tx.set_keep_awake(ui.s.playing);
         ui.moved = Instant::now();
     }
-    let busy = ui.scrub.is_some() || ui.tracks_open || !ui.s.playing || ui.at_start();
+    let busy = ui.scrub.is_some()
+        || ui.tracks_open
+        || !ui.s.playing
+        || ui.at_start()
+        || ui.s.finding.is_some();
     let quiet = ui.moved.elapsed();
     ui.set_controls(busy || quiet < HIDE_AFTER);
     if ui.controls && !busy {
@@ -428,8 +464,11 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     }
     let mut root = root.child(screen);
 
+    if let Some(finding) = &ui.s.finding {
+        return root.child(page(finding_card(ui, finding, height)));
+    }
     if ui.at_start() {
-        return root.child(start_card(ui));
+        return root.child(page(start_card(ui)));
     }
     if let Some(message) = middle(ui) {
         root = root.child(
@@ -501,12 +540,36 @@ fn middle(ui: &Ui) -> Option<El> {
     if let Some(file) = &s.needs_file {
         return Some(notice(
             "Open your copy of the movie",
-            &format!(
-                "The room is watching {file}. This test player doesn't download, so pick the same file on this PC."
-            ),
+            &format!("The room is watching {file}. Pick the same file on this PC."),
             Some(pill("Open my copy", true, |_: &mut Ui, tx: &mut Tx| {
                 Ui::open(tx)
             })),
+        ));
+    }
+    if let Some(since) = s.fetching {
+        let (title, body) = match &s.download {
+            Some(download) if download.checking => (
+                "Checking what's already here".to_string(),
+                "It carries on from what this PC downloaded before.".to_string(),
+            ),
+            Some(download) if download.people > 0 => (
+                "Getting the start of the movie".to_string(),
+                speed(download),
+            ),
+            _ => (
+                looking(since).to_string(),
+                "On a torrent with few people sharing it, this can take a few minutes.".to_string(),
+            ),
+        };
+        let guest = s.room.as_ref().is_some_and(|room| !room.is_host);
+        return Some(notice(
+            &title,
+            &body,
+            guest.then(|| {
+                pill("Use my own copy", false, |_: &mut Ui, tx: &mut Tx| {
+                    Ui::open(tx)
+                })
+            }),
         ));
     }
     if s.title.is_none() {
@@ -514,12 +577,41 @@ fn middle(ui: &Ui) -> Option<El> {
         return Some(if host {
             notice(
                 "Pick a movie for the room",
-                "Everyone opens their own copy. Drop a file here, or choose one.",
-                Some(pill("Open a movie", true, |_: &mut Ui, tx: &mut Tx| {
-                    Ui::open(tx)
-                })),
+                "Drop a movie or a .torrent file here, choose one, or paste a magnet link.",
+                Some(
+                    row()
+                        .gap(8.0)
+                        .center_y()
+                        .child(
+                            row()
+                                .w(220.0)
+                                .h(36.0)
+                                .px(16.0)
+                                .center_y()
+                                .radius(18.0)
+                                .fill(ink::raised())
+                                .child(
+                                    field(&ui.invite, "Magnet link", |ui| &mut ui.invite)
+                                        .key("magnet")
+                                        .label("Magnet link")
+                                        .on_submit(|ui: &mut Ui, _: &mut Tx| {
+                                            if ui.invite.text.trim().starts_with("magnet:") {
+                                                ui.open_link();
+                                            }
+                                        })
+                                        .grow(1.0),
+                                ),
+                        )
+                        .child(pill("Open a movie", true, |_: &mut Ui, tx: &mut Tx| {
+                            Ui::open(tx)
+                        })),
+                ),
             )
         } else {
+            // The room's own line at the top says it's connecting.
+            if !s.room.as_ref().is_some_and(|room| room.online) {
+                return None;
+            }
             notice(
                 "Waiting for the host",
                 "The host hasn't picked a movie yet.",
@@ -566,15 +658,18 @@ fn middle(ui: &Ui) -> Option<El> {
         ));
     }
     (s.loading || s.buffering).then(|| {
-        text("Loading…")
-            .key("loading")
-            .font(style(14.0, 500.0))
-            .color(ink::text())
-            .px(16.0)
-            .py(8.0)
-            .radius(18.0)
-            .fill(ink::glass())
-            .enter_delay(0.4)
+        let how = s.download.as_ref().filter(|download| download.part < 1.0);
+        text(how.map_or("Loading…".into(), |how| {
+            format!("Loading… {}", speed(how))
+        }))
+        .key("loading")
+        .font(style(14.0, 500.0))
+        .color(ink::text())
+        .px(16.0)
+        .py(8.0)
+        .radius(18.0)
+        .fill(ink::glass())
+        .enter_delay(0.4)
     })
 }
 
@@ -597,16 +692,13 @@ fn start_card(ui: &Ui) -> El {
                     .child(edit.grow(1.0)),
             )
     };
-    let join = |ui: &mut Ui, _: &mut Tx| {
-        let (name, invite) = (ui.name.text.clone(), ui.invite.text.clone());
-        ui.send(Command::JoinRoom { name, invite });
-    };
+    let join = |ui: &mut Ui, _: &mut Tx| ui.open_link();
     let start = if ui.s.opening_room {
         "Opening a room…"
     } else {
         "Start a room"
     };
-    let card = col()
+    col()
         .key("start")
         .w(420.0)
         .padding(28.0)
@@ -623,7 +715,7 @@ fn start_card(ui: &Ui) -> El {
                 )
                 .child(
                     text(
-                        "Built in Rust with Rune. It plays files from this PC, alone or in a room.",
+                        "Built in Rust with Rune. It plays files and torrents, alone or in a room.",
                     )
                     .font(style(14.0, 400.0))
                     .color(ink::muted())
@@ -648,26 +740,198 @@ fn start_card(ui: &Ui) -> El {
                 })),
         )
         .child(input(
-            "Or join a room",
-            field(&ui.invite, "Paste an invite link", |ui| &mut ui.invite)
+            "Or paste an invite or a magnet link",
+            field(&ui.invite, "Invite or magnet link", |ui| &mut ui.invite)
                 .key("invite")
-                .label("Invite link")
+                .label("Invite or magnet link")
                 .on_submit(join),
         ))
-        .child(row().child(pill("Join", false, join)))
+        .child(row().child(pill("Go", false, join)))
         .children(ui.s.notice.as_ref().map(|n| {
             text(n.clone())
                 .key("start-notice")
                 .font(style(13.0, 400.0))
                 .color(ink::warning())
                 .wrap()
-        }));
+        }))
+}
+
+fn page(card: El) -> El {
     el().key("start-page")
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
         .center()
         .child(card)
+}
+
+/// Opening a torrent: waiting for its file list, then picking a movie from it.
+fn finding_card(ui: &Ui, finding: &Finding, height: f32) -> El {
+    let title = |label: &str| {
+        text(label.to_string())
+            .font(style(20.0, 600.0))
+            .color(ink::text())
+            .wrap()
+    };
+    let name = text(finding.name.clone())
+        .key("torrent-name")
+        .font(style(14.0, 400.0))
+        .color(ink::muted())
+        .dir_by_paragraph()
+        .truncate();
+    let cancel = pill("Cancel", false, |ui: &mut Ui| {
+        ui.send(Command::CancelTorrent)
+    });
+    let card = col()
+        .key("torrent")
+        .w(560.0)
+        .padding(28.0)
+        .gap(18.0)
+        .radius(20.0)
+        .fill(Color::srgb(0x111111));
+    let Some(videos) = &finding.videos else {
+        return card
+            .child(
+                col()
+                    .gap(4.0)
+                    .child(title(looking(finding.since)))
+                    .child(name)
+                    .child(
+                        text("Someone sharing it has to send its list of files first.")
+                            .font(style(14.0, 400.0))
+                            .color(ink::muted())
+                            .wrap(),
+                    ),
+            )
+            .child(row().child(cancel));
+    };
+    let picked = ui
+        .picked
+        .filter(|index| videos.iter().any(|video| video.index == *index))
+        .or_else(|| {
+            // The first episode, or the movie rather than its extras.
+            let largest = videos.iter().map(|video| video.size).max()?;
+            let first = videos.iter().find(|video| video.size >= largest / 2)?;
+            Some(first.index)
+        });
+    let choice = |video: &TorrentFile| {
+        let index = video.index;
+        let on = picked == Some(index);
+        row()
+            .key(format!("video-{index}"))
+            .h(40.0)
+            .px(12.0)
+            .gap(10.0)
+            .center_y()
+            .radius(10.0)
+            .hover_fill(ink::raised())
+            .child(el().size(7.0, 7.0).radius(3.5).fill(if on {
+                ink::accent()
+            } else {
+                ink::clear()
+            }))
+            .child(
+                text(video.name.clone())
+                    .font(style(14.0, if on { 600.0 } else { 400.0 }))
+                    .color(if on { ink::text() } else { ink::muted() })
+                    .dir_by_paragraph()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
+            )
+            .child(
+                text(size(video.size))
+                    .font(digits(13.0, 400.0))
+                    .color(ink::faint()),
+            )
+            .on_press(move |ui: &mut Ui| ui.picked = Some(index))
+    };
+    let rights = row()
+        .key("rights")
+        .gap(10.0)
+        .center_y()
+        .label("I have the rights to share this")
+        .child(
+            el().size(20.0, 20.0)
+                .center()
+                .radius(6.0)
+                .fill(if ui.rights {
+                    ink::text()
+                } else {
+                    ink::raised()
+                })
+                .children(
+                    ui.rights
+                        .then(|| draw(icon::CHECK, 14.0, false, Color::srgb(0x000000))),
+                ),
+        )
+        .child(
+            text("I have the rights to share this")
+                .font(style(14.0, 400.0))
+                .color(ink::text()),
+        )
+        .on_press(|ui: &mut Ui| ui.rights = !ui.rights);
+    let ready = ui.rights;
+    let play = pill("Play", ready, move |ui: &mut Ui| {
+        if let Some(index) = picked.filter(|_| ui.rights) {
+            (ui.picked, ui.rights) = (None, false);
+            ui.send(Command::PlayTorrent(index));
+        }
+    })
+    .opacity(if ready { 1.0 } else { 0.5 });
+    card.child(
+        col()
+            .gap(4.0)
+            .child(title(if videos.len() == 1 {
+                "Play this torrent"
+            } else {
+                "Pick what to play"
+            }))
+            .child(name),
+    )
+    .child(
+        col()
+            .key("videos")
+            .children(videos.iter().map(choice))
+            .scroll(ScrollSpec::default())
+            .max_h((height - 300.0).clamp(80.0, 360.0))
+            .min_h(0.0),
+    )
+    .child(
+        text("It downloads while you watch, and stops when you leave.")
+            .font(style(13.0, 400.0))
+            .color(ink::muted())
+            .wrap(),
+    )
+    .child(rights)
+    .child(row().gap(8.0).child(play).child(cancel))
+}
+
+fn looking(since: Instant) -> &'static str {
+    if since.elapsed() < STILL_LOOKING {
+        "Finding people sharing it"
+    } else {
+        "Still looking for people sharing it"
+    }
+}
+
+fn size(bytes: u64) -> String {
+    let megabytes = bytes as f64 / 1_000_000.0;
+    if megabytes >= 1000.0 {
+        format!("{:.1} GB", megabytes / 1000.0)
+    } else {
+        format!("{megabytes:.0} MB")
+    }
+}
+
+/// "1.2 MB/s from 5 people"
+fn speed(download: &Progress) -> String {
+    let people = match download.people {
+        1 => "1 person".to_string(),
+        n => format!("{n} people"),
+    };
+    let megabytes = download.bytes_per_sec as f64 / 1_000_000.0;
+    format!("{megabytes:.1} MB/s from {people}")
 }
 
 fn top_bar(ui: &Ui, width: f32) -> El {
@@ -860,12 +1124,22 @@ fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
         .child(clock)
         .child(el().grow(1.0))
         .child(
-            text(format!("Decoded by {decoder}, shown by {how}"))
-                .key("how")
-                .font(style(12.0, 400.0))
-                .color(ink::faint())
-                .shrink()
-                .truncate(),
+            text(match &s.download {
+                Some(download) if download.part >= 1.0 => "Downloaded".into(),
+                Some(download) => {
+                    format!(
+                        "{:.0}% here · {}",
+                        (download.part * 100.0).floor(),
+                        speed(download)
+                    )
+                }
+                None => format!("Decoded by {decoder}, shown by {how}"),
+            })
+            .key("how")
+            .font(style(12.0, 400.0))
+            .color(ink::faint())
+            .shrink()
+            .truncate(),
         )
         .child(icon_button(
             icon::OPEN,

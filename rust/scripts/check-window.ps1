@@ -1,10 +1,17 @@
 # Opens the built player on the test clip and takes pictures of the screen, for the GitHub check.
-param([string]$Player, [string]$Pictures)
+param([string]$Player, [string]$Pictures, [string]$Share)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 New-Item -ItemType Directory -Force $Pictures | Out-Null
 
-Add-Type -Name Window -Namespace Check -MemberDefinition '[DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr w, int x, int y, int width, int height, bool repaint);'
+Add-Type -Name Window -Namespace Check -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr w, int x, int y, int width, int height, bool repaint);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
+public struct Point { public int X, Y; }
+[DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, int[] sides);
+[DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr w, ref Point p);
+'@
 
 function Picture($name) {
   $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
@@ -43,10 +50,60 @@ function Try-Player($name, $video, $movie = "clip.mkv") {
   Get-Content "$Pictures\$name.log" | Select-String 'rune|adapter|error|Couldn|reconfig|backrow|vo/libmpv|Set property|first video|seek|VO:' | Select-Object -Last 90 | ForEach-Object { Write-Host "$name $_" }
 }
 
+# Clicks this far from the middle of the window.
+function Click($app, $right, $down) {
+  $sides = New-Object int[] 4
+  [Check.Window]::GetClientRect($app.MainWindowHandle, $sides) | Out-Null
+  $corner = New-Object Check.Window+Point
+  [Check.Window]::ClientToScreen($app.MainWindowHandle, [ref]$corner) | Out-Null
+  [Check.Window]::SetCursorPos($corner.X + $sides[2] / 2 + $right, $corner.Y + $sides[3] / 2 + $down) | Out-Null
+  Start-Sleep -Milliseconds 400
+  [Check.Window]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+  [Check.Window]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 400
+}
+
+# Plays the clip as a torrent that this machine shares with itself, slowly.
+function Try-Torrent($name) {
+  $env:BACKROW_MPV = "ao=null"
+  $env:BACKROW_LOG = "1"
+  $env:BACKROW_VIDEO = ""
+  $env:BACKROW_FOLDER = Join-Path $env:TEMP "backrow-torrent"
+  $clip = Resolve-Path "$PSScriptRoot\..\testdata\clip.mkv"
+  $sharing = Start-Process $Share -ArgumentList "`"$clip`"", 60 -PassThru -NoNewWindow -RedirectStandardOutput "$Pictures\share.out" -RedirectStandardError "$Pictures\share.log"
+  try {
+    Start-Sleep 5
+    $magnet = Get-Content "$Pictures\share.out" -TotalCount 1
+    Write-Host "sharing $magnet"
+    if (-not $magnet) { Get-Content "$Pictures\share.log"; throw "Nothing is shared" }
+    $app = Start-Process $Player -ArgumentList "`"$magnet`"" -PassThru -RedirectStandardError "$Pictures\$name.log" -RedirectStandardOutput "$Pictures\$name.out"
+    Start-Sleep 5
+    $app.Refresh()
+    [Check.Window]::MoveWindow($app.MainWindowHandle, 0, 0, 1000, 700, $true) | Out-Null
+    (New-Object -ComObject WScript.Shell).AppActivate($app.Id) | Out-Null
+    Start-Sleep 1
+    Picture "$name-pick"
+    Click $app -243 56
+    Click $app -222 101
+    Start-Sleep 5
+    Picture "$name-playing"
+    Get-ChildItem -Recurse -File $env:BACKROW_FOLDER | ForEach-Object { Write-Host "$name $($_.FullName) $($_.Length)" }
+    if ($app.HasExited) { throw "The player closed by itself ($name), code $($app.ExitCode)" }
+    $app.CloseMainWindow() | Out-Null
+    if (-not $app.WaitForExit(8000)) { $app.Kill(); throw "The player didn't close ($name)" }
+    $log = Get-Content "$Pictures\$name.log"
+    $log | Select-String 'error|Couldn|panicked|VO:|first video|backrow' | Select-Object -Last 40 | ForEach-Object { Write-Host "$name $_" }
+    if (-not ($log | Select-String 'VO:')) { throw "The torrent didn't play" }
+  } finally {
+    $sharing.Kill()
+  }
+}
+
 # GitHub's machines have no graphics card. "no-card" is what such a PC gets; "layer" makes Rune
 # and mpv use Windows' stand-in for one, so that what other PCs get is tried too.
 Try-Player "no-card" ""
 Try-Player "no-card-mp4" "" "clip.mp4"
+Try-Torrent "torrent"
 $env:WGPU_ADAPTER_NAME = "Microsoft Basic Render Driver"
 $env:WGPU_DX12_PRESENTATION_SYSTEM = "visual"
 $env:RUNE_CPU_FIRST = "off"

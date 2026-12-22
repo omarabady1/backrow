@@ -30,7 +30,7 @@ jobs:
 
       - run: cargo test --release
 
-      - run: cargo build --release
+      - run: cargo build --release --bins --example share
 
       - name: Put the player and libmpv in one folder
         shell: pwsh
@@ -48,7 +48,7 @@ jobs:
 
       - name: Open it and take pictures
         shell: pwsh
-        run: ./scripts/check-window.ps1 -Player package/backrow-player.exe -Pictures pictures
+        run: ./scripts/check-window.ps1 -Player package/backrow-player.exe -Pictures pictures -Share target/release/examples/share.exe
 
       - uses: actions/upload-artifact@v4
         if: always()

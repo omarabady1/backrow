@@ -87,8 +87,6 @@ pub enum Status {
 #[serde(rename_all = "camelCase")]
 pub struct LastAction {
     pub kind: String,
-    pub name: String,
-    pub position_sec: f64,
 }
 
 /// The room's one playback state. Positions are true at `updated_at` on the room's clock.
@@ -317,5 +315,19 @@ mod tests {
         assert_eq!(parse_invite(" backrow://r/ABC234#t=to_k-en "), ok);
         assert_eq!(parse_invite("https://x.dev/r/abc#t=x"), None);
         assert_eq!(parse_invite("https://x.dev/r/ABC234"), None);
+    }
+
+    /// The room acts by itself too, and then says no name.
+    #[test]
+    fn reads_a_wait() {
+        let state = r#"{"type":"state","playback":{"status":"waiting","positionSec":21.5,
+            "updatedAt":1797978366821,"version":9,"source":null,"lastAction":
+            {"kind":"wait","memberId":null,"name":null,"positionSec":21.5}}}"#;
+        let message: ServerMessage = serde_json::from_str(state).unwrap();
+        let ServerMessage::State { playback } = message else {
+            panic!("not a state")
+        };
+        assert_eq!(playback.status, Status::Waiting);
+        assert_eq!(playback.last_action.unwrap().kind, "wait");
     }
 }

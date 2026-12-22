@@ -235,8 +235,12 @@ fn talk(
             Ok(Message::Text(text)) => {
                 unanswered = 0;
                 // A message this player doesn't know the shape of isn't a reason to stop.
-                let Ok(message) = serde_json::from_str::<ServerMessage>(&text) else {
-                    continue;
+                let message = match serde_json::from_str::<ServerMessage>(&text) {
+                    Ok(message) => message,
+                    Err(e) => {
+                        eprintln!("The room sent something this player can't read: {e}");
+                        continue;
+                    }
                 };
                 let closed = matches!(message, ServerMessage::Closed { .. });
                 on_event(RoomEvent::Message(Box::new(message)));

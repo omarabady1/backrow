@@ -7,7 +7,7 @@ use libloading::Library;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::PathBuf;
 use std::ptr::null_mut;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const FORMAT_NONE: c_int = 0;
 const FORMAT_STRING: c_int = 1;
@@ -57,6 +57,107 @@ pub struct RenderParam {
     pub data: *mut c_void,
 }
 
+/// Something mpv can play that isn't a file or a link.
+pub trait ByteStream: Send {
+    /// Fills some of `buffer`: 0 at the end, None if it can't be read. May wait.
+    fn read(&mut self, buffer: &mut [u8]) -> Option<usize>;
+    fn seek(&mut self, to: u64) -> bool;
+    fn size(&self) -> u64;
+}
+
+/// A stream, and a way to end a read that's waiting.
+pub type Opened = (Box<dyn ByteStream>, Box<dyn Fn() + Send + Sync>);
+/// Opens the stream behind an address, or None if there's nothing there.
+pub type OpenStream = Box<dyn Fn() -> Option<Opened> + Send + Sync>;
+
+/// `mpv_stream_cb_info`, from mpv/stream_cb.h.
+#[repr(C)]
+struct RawStream {
+    cookie: *mut c_void,
+    read: Option<unsafe extern "C" fn(*mut c_void, *mut c_char, u64) -> i64>,
+    seek: Option<unsafe extern "C" fn(*mut c_void, i64) -> i64>,
+    size: Option<unsafe extern "C" fn(*mut c_void) -> i64>,
+    close: Option<unsafe extern "C" fn(*mut c_void)>,
+    cancel: Option<unsafe extern "C" fn(*mut c_void)>,
+}
+
+type OpenFn = unsafe extern "C" fn(*mut c_void, *mut c_char, *mut RawStream) -> c_int;
+
+const ERROR_LOADING_FAILED: c_int = -13;
+
+/// mpv calls everything but `cancel` from one thread at a time, so only that part is shared.
+struct Cookie {
+    stream: std::cell::UnsafeCell<Box<dyn ByteStream>>,
+    cancel: Box<dyn Fn() + Send + Sync>,
+}
+
+mod stream {
+    use super::{Cookie, ERROR_LOADING_FAILED, OpenStream, RawStream};
+    use std::ffi::{c_char, c_int, c_void};
+
+    /// # Safety
+    /// `open` is the `OpenStream` given to `mpv_stream_cb_add_ro`, `info` mpv's to fill in.
+    pub unsafe extern "C" fn open(
+        open: *mut c_void,
+        _address: *mut c_char,
+        info: *mut RawStream,
+    ) -> c_int {
+        // SAFETY: the player keeps the opener for as long as mpv runs.
+        let Some((stream, cancel)) = (unsafe { &*open.cast::<OpenStream>() })() else {
+            return ERROR_LOADING_FAILED;
+        };
+        let cookie = Box::new(Cookie {
+            stream: stream.into(),
+            cancel,
+        });
+        // SAFETY: mpv reads what is stored here after this returns.
+        unsafe {
+            *info = RawStream {
+                cookie: Box::into_raw(cookie).cast(),
+                read: Some(read),
+                seek: Some(seek),
+                size: Some(size),
+                close: Some(close),
+                cancel: Some(cancel_read),
+            };
+        }
+        0
+    }
+
+    // SAFETY, for all of these: `cookie` is the `Cookie` made in `open`, until `close`.
+
+    unsafe extern "C" fn read(cookie: *mut c_void, buffer: *mut c_char, length: u64) -> i64 {
+        let cookie = unsafe { &*cookie.cast::<Cookie>() };
+        // The buffer is mpv's, `length` long; it may hold anything, which bytes allow.
+        let buffer =
+            unsafe { std::slice::from_raw_parts_mut(buffer.cast::<u8>(), length as usize) };
+        let stream = unsafe { &mut *cookie.stream.get() };
+        stream.read(buffer).map_or(-1, |read| read as i64)
+    }
+
+    unsafe extern "C" fn seek(cookie: *mut c_void, to: i64) -> i64 {
+        let cookie = unsafe { &*cookie.cast::<Cookie>() };
+        let stream = unsafe { &mut *cookie.stream.get() };
+        match u64::try_from(to) {
+            Ok(place) if stream.seek(place) => to,
+            _ => i64::from(ERROR_LOADING_FAILED),
+        }
+    }
+
+    unsafe extern "C" fn size(cookie: *mut c_void) -> i64 {
+        let cookie = unsafe { &*cookie.cast::<Cookie>() };
+        unsafe { &*cookie.stream.get() }.size() as i64
+    }
+
+    unsafe extern "C" fn cancel_read(cookie: *mut c_void) {
+        (unsafe { &*cookie.cast::<Cookie>() }.cancel)();
+    }
+
+    unsafe extern "C" fn close(cookie: *mut c_void) {
+        drop(unsafe { Box::from_raw(cookie.cast::<Cookie>()) });
+    }
+}
+
 pub type RenderUpdateFn = unsafe extern "C" fn(*mut c_void);
 
 macro_rules! api {
@@ -97,6 +198,7 @@ api! {
     request_log_messages = "mpv_request_log_messages": fn(*mut c_void, *const c_char) -> c_int;
     wait_event = "mpv_wait_event": fn(*mut c_void, f64) -> *mut RawEvent;
     wakeup = "mpv_wakeup": fn(*mut c_void);
+    stream_add = "mpv_stream_cb_add_ro": fn(*mut c_void, *const c_char, *mut c_void, OpenFn) -> c_int;
     render_create = "mpv_render_context_create": fn(*mut *mut c_void, *mut c_void, *mut RenderParam) -> c_int;
     render_set_update_callback = "mpv_render_context_set_update_callback": fn(*mut c_void, Option<RenderUpdateFn>, *mut c_void);
     render_update = "mpv_render_context_update": fn(*mut c_void) -> u64;
@@ -161,6 +263,9 @@ pub enum MpvEvent {
 struct Handle {
     api: Api,
     raw: *mut c_void,
+    /// mpv calls these until it's gone. Boxed, because it keeps their addresses.
+    #[allow(clippy::vec_box)]
+    openers: Mutex<Vec<Box<OpenStream>>>,
 }
 
 // SAFETY: every client API function used here may be called from any thread (mpv/client.h,
@@ -194,7 +299,11 @@ impl Mpv {
         if raw.is_null() {
             return Err("libmpv couldn't start".into());
         }
-        let mpv = Mpv(Arc::new(Handle { api, raw }));
+        let mpv = Mpv(Arc::new(Handle {
+            api,
+            raw,
+            openers: Mutex::default(),
+        }));
         for (name, value) in options {
             // SAFETY: both strings outlive the call.
             let code =
@@ -234,6 +343,17 @@ impl Mpv {
             }
         };
         self.check(code)
+    }
+
+    /// Has `open` provide what's behind `protocol://` addresses.
+    pub fn serve(&self, protocol: &str, open: OpenStream) -> Result<(), String> {
+        let open = Box::new(open);
+        let address = (&raw const *open).cast_mut().cast();
+        self.0.openers.lock().unwrap().push(open);
+        // SAFETY: the name is copied, and the opener lives as long as mpv (see `Handle`).
+        self.check(unsafe {
+            (self.0.api.stream_add)(self.0.raw, c(protocol).as_ptr(), address, stream::open)
+        })
     }
 
     /// Runs a command and waits for it to be accepted.

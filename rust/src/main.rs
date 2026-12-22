@@ -8,6 +8,7 @@ mod mpv;
 mod protocol;
 mod room;
 mod sync;
+mod torrents;
 mod ui;
 mod video;
 
@@ -85,11 +86,12 @@ pub fn start(waker: Waker) -> Result<(Mpv, Video, Engine), String> {
     Err(problem)
 }
 
-/// `backrow-player [movie] [--room] [--join LINK] [--name NAME]`
+/// `backrow-player [movie, .torrent file or magnet link] [--room] [--join LINK] [--name NAME]`
 fn launch() -> Launch {
     let mut launch = Launch {
         name: std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default(),
         file: None,
+        magnet: None,
         invite: None,
         start_room: false,
     };
@@ -99,6 +101,7 @@ fn launch() -> Launch {
             "--room" => launch.start_room = true,
             "--join" => launch.invite = args.next().cloned(),
             "--name" => launch.name = args.next().cloned().unwrap_or_default(),
+            _ if arg.starts_with("magnet:") => launch.magnet = Some(arg.clone()),
             _ => launch.file = Some(PathBuf::from(arg)),
         }
     }
