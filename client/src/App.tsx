@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { listenForBackButton } from "./backButton";
 import { backrow } from "./desktop";
+import { BrowsePage } from "./BrowsePage";
 import { DownloadsPage } from "./DownloadsPage";
 import { HomePage } from "./HomePage";
 import { RoomPage } from "./RoomPage";
@@ -8,7 +9,7 @@ import { SessionPage } from "./SessionPage";
 import { WebsitePage } from "./WebsitePage";
 
 // Routes: /r/CODE is a room, /s/CODE a party saved on this PC, /downloads lists the app's
-// downloads, anything else is home. In a normal browser this is the website, which offers the app instead.
+// downloads, /browse is for finding a movie or show, anything else is home. In a normal browser this is the website, which offers the app instead.
 export function App() {
   // Invite links opened while the app runs come in here.
   useEffect(() => backrow?.onOpenPath((path) => location.assign(path)), []);
@@ -22,5 +23,6 @@ export function App() {
   const saved = /^\/s\/([A-Z0-9]{6})$/.exec(location.pathname)?.[1];
   if (saved) return <SessionPage code={saved} />;
   if (location.pathname === "/downloads") return <DownloadsPage />;
+  if (location.pathname === "/browse") return <BrowsePage />;
   return <HomePage />;
 }

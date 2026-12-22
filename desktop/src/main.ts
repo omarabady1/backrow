@@ -4,6 +4,7 @@ import { appendFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { APP_ORIGIN, DEEP_LINK_SCHEME, deepLinkPath, type AppSettings } from "@backrow/shared";
+import { Addons } from "./addons.js";
 import { handleAppRequest } from "./app-protocol.js";
 import { Converter } from "./convert.js";
 import { HttpError } from "./errors.js";
@@ -97,6 +98,7 @@ async function main(): Promise<void> {
     process.env.BACKROW_DATA_DIR ? join(dataDir, "Movies") : join(app.getPath("videos"), "BackRow"),
   );
   const sessions = await SessionStore.open(dataDir);
+  const addons = await Addons.open(dataDir);
   const engine = new TorrentEngine(store, (name) => log(`Party for "${name}" ended; waiting for keep or delete`));
   const localFiles = await LocalFiles.open(dataDir);
   const media = new MediaFiles(engine, localFiles, store);
@@ -128,6 +130,7 @@ async function main(): Promise<void> {
       inputUrl: (infoHash, index) => loopback.url(infoHash, index),
       rendererDir,
       serverOrigin,
+      image: (url) => addons.image(url),
     }),
   );
 
@@ -250,6 +253,20 @@ async function main(): Promise<void> {
   handle("saveSession", (session: unknown) => sessions.save(session));
   handle("removeSession", (code: unknown) => sessions.remove(String(code)));
 
+  handle("addons", () => addons.list());
+  handle("addAddon", (link: unknown) => addons.add(shortText(link, 4096)));
+  handle("removeAddon", (id: unknown) => addons.remove(shortText(id)));
+  handle("setAddonEnabled", (id: unknown, enabled: unknown) => {
+    if (typeof enabled !== "boolean") throw new HttpError(400, "Say on or off");
+    return addons.setEnabled(shortText(id), enabled);
+  });
+  handle("catalogs", () => addons.catalogs());
+  handle("catalogPage", (addonId: unknown, type: unknown, id: unknown, skip: unknown) =>
+    addons.catalogPage(shortText(addonId), shortText(type), shortText(id), fileIndex(skip)),
+  );
+  handle("searchTitles", (query: unknown) => addons.search(shortText(query)));
+  handle("titleDetails", (type: unknown, id: unknown) => addons.details(shortText(type), shortText(id)));
+
   window = createWindow(deepLinkFrom(process.argv) ?? "/");
   window.on("closed", () => (window = null));
 
@@ -351,6 +368,11 @@ function localId(value: unknown): string {
 
 function fileIndex(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0) throw new HttpError(400, "Bad file number");
+  return value;
+}
+
+function shortText(value: unknown, max = 500): string {
+  if (typeof value !== "string" || value.length > max) throw new HttpError(400, "That's too long");
   return value;
 }
 

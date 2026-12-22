@@ -138,6 +138,9 @@ function Home() {
           <button type="submit" className="btn btn-pri btn-lg" disabled={creating}>
             {creating ? "Opening the doors…" : "Start a party"}
           </button>
+          <a className="btn btn-out btn-lg" href="/browse">
+            Browse movies
+          </a>
         </div>
       </form>
 

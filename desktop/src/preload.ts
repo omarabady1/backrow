@@ -29,6 +29,14 @@ const api: BackRowApi = {
   session: (code) => ipcRenderer.invoke("session", code),
   saveSession: (session) => ipcRenderer.invoke("saveSession", session),
   removeSession: (code) => ipcRenderer.invoke("removeSession", code),
+  addons: () => ipcRenderer.invoke("addons"),
+  addAddon: (link) => ipcRenderer.invoke("addAddon", link),
+  removeAddon: (id) => ipcRenderer.invoke("removeAddon", id),
+  setAddonEnabled: (id, enabled) => ipcRenderer.invoke("setAddonEnabled", id, enabled),
+  catalogs: () => ipcRenderer.invoke("catalogs"),
+  catalogPage: (row, skip) => ipcRenderer.invoke("catalogPage", row.addonId, row.type, row.id, skip),
+  searchTitles: (query) => ipcRenderer.invoke("searchTitles", query),
+  titleDetails: (type, id) => ipcRenderer.invoke("titleDetails", type, id),
   onOpenPath: (listener) => {
     const handler = (_event: unknown, path: unknown) => {
       if (typeof path === "string") listener(path);

@@ -77,3 +77,13 @@ describe("app:// media", () => {
     expect((await get(`/media/convert/${HASH}/1?video=copy`)).status).toBe(501);
   });
 });
+
+describe("app:// pictures", () => {
+  it("serves an addon's picture by its address", async () => {
+    deps.image = vi.fn(async () => ({ bytes: new Uint8Array([1, 2]), type: "image/png" }));
+    const res = await get(`/image?url=${encodeURIComponent("https://img.test/a.png?x=1")}`);
+    expect(deps.image).toHaveBeenCalledWith("https://img.test/a.png?x=1");
+    expect(res.headers.get("content-type")).toBe("image/png");
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([1, 2]));
+  });
+});

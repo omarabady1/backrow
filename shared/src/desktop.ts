@@ -2,6 +2,7 @@
 // app:// addresses its video player reads from.
 
 import type { PlaybackSource } from "./playback.js";
+import type { AddonInfo, CatalogPage, CatalogRow, SearchResults, TitleDetails } from "./catalog.js";
 import type { ChatMessage } from "./protocol.js";
 
 /**
@@ -260,6 +261,18 @@ export interface BackRowApi {
   session(code: string): Promise<SavedSession | null>;
   saveSession(session: SavedSession): Promise<void>;
   removeSession(code: string): Promise<void>;
+  /** The installed addons, which supply the lists, details and search for browsing. */
+  addons(): Promise<AddonInfo[]>;
+  /** Installs the addon at a pasted link. */
+  addAddon(link: string): Promise<AddonInfo[]>;
+  removeAddon(id: string): Promise<AddonInfo[]>;
+  setAddonEnabled(id: string, enabled: boolean): Promise<AddonInfo[]>;
+  /** The lists to browse; failed names addons that couldn't be reached. */
+  catalogs(): Promise<{ rows: CatalogRow[]; failed: string[] }>;
+  /** One list's titles, from number skip on. */
+  catalogPage(row: Pick<CatalogRow, "addonId" | "type" | "id">, skip: number): Promise<CatalogPage>;
+  searchTitles(query: string): Promise<SearchResults>;
+  titleDetails(type: string, id: string): Promise<TitleDetails>;
   /** Invite links opened while the app runs (backrow://…) arrive here, as app paths like /r/CODE#t=…. */
   onOpenPath(listener: (path: string) => void): () => void;
 }

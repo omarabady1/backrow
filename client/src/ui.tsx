@@ -153,6 +153,22 @@ export const Icon = {
       <path d="M5 12.5l4.5 4.5L19 7.5" />
     </svg>
   ),
+  search: (
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="M16 16l4.5 4.5" />
+    </svg>
+  ),
+  left: (
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M14.5 5.5L8 12l6.5 6.5" />
+    </svg>
+  ),
+  right: (
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M9.5 5.5L16 12l-6.5 6.5" />
+    </svg>
+  ),
   close: (
     <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M6 6l12 12M18 6L6 18" />

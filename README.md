@@ -46,6 +46,12 @@ open to other programs). The window reaches the app only through `window.backrow
   to the OpenSubtitles API from the main process; its key comes from `desktop/.env`
   (`BACKROW_OPENSUBTITLES_KEY`, see `.env.example`) and is built into the app. Without a login each
   person gets 5 downloads a day; downloads are kept in `%APPDATA%\BackRow\subtitles`.
+- **Browsing.** `/browse` shows lists, search and title pages from addons that speak the
+  [Stremio addon protocol](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/protocol.md).
+  Cinemeta comes with the app; others are added by link. The main process does all the talking
+  (`addons.ts`), only over https to public hosts unless the addon you added is itself on your own
+  network (`safe-fetch.ts`), and keeps answers and posters in `%APPDATA%\BackRow\cache`. Addons never
+  supply video: their streams are ignored, and an addon that has nothing else is turned away.
 - **Player shortcuts.** Space or K play/pause, ← → (J L) jump 10 s, for everyone. Just for you:
   ↑ ↓ volume, M mute, F fullscreen, C subtitles on/off, [ ] subtitles earlier/later.
 - **Invite links** are `https://<site>/r/CODE#t=TOKEN`. The site offers to open

@@ -94,11 +94,11 @@ export function RoomPage({ code, tokenFromLink }: { code: string; tokenFromLink:
       </Lobby>
     );
   }
-  if (!name) return <TakeASeat code={code} onDone={setName} />;
+  if (!name) return <TakeASeat code={code} hosting={identity.hostKey !== null} onDone={setName} />;
   return <Room code={code} name={name} identity={{ ...identity, inviteToken: identity.inviteToken }} />;
 }
 
-function TakeASeat({ code, onDone }: { code: string; onDone: (name: string) => void }) {
+function TakeASeat({ code, hosting, onDone }: { code: string; hosting: boolean; onDone: (name: string) => void }) {
   const [value, setValue] = useState("");
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -111,7 +111,16 @@ function TakeASeat({ code, onDone }: { code: string; onDone: (name: string) => v
       <div>
         <h1>Take a seat</h1>
         <p className="lede">
-          You're invited to a BackRow party in room <b className="num">{code}</b>. Tell your friends who just walked in.
+          {hosting ? (
+            <>
+              You're hosting room <b className="num">{code}</b>. Pick a name, so your friends know who invited them.
+            </>
+          ) : (
+            <>
+              You're invited to a BackRow party in room <b className="num">{code}</b>. Tell your friends who just walked
+              in.
+            </>
+          )}
         </p>
       </div>
       <form onSubmit={submit}>
@@ -130,7 +139,7 @@ function TakeASeat({ code, onDone }: { code: string; onDone: (name: string) => v
         </div>
         <div className="actions">
           <button type="submit" className="btn btn-pri btn-lg" disabled={!value.trim()}>
-            Join the party
+            {hosting ? "Start the party" : "Join the party"}
           </button>
         </div>
       </form>
