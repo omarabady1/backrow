@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import {
   MAX_CHAT_LENGTH,
   MAX_SUBTITLE_OFFSET_SEC,
@@ -187,20 +187,27 @@ function Room({
   // An own copy of another release runs on its own clock; the player maps it to the room's.
   useEffect(() => player.setTiming(copy.timing), [player, copy.timing]);
   // A file the player can't read (a damaged download, an odd own copy) says so instead of loading forever.
-  const [playError, setPlayError] = useState(false);
+  const [playError, setPlayError] = useState<string | null>(null);
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    const onError = () => setPlayError(true);
-    const onLoad = () => setPlayError(false);
+    const onError = () => setPlayError("The player couldn't read this file.");
+    const onLoad = () => setPlayError(null);
+    const stopListening = player.listenForFailure(setPlayError);
     video.addEventListener("error", onError);
     video.addEventListener("loadstart", onLoad);
     return () => {
       video.removeEventListener("error", onError);
       video.removeEventListener("loadstart", onLoad);
+      stopListening();
     };
-  }, []);
-  const { autoplayBlocked, unblock } = useVideoSync(player, client, playback, media);
+  }, [player]);
+  const failed = movie.status === "error" || (media !== null && playError !== null);
+  const { autoplayBlocked, unblock } = useVideoSync(player, client, playback, media, failed);
+  const retryPlay = () => {
+    setPlayError(null);
+    if (playback) player.retry(expectedPosition(playback, client.serverNow()));
+  };
   const { pendingSec, loading, seekStarted } = useSeekFeedback(player, playback, client);
   const saveSession = useSessionRecorder(code, identity.inviteToken, room, client);
   useStartAgain(code, room, client);
@@ -359,73 +366,75 @@ function Room({
   });
 
   // Keyboard shortcuts, while nobody is typing and no dialog is open.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
-      const el = e.target as HTMLElement;
-      if (el instanceof HTMLTextAreaElement || el.isContentEditable) return;
-      const onRange = el instanceof HTMLInputElement && el.type === "range";
-      if (el instanceof HTMLInputElement && !onRange) return;
-      const arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
-      if (onRange && arrows.includes(e.code)) return;
-      const act = (fn: () => void) => {
-        e.preventDefault();
-        fn();
-      };
-      switch (e.code) {
-        case "Space":
-        case "KeyK":
-          if (enabled) act(togglePlay);
-          break;
-        case "ArrowLeft":
-        case "KeyJ":
-          if (enabled) act(() => skip(-SKIP_SEC));
-          break;
-        case "ArrowRight":
-        case "KeyL":
-          if (enabled) act(() => skip(SKIP_SEC));
-          break;
-        case "ArrowUp":
-        case "ArrowDown":
-          act(() => {
-            const v = changeVolume((sound.muted ? 0 : sound.volume) + (e.code === "ArrowUp" ? VOLUME_STEP : -VOLUME_STEP));
-            flash(v === 0 ? "Muted" : `Volume ${Math.round(v * 100)}%`);
-          });
-          break;
-        case "KeyM":
-          act(() => {
-            toggleMute();
-            flash(sound.muted ? `Volume ${Math.round((sound.volume || 0.5) * 100)}%` : "Muted");
-          });
-          break;
-        case "KeyF":
-          act(toggleFullscreen);
-          break;
-        case "KeyC":
-          if (!target) break;
-          act(() => {
-            if (subs.choice.kind !== "off") {
-              choose({ kind: "off" });
-              flash("Subtitles off");
-            } else if (subs.last) {
-              choose(subs.last);
-              flash(`Subtitles: ${choiceLabel(subs.last, target.embedded)}`);
-            } else setMenuOpen(true);
-          });
-          break;
-        case "BracketLeft":
-        case "BracketRight":
-          if (subs.choice.kind === "off") break;
-          act(() => {
-            const sec = shiftSubtitles(subs.offsetSec + (e.code === "BracketRight" ? OFFSET_STEP_SEC : -OFFSET_STEP_SEC));
-            flash(`Subtitles ${formatOffset(sec).toLowerCase()}`);
-          });
-          break;
-      }
+  const onKey = useEffectEvent((e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
+    const el = e.target as HTMLElement;
+    if (el instanceof HTMLTextAreaElement || el.isContentEditable) return;
+    const onRange = el instanceof HTMLInputElement && el.type === "range";
+    if (el instanceof HTMLInputElement && !onRange) return;
+    const arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+    if (onRange && arrows.includes(e.code)) return;
+    const act = (fn: () => void) => {
+      e.preventDefault();
+      fn();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    switch (e.code) {
+      case "Space":
+      case "KeyK":
+        if (enabled) act(togglePlay);
+        break;
+      case "ArrowLeft":
+      case "KeyJ":
+        if (enabled) act(() => skip(-SKIP_SEC));
+        break;
+      case "ArrowRight":
+      case "KeyL":
+        if (enabled) act(() => skip(SKIP_SEC));
+        break;
+      case "ArrowUp":
+      case "ArrowDown":
+        act(() => {
+          const v = changeVolume((sound.muted ? 0 : sound.volume) + (e.code === "ArrowUp" ? VOLUME_STEP : -VOLUME_STEP));
+          flash(v === 0 ? "Muted" : `Volume ${Math.round(v * 100)}%`);
+        });
+        break;
+      case "KeyM":
+        act(() => {
+          toggleMute();
+          flash(sound.muted ? `Volume ${Math.round((sound.volume || 0.5) * 100)}%` : "Muted");
+        });
+        break;
+      case "KeyF":
+        act(toggleFullscreen);
+        break;
+      case "KeyC":
+        if (!target) break;
+        act(() => {
+          if (subs.choice.kind !== "off") {
+            choose({ kind: "off" });
+            flash("Subtitles off");
+          } else if (subs.last) {
+            choose(subs.last);
+            flash(`Subtitles: ${choiceLabel(subs.last, target.embedded)}`);
+          } else setMenuOpen(true);
+        });
+        break;
+      case "BracketLeft":
+      case "BracketRight":
+        if (subs.choice.kind === "off") break;
+        act(() => {
+          const sec = shiftSubtitles(subs.offsetSec + (e.code === "BracketRight" ? OFFSET_STEP_SEC : -OFFSET_STEP_SEC));
+          flash(`Subtitles ${formatOffset(sec).toLowerCase()}`);
+        });
+        break;
+    }
   });
+  // Added once: swapped on every render, the listener would miss the key press that brings hidden controls back.
+  useEffect(() => {
+    const listener = (e: KeyboardEvent) => onKey(e);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
 
   // Back steps out of whatever is open, one thing at a time, and only then asks about leaving.
   const leaveSheet = useRef<HTMLDialogElement>(null);
@@ -544,7 +553,8 @@ function Room({
               source={source}
               movie={movie}
               pickOwn={copy.pickOwn}
-              playError={Boolean(media) && playError}
+              playError={media && playError}
+              retry={retryPlay}
               autoplayBlocked={autoplayBlocked}
               unblock={unblock}
               openHost={openHost}
@@ -554,6 +564,7 @@ function Room({
                   ? room.members.filter((m) => m.buffering && m.connected && m.id !== room.memberId).map((m) => m.name)
                   : []
               }
+              skipWaiting={() => client.send({ type: "skipWaiting" })}
             />
             <Toast action={playback?.lastAction ?? null} version={playback?.version ?? 0} />
             {hud && <Hud key={hud.id} text={hud.text} />}
@@ -627,9 +638,9 @@ function Room({
         </aside>
       </main>
 
-      {room.error && (
+      {(room.error || room.outdated) && (
         <p className="room-alert" role="alert">
-          {room.error}
+          {room.error ?? "Your BackRow is out of date. Close it and open it again to update."}
         </p>
       )}
 
@@ -708,24 +719,29 @@ function ScreenOverlay({
   movie,
   pickOwn,
   playError,
+  retry,
   autoplayBlocked,
   unblock,
   openHost,
   loading,
   waitingFor,
+  skipWaiting,
 }: {
   isHost: boolean;
   source: PlaybackSource | null;
   movie: CopyState;
   pickOwn: () => Promise<boolean>;
-  /** The player gave up on this copy's file. */
-  playError: boolean;
+  /** Why the player gave up on this copy's file. */
+  playError: string | null;
+  retry: () => void;
   autoplayBlocked: boolean;
   unblock: () => void;
   openHost: () => void;
   loading: boolean;
   /** Friends the room is paused for while they load. */
   waitingFor: string[];
+  /** Carry on without them. */
+  skipWaiting: () => void;
 }) {
   if (!source) {
     return (
@@ -777,8 +793,12 @@ function ScreenOverlay({
       <div className="over">
         <h2>Your copy didn't play</h2>
         <p role="alert">
-          The player couldn't read this file{source.kind === "url" ? "" : ". Try another copy, or download the room's torrent"}.
+          {playError} {source.kind !== "url" && "You can pick another copy of the movie on your PC. "}
+          Everyone else can keep watching.
         </p>
+        <button className="btn btn-out" onClick={retry}>
+          Try again
+        </button>
       </div>
     );
   }
@@ -798,6 +818,11 @@ function ScreenOverlay({
       <div className="loading" role="status">
         <span className="spinner" aria-hidden="true" />
         <p>{!loading && waitingFor.length > 0 ? `Waiting for ${listNames(waitingFor)} to catch up` : <span className="sr-only">Loading</span>}</p>
+        {!loading && waitingFor.length > 0 && (
+          <button className="btn btn-out" onClick={skipWaiting}>
+            Keep watching without {waitingFor.length === 1 ? waitingFor[0] : "them"}
+          </button>
+        )}
       </div>
     );
   }
@@ -1113,6 +1138,7 @@ function memberState(m: Member, source: PlaybackSource | null): { text: string; 
   if (!m.connected) return { text: "Stepped out", buffering: false };
   // A movie from the host's PC waits for each friend to pick their own copy.
   if (m.buffering && source?.kind === "file" && !m.copy) return { text: "Picking a copy", buffering: true };
+  if (m.failed) return { text: "Can't play it", buffering: true };
   if (m.buffering) return { text: "Catching up", buffering: true };
   return { text: "Watching", buffering: false };
 }
@@ -1137,6 +1163,11 @@ function People({ room, client, code, token }: { room: RoomSnapshot; client: Roo
                   {m.id === room.memberId && " (you)"}
                 </span>
                 {m.isHost && <span className="pill">Host</span>}
+                {m.outdated && (
+                  <span className="pill" title="Their BackRow is out of date, so some things may not work for them">
+                    Old version
+                  </span>
+                )}
                 {m.copy?.own && (
                   <span className="pill" title="Watching a copy from their own PC">
                     Own copy
