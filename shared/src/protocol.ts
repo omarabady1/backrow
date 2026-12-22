@@ -4,7 +4,10 @@
 import type { SubtitleLanguage } from "./desktop.js";
 import type { PlaybackSource, PlaybackState } from "./playback.js";
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
+
+/** Apps ping the room this often, so each side can tell when the other has gone quiet. */
+export const PING_INTERVAL_MS = 10_000;
 
 /** Max size of one incoming message, in bytes. A shared subtitle file may be bigger. */
 export const MAX_MESSAGE_BYTES = 16 * 1024;
@@ -47,10 +50,14 @@ export type ControlAction =
   | { type: "stop"; baseVersion: number };
 
 export type ClientMessage =
-  | { type: "join"; inviteToken: string; memberId: string; name: string; hostKey?: string }
+  /** protocolVersion: what this app speaks. Missing from apps before protocol 5. */
+  | { type: "join"; inviteToken: string; memberId: string; name: string; hostKey?: string; protocolVersion?: number }
   | { type: "ping"; clientTime: number }
   | ControlAction
-  | { type: "buffering"; isBuffering: boolean }
+  /** failed: this copy can't be played at all, so the room shouldn't wait for it. */
+  | { type: "buffering"; isBuffering: boolean; failed?: boolean }
+  /** Carry on without whoever the room is waiting for, until they catch up (anyone can). */
+  | { type: "skipWaiting" }
   | { type: "chat"; text: string }
   | { type: "setSource"; source: PlaybackSource; rightsConfirmed: boolean }
   | { type: "stats"; stats: MemberStats | null }
@@ -123,6 +130,10 @@ export interface Member {
   isHost: boolean;
   connected: boolean;
   buffering: boolean;
+  /** Their copy can't be played on their PC. (Missing from servers before protocol 5.) */
+  failed?: boolean;
+  /** Their app is older than the room server. (Missing from servers before protocol 5.) */
+  outdated?: boolean;
   stats: MemberStats | null;
   /** Cleared when the host loads another movie. (Missing from servers before protocol 4.) */
   copy?: MemberCopy | null;
@@ -310,12 +321,14 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case "join":
       if (!id(d.inviteToken) || !id(d.memberId) || !text(d.name, MAX_NAME_LENGTH)) return null;
       if (d.hostKey !== undefined && !id(d.hostKey)) return null;
+      if (d.protocolVersion !== undefined && !version(d.protocolVersion)) return null;
       return {
         type: "join",
         inviteToken: d.inviteToken,
         memberId: d.memberId,
         name: d.name.trim(),
         ...(d.hostKey !== undefined && { hostKey: d.hostKey as string }),
+        ...(d.protocolVersion !== undefined && { protocolVersion: d.protocolVersion }),
       };
     case "ping":
       return finite(d.clientTime) ? { type: "ping", clientTime: d.clientTime } : null;
@@ -328,9 +341,11 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case "stop":
       return version(d.baseVersion) ? { type: "stop", baseVersion: d.baseVersion } : null;
     case "buffering":
-      return typeof d.isBuffering === "boolean"
-        ? { type: "buffering", isBuffering: d.isBuffering }
-        : null;
+      if (typeof d.isBuffering !== "boolean") return null;
+      if (d.failed !== undefined && typeof d.failed !== "boolean") return null;
+      return { type: "buffering", isBuffering: d.isBuffering, ...(d.failed !== undefined && { failed: d.failed }) };
+    case "skipWaiting":
+      return { type: "skipWaiting" };
     case "chat":
       return text(d.text, MAX_CHAT_LENGTH) ? { type: "chat", text: d.text.trim() } : null;
     case "setSource": {
