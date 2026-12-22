@@ -175,6 +175,11 @@ impl Ui {
         }
     }
 
+    /// Whether there's a picture to show. Before a movie opens, mpv still has the last one's.
+    fn movie_on_screen(&self) -> bool {
+        self.s.title.is_some() && self.s.fetching.is_none()
+    }
+
     /// On the start screen, nothing is open and there's no room.
     fn at_start(&self) -> bool {
         self.s.room.is_none() && self.s.title.is_none()
@@ -261,9 +266,10 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
         return false;
     };
     let before = std::mem::replace(&mut ui.s, engine.snapshot());
+    let on_screen = ui.movie_on_screen();
     if let Some(video) = &mut ui.video {
         video.attach(ui.s.swapchain);
-        if ui.s.title.is_some()
+        if on_screen
             && video.layer_missing()
             && let (Some(mpv), Some(waker)) = (&ui.mpv, &ui.waker)
             && let Err(e) = video.replace_layer(mpv, waker.clone(), ui.size)
@@ -458,8 +464,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     if !ui.controls {
         screen = screen.cursor(Cursor::Hidden);
     }
-    // With nothing open, mpv's last picture would still be there.
-    if let Some(video) = ui.video.as_ref().filter(|_| ui.s.title.is_some()) {
+    if let Some(video) = ui.video.as_ref().filter(|_| ui.movie_on_screen()) {
         screen = video.show(screen);
     }
     let mut root = root.child(screen);

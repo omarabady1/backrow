@@ -132,6 +132,8 @@ impl Video {
         let software = Video::Software(Software::new(mpv, waker)?);
         // It waits for its first frame to be drawn, which takes a size.
         software.resize(mpv, width, height);
+        // That was for the layer. Without a movie, `libmpv` has nothing to fill a window with.
+        mpv.set("force-window", "no")?;
         // The output goes last: changing it is what makes a paused mpv show its frame again.
         for (name, value) in SOFTWARE.iter().rev() {
             mpv.set(name, value)?;

@@ -64,11 +64,11 @@ function Click($app, $right, $down) {
 }
 
 # Plays the clip as a torrent that this machine shares with itself, slowly.
-function Try-Torrent($name) {
+function Try-Torrent($name, $video) {
   $env:BACKROW_MPV = "ao=null"
   $env:BACKROW_LOG = "1"
-  $env:BACKROW_VIDEO = ""
-  $env:BACKROW_FOLDER = Join-Path $env:TEMP "backrow-torrent"
+  $env:BACKROW_VIDEO = $video
+  $env:BACKROW_FOLDER = Join-Path $env:TEMP "backrow-$name"
   $clip = Resolve-Path "$PSScriptRoot\..\testdata\clip.mkv"
   $sharing = Start-Process $Share -ArgumentList "`"$clip`"", 40 -PassThru -NoNewWindow -RedirectStandardOutput "$Pictures\share.out" -RedirectStandardError "$Pictures\share.log"
   try {
@@ -95,7 +95,7 @@ function Try-Torrent($name) {
     if (-not $app.WaitForExit(8000)) { $app.Kill(); throw "The player didn't close ($name)" }
     $log = Get-Content "$Pictures\$name.log"
     $log | Select-String 'error|Couldn|panicked|VO:|first video|backrow' | Select-Object -Last 40 | ForEach-Object { Write-Host "$name $_" }
-    if (-not ($log | Select-String 'VO:')) { throw "The torrent didn't play" }
+    if (-not ($log | Select-String 'first video frame')) { throw "The torrent didn't play" }
   } finally {
     $sharing.Kill()
   }
@@ -105,7 +105,7 @@ function Try-Torrent($name) {
 # and mpv use Windows' stand-in for one, so that what other PCs get is tried too.
 Try-Player "no-card" ""
 Try-Player "no-card-mp4" "" "clip.mp4"
-Try-Torrent "torrent"
+Try-Torrent "torrent" ""
 $env:WGPU_ADAPTER_NAME = "Microsoft Basic Render Driver"
 $env:WGPU_DX12_PRESENTATION_SYSTEM = "visual"
 $env:RUNE_CPU_FIRST = "off"
@@ -113,5 +113,6 @@ $env:RUNE_RESIZE_SYNC = "on"
 $env:RUNE_GPU_LOG = "1"
 Try-Player "layer" "layer"
 Try-Player "layer-mp4" "layer" "clip.mp4"
+Try-Torrent "layer-torrent" "layer"
 Remove-Item Env:RUNE_CPU_FIRST, Env:RUNE_RESIZE_SYNC, Env:RUNE_GPU_LOG, Env:WGPU_ADAPTER_NAME, Env:WGPU_DX12_PRESENTATION_SYSTEM
 Try-Player "software" "software"
