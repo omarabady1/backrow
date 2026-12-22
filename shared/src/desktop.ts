@@ -2,7 +2,15 @@
 // app:// addresses its video player reads from.
 
 import type { PlaybackSource } from "./playback.js";
-import type { AddonInfo, CatalogPage, CatalogRow, SearchResults, TitleDetails } from "./catalog.js";
+import type {
+  AddonInfo,
+  CatalogPage,
+  CatalogRow,
+  SearchResults,
+  StreamAddon,
+  TitleDetails,
+  TitleStreams,
+} from "./catalog.js";
 import type { ChatMessage } from "./protocol.js";
 
 /**
@@ -273,6 +281,12 @@ export interface BackRowApi {
   catalogPage(row: Pick<CatalogRow, "addonId" | "type" | "id">, skip: number): Promise<CatalogPage>;
   searchTitles(query: string): Promise<SearchResults>;
   titleDetails(type: string, id: string): Promise<TitleDetails>;
+  /** The addons that may have video for a movie or episode. */
+  streamAddons(type: string, id: string): Promise<StreamAddon[]>;
+  /** What one of them offers for it. */
+  titleStreams(addonId: string, type: string, id: string): Promise<TitleStreams>;
+  /** Gets a direct video link ready to play and seek in; it's then addressed like a file on this PC. */
+  openLink(url: string): Promise<LocalFileInfo>;
   /** Invite links opened while the app runs (backrow://…) arrive here, as app paths like /r/CODE#t=…. */
   onOpenPath(listener: (path: string) => void): () => void;
 }

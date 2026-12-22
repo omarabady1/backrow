@@ -1,0 +1,195 @@
+import { useEffect, useRef, useState } from "react";
+import type { PlaybackSource, StreamAddon, TitleStream, TitleStreams } from "@backrow/shared";
+import { useBackButton } from "./backButton";
+import { api } from "./desktop";
+import { startAgain } from "./sessions";
+import { message } from "./subtitles";
+import { chooseFile } from "./torrentFiles";
+import { Icon } from "./ui";
+
+/** A movie or episode to watch: type and id as addons know it, and the name the room shows. */
+export interface Watch {
+  type: string;
+  id: string;
+  title: string;
+}
+
+type Answer = TitleStreams | { error: string };
+
+/** Where a movie or episode can be watched, as the person's addons say; playing one opens a room with it. */
+export function SourceSheet({ watch, onClose }: { watch: Watch; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [addons, setAddons] = useState<StreamAddon[] | null>(null);
+  const [answers, setAnswers] = useState<Record<string, Answer>>({});
+  const [chosen, setChosen] = useState<TitleStream | null>(null);
+  const [rights, setRights] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const open = useRef(true);
+  useEffect(() => dialog.current?.showModal(), []);
+  useBackButton(onClose);
+
+  useEffect(() => {
+    let live = true;
+    open.current = true;
+    const { type, id } = watch;
+    api()
+      .streamAddons(type, id)
+      .then(
+        (list) => {
+          if (!live) return;
+          setAddons(list);
+          // Each addon's sources show as soon as it answers.
+          for (const addon of list) {
+            const set = (answer: Answer) => live && setAnswers((all) => ({ ...all, [addon.id]: answer }));
+            api()
+              .titleStreams(addon.id, type, id)
+              .then(set, (e: unknown) => set({ error: message(e) }));
+          }
+        },
+        (e: unknown) => live && setError(message(e)),
+      );
+    return () => {
+      live = false;
+      open.current = false;
+    };
+  }, [watch]);
+
+  const play = async (stream: TitleStream) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const source = await roomSource(stream, watch.title);
+      // Closed while a torrent's file list was on its way: let it go again.
+      if (!open.current) return void (source.kind === "torrent" && api().release(source.infoHash).catch(() => undefined));
+      await startAgain({ source, positionSec: 0 });
+    } catch (e) {
+      setError(message(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <dialog
+      ref={dialog}
+      className="sheet source-sheet"
+      aria-labelledby="sources-title"
+      onClose={(e) => {
+        // It sits inside the title page's dialog, which closes on its own "close" event.
+        e.stopPropagation();
+        onClose();
+      }}
+    >
+      <button className="icon-btn sheet-close" aria-label="Close" onClick={onClose}>
+        {Icon.close}
+      </button>
+      <section>
+        <h2 id="sources-title">{watch.title}</h2>
+        {addons?.length === 0 ? (
+          <p className="lede">
+            None of your addons supplies video for this. Close this and use a file on your PC, or add an addon that does under Addons.
+          </p>
+        ) : (
+          <div className="sources">
+            {addons?.map((addon) => (
+              <AddonSources key={addon.id} addon={addon} answer={answers[addon.id]} chosen={chosen} onChoose={setChosen} />
+            ))}
+            {!addons && !error && (
+              <p className="note" role="status">
+                Looking for sources…
+              </p>
+            )}
+          </div>
+        )}
+        {chosen && (
+          <label className="check">
+            <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />I have the rights to share and
+            watch this.
+          </label>
+        )}
+        {error && (
+          <p className="alert" role="alert">
+            {error}
+          </p>
+        )}
+        {chosen && (
+          <div className="actions">
+            <button className="btn btn-pri" disabled={busy || !rights} onClick={() => void play(chosen)}>
+              {busy ? (chosen.source.kind === "torrent" ? "Finding people sharing it…" : "Opening your room…") : "Play"}
+            </button>
+          </div>
+        )}
+      </section>
+    </dialog>
+  );
+}
+
+function AddonSources({
+  addon,
+  answer,
+  chosen,
+  onChoose,
+}: {
+  addon: StreamAddon;
+  answer: Answer | undefined;
+  chosen: TitleStream | null;
+  onChoose: (stream: TitleStream) => void;
+}) {
+  let body;
+  if (!answer) {
+    body = (
+      <p className="note" role="status">
+        Asking {addon.name}…
+      </p>
+    );
+  } else if ("error" in answer) {
+    body = <p className="note">{answer.error}</p>;
+  } else {
+    body = (
+      <>
+        {answer.streams.map((stream, i) => (
+          <label key={i} className="file">
+            <input type="radio" name="source" checked={chosen === stream} onChange={() => onChoose(stream)} />
+            <span className="source-text">
+              <b>{stream.name}</b>
+              {stream.description && <small>{stream.description}</small>}
+            </span>
+            <span className="file-meta">{stream.source.kind === "torrent" ? "Torrent" : "Direct"}</span>
+          </label>
+        ))}
+        {answer.streams.length === 0 && answer.unplayable === 0 && <p className="note">Nothing for this one.</p>}
+        {answer.unplayable > 0 && (
+          <p className="note">
+            {answer.unplayable} {answer.streams.length > 0 ? "more " : ""}
+            {answer.unplayable === 1 ? "source isn't" : "sources aren't"} in a form BackRow can play.
+          </p>
+        )}
+      </>
+    );
+  }
+  return (
+    <div role="group" aria-label={addon.name}>
+      <h3>{addon.name}</h3>
+      <div className="files">{body}</div>
+    </div>
+  );
+}
+
+/** What the room plays. A torrent has to be opened first, to know its files. */
+async function roomSource({ source }: TitleStream, title: string): Promise<PlaybackSource> {
+  if (source.kind === "url") return { kind: "url", url: source.url, title };
+  const info = await api().addTorrent(source.magnet);
+  const file = chooseFile(info.files, source);
+  if (!file) {
+    void api().release(info.infoHash).catch(() => undefined);
+    throw new Error("There's no video in that torrent. Try another source.");
+  }
+  return {
+    kind: "torrent",
+    magnet: info.magnet,
+    infoHash: info.infoHash,
+    fileIndex: file.index,
+    fileName: file.name.split(/[\\/]/).pop() ?? file.name,
+    fileSize: file.length,
+  };
+}

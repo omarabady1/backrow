@@ -4,8 +4,7 @@ import { api } from "./desktop";
 import type { RoomClient } from "./roomClient";
 import { formatBytes } from "./format";
 import { movieKey, saveCopy } from "./ownCopies";
-
-const VIDEO_FILE = /\.(mp4|m4v|webm|mkv|mov|avi)$/i;
+import { isVideoFile } from "./torrentFiles";
 
 /** The host's sheet: load a movie (torrent or link), room settings, and ending the party. */
 export function HostTools({
@@ -160,7 +159,7 @@ function TorrentPicker({ client, onDone }: { client: RoomClient; onDone: () => v
       const source = file ? new Uint8Array(await file.arrayBuffer()) : magnet.trim();
       const result = await api().addTorrent(source);
       setInfo(result);
-      const videos = result.files.filter((f) => VIDEO_FILE.test(f.name));
+      const videos = result.files.filter(isVideoFile);
       const biggest = [...videos].sort((a, b) => b.length - a.length)[0];
       // The file the same size as the copy on this PC is most likely the same movie.
       const same = own ? videos.find((f) => f.length === own.size) : undefined;
@@ -195,7 +194,7 @@ function TorrentPicker({ client, onDone }: { client: RoomClient; onDone: () => v
             <span className="file-name">{f.name}</span>
             <span className="file-meta num">
               {formatBytes(f.length)}
-              {!VIDEO_FILE.test(f.name) && " · not a video"}
+              {!isVideoFile(f) && " · not a video"}
             </span>
           </label>
         ))}

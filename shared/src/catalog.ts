@@ -4,7 +4,7 @@
 
 import { APP_ORIGIN } from "./desktop.js";
 
-/** One installed addon. BackRow uses addons for lists, details and search; never for video. */
+/** One installed addon: it may supply lists, details and search, video sources, or all of them. */
 export interface AddonInfo {
   /** 40 hex digits, from its address. */
   id: string;
@@ -19,7 +19,7 @@ export interface AddonInfo {
   enabled: boolean;
   /** It couldn't be reached and nothing is remembered about it. */
   problem: string | null;
-  /** It also offers video streams, which BackRow doesn't use. */
+  /** It supplies video sources for titles. */
   hasStreams: boolean;
 }
 
@@ -86,6 +86,36 @@ export interface SearchGroup {
 export interface SearchResults {
   groups: SearchGroup[];
   failed: string[];
+}
+
+/** An addon that may have video for a title. */
+export interface StreamAddon {
+  id: string;
+  name: string;
+}
+
+/** One way to watch a movie or episode, as an addon offers it. */
+export interface TitleStream {
+  /** What the addon calls it, often its quality. */
+  name: string;
+  description: string | null;
+  source: StreamSource;
+}
+
+export type StreamSource =
+  | { kind: "url"; url: string }
+  | {
+      kind: "torrent";
+      magnet: string;
+      /** Which file in the torrent; null when the addon doesn't say. */
+      fileIndex: number | null;
+      fileName: string | null;
+    };
+
+export interface TitleStreams {
+  streams: TitleStream[];
+  /** How many more the addon offered that BackRow can't play. */
+  unplayable: number;
 }
 
 export const MAX_SEARCH_LENGTH = 100;

@@ -66,9 +66,9 @@ describe("Addons", () => {
 
   it("turns away addons that only supply video, or still need setting up", async () => {
     const addons = await open();
-    web["https://streams.test/manifest.json"] = { ...CINEMETA, name: "Streams", resources: ["stream"], catalogs: [] };
+    web["https://subs.test/manifest.json"] = { ...CINEMETA, name: "Subs", resources: ["subtitles"], catalogs: [] };
     web["https://setup.test/manifest.json"] = { ...CINEMETA, name: "Setup", behaviorHints: { configurationRequired: true } };
-    await expect(addons.add("https://streams.test/manifest.json")).rejects.toThrow(/only supplies video streams/);
+    await expect(addons.add("https://subs.test/manifest.json")).rejects.toThrow(/no movie lists, details or video/);
     await expect(addons.add("https://setup.test/manifest.json")).rejects.toThrow(/set up/);
     await expect(addons.add("https://nowhere.test/manifest.json")).rejects.toThrow(/Couldn't reach/);
     expect(await addons.list()).toHaveLength(1);
@@ -109,6 +109,34 @@ describe("Addons", () => {
     web["https://v3-cinemeta.strem.io/meta/movie/tt1.json"] = { meta: film("tt1", "One", "2001") };
     expect((await addons.details("movie", "tt1")).addonName).toBe("Cinemeta");
     await expect(addons.details("movie", "tmdb:8")).rejects.toThrow(/Other didn't answer/);
+  });
+
+  it("asks addons that supply video where a title can be watched", async () => {
+    const url = "https://films.test/manifest.json";
+    web[url] = { id: "films", version: "1", name: "Films", resources: ["stream"], types: ["movie"], idPrefixes: ["tt"] };
+    const addons = await open();
+    await addons.add(url);
+    const [films, ...others] = await addons.streamAddons("movie", "tt1");
+    expect(films!.name).toBe("Films");
+    expect(others).toEqual([]);
+    expect(await addons.streamAddons("series", "tt1:1:1")).toEqual([]);
+
+    const address = "https://films.test/stream/movie/tt1.json";
+    web[address] = { streams: [{ name: "HD", url: "https://films.test/one.mp4" }] };
+    expect((await addons.streams(films!.id, "movie", "tt1")).streams[0]!.name).toBe("HD");
+    // Links expire, so an old answer never stands in for a new one.
+    delete web[address];
+    await expect(addons.streams(films!.id, "movie", "tt1")).rejects.toThrow(/Films didn't answer/);
+  });
+
+  it("knows which private servers are the person's own addons", async () => {
+    const url = "http://192.168.1.5:7000/manifest.json";
+    web[url] = { ...OTHER, name: "Home" };
+    const addons = await open();
+    await addons.add(url);
+    expect(addons.isOwnServer("192.168.1.5")).toBe(true);
+    expect(addons.isOwnServer("192.168.1.1")).toBe(false);
+    expect(addons.isOwnServer("v3-cinemeta.strem.io")).toBe(false);
   });
 
   it("serves pictures only, and only from the web", async () => {

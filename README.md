@@ -53,8 +53,12 @@ open to other programs). The window reaches the app only through `window.backrow
   [Stremio addon protocol](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/protocol.md).
   Cinemeta comes with the app; others are added by link. The main process does all the talking
   (`addons.ts`), only over https to public hosts unless the addon you added is itself on your own
-  network (`safe-fetch.ts`), and keeps answers and posters in `%APPDATA%\BackRow\cache`. Addons never
-  supply video: their streams are ignored, and an addon that has nothing else is turned away.
+  network (`safe-fetch.ts`), and keeps answers and posters in `%APPDATA%\BackRow\cache`.
+- **Video from addons.** An addon that supplies video offers sources for a movie or episode: direct
+  links and torrents. The person picks one and confirms the rights, and it opens in a new room, so
+  watching alone and starting a party are the same thing. BackRow comes with no such addon. Every
+  app reads a direct link itself (`link-files.ts`), so MKV and DTS play and a dropped connection
+  resumes. HLS and DASH streams, and links that need special headers, aren't supported.
 - **Player shortcuts.** Space or K play/pause, ← → (J L) jump 10 s, for everyone. Just for you:
   ↑ ↓ volume, M mute, F fullscreen, C subtitles on/off, [ ] subtitles earlier/later.
 - **Invite links** are `https://<site>/r/CODE#t=TOKEN`. The site offers to open

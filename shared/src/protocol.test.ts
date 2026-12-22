@@ -74,6 +74,13 @@ describe("parseClientMessage", () => {
     ).toEqual({ type: "join", inviteToken: "abcdefgh12", memberId: "member_123", name: "Sara" });
   });
 
+  it("keeps the title of an addon's link", () => {
+    const source = { kind: "url", url: "https://films.test/charade.mkv", title: "Charade (1963)" };
+    const message = { type: "setSource", rightsConfirmed: true, source };
+    expect(ok({ ...message, source: { ...source, extra: 1 } })).toEqual(message);
+    expect(ok({ ...message, source: { ...source, title: " " } })).toBeNull();
+  });
+
   it.each([
     "not json",
     "null",

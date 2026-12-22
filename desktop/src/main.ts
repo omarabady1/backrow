@@ -3,12 +3,13 @@ import electronUpdater from "electron-updater";
 import { appendFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { APP_ORIGIN, DEEP_LINK_SCHEME, deepLinkPath, type AppSettings } from "@backrow/shared";
+import { APP_ORIGIN, DEEP_LINK_SCHEME, MAX_URL_LENGTH, deepLinkPath, type AppSettings } from "@backrow/shared";
 import { Addons } from "./addons.js";
 import { handleAppRequest } from "./app-protocol.js";
 import { Converter } from "./convert.js";
 import { HttpError } from "./errors.js";
 import { findFfmpeg } from "./ffmpeg.js";
+import { LinkFiles } from "./link-files.js";
 import { LocalFiles, isId } from "./local-files.js";
 import { Loopback } from "./loopback.js";
 import { MediaFiles } from "./media-files.js";
@@ -101,7 +102,8 @@ async function main(): Promise<void> {
   const addons = await Addons.open(dataDir);
   const engine = new TorrentEngine(store, (name) => log(`Party for "${name}" ended; waiting for keep or delete`));
   const localFiles = await LocalFiles.open(dataDir);
-  const media = new MediaFiles(engine, localFiles, store);
+  const links = new LinkFiles((hostname) => addons.isOwnServer(hostname));
+  const media = new MediaFiles(engine, localFiles, links, store);
   const loopback = new Loopback(media);
   await loopback.start();
   const ffmpeg = findFfmpeg(app.isPackaged ? process.resourcesPath : null);
@@ -265,6 +267,11 @@ async function main(): Promise<void> {
     addons.catalogPage(shortText(addonId), shortText(type), shortText(id), fileIndex(skip)),
   );
   handle("searchTitles", (query: unknown) => addons.search(shortText(query)));
+  handle("streamAddons", (type: unknown, id: unknown) => addons.streamAddons(shortText(type), shortText(id)));
+  handle("titleStreams", (addonId: unknown, type: unknown, id: unknown) =>
+    addons.streams(shortText(addonId), shortText(type), shortText(id)),
+  );
+  handle("openLink", (url: unknown) => links.open(shortText(url, MAX_URL_LENGTH)));
   handle("titleDetails", (type: unknown, id: unknown) => addons.details(shortText(type), shortText(id)));
 
   window = createWindow(deepLinkFrom(process.argv) ?? "/");

@@ -180,10 +180,7 @@ function Room({
   const player = useMemo(() => new Player(videoRef), []);
   const copy = useMovieCopy(room.closedReason ? null : source, room.members, room.memberId, client, player);
   const movie = copy.state;
-  const media = useMemo<PlayerMedia | null>(
-    () => (source?.kind === "url" ? { kind: "direct", url: source.url } : movie.status === "ready" ? movie.media : null),
-    [source, movie],
-  );
+  const media: PlayerMedia | null = movie.status === "ready" ? movie.media : null;
   // An own copy of another release runs on its own clock; the player maps it to the room's.
   useEffect(() => player.setTiming(copy.timing), [player, copy.timing]);
   // A file the player can't read (a damaged download, an odd own copy) says so instead of loading forever.
@@ -217,9 +214,17 @@ function Room({
   const [subtitleStyle, setSubtitleStyle] = useSubtitleStyle();
   const target = useMemo<SubtitleTarget | null>(() => {
     if (!source) return null;
-    if (source.kind === "url") return { key: source.url, fileName: sourceTitle(source)!.name, file: null, embedded: [] };
-    // Subtitle choices are remembered per movie; tracks and the fingerprint come from the file this PC plays.
     const file = copy.file;
+    if (source.kind === "url") {
+      // Reading a link's own subtitle tracks would download the whole movie a second time, so they aren't offered.
+      return {
+        key: source.url,
+        fileName: sourceTitle(source)!.name,
+        file: file && { infoHash: file.id, fileIndex: file.index },
+        embedded: [],
+      };
+    }
+    // Subtitle choices are remembered per movie; tracks and the fingerprint come from the file this PC plays.
     return {
       key: source.kind === "torrent" ? `${source.infoHash}/${source.fileIndex}` : `f:${source.fileSize}:${source.fileName}`,
       fileName: file?.fileName ?? source.fileName,
@@ -763,6 +768,14 @@ function ScreenOverlay({
   if (source.kind === "file" && movie.status === "pick") {
     return <PickCopy fileName={source.fileName} fileSize={source.fileSize} isHost={isHost} pickOwn={pickOwn} />;
   }
+  if (source.kind === "url" && movie.status === "preparing") {
+    return (
+      <div className="over">
+        <h2>Opening the video</h2>
+        <p>Asking its server for the start of it.</p>
+      </div>
+    );
+  }
   if (source.kind !== "url" && movie.status === "preparing") {
     const torrent = source.kind === "torrent";
     return (
@@ -780,10 +793,10 @@ function ScreenOverlay({
       </div>
     );
   }
-  if (source.kind !== "url" && movie.status === "error") {
+  if (movie.status === "error") {
     return (
       <div className="over">
-        <h2>{source.kind === "torrent" ? "The movie didn't start" : "Your copy didn't start"}</h2>
+        <h2>{source.kind === "file" ? "Your copy didn't start" : "The movie didn't start"}</h2>
         <p role="alert">{movie.error}</p>
       </div>
     );

@@ -17,22 +17,36 @@ export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
  * reach into the person's own network; and only so many bytes.
  */
 export async function safeFetch(address: string, limits: FetchLimits, fetchFn: Fetch = fetch): Promise<Buffer> {
-  const signal = AbortSignal.timeout(limits.timeoutMs);
-  let url = checkUrl(address, limits.allowPrivate);
+  const response = await safeRequest(address, { signal: AbortSignal.timeout(limits.timeoutMs) }, limits.allowPrivate, fetchFn);
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new HttpError(502, `It answered with an error (${response.status})`);
+  }
+  return readUpTo(response, limits.maxBytes);
+}
+
+/** The same checks for an answer that's read as it comes, such as a video. */
+export async function safeRequest(
+  address: string,
+  init: { signal: AbortSignal; headers?: Record<string, string> },
+  allowPrivate = false,
+  fetchFn: Fetch = fetch,
+): Promise<Response> {
+  let url = checkUrl(address, allowPrivate);
   for (let hop = 0; ; hop++) {
-    const response = await fetchFn(url.href, { redirect: "manual", signal, headers: { "user-agent": "BackRow" } });
+    const response = await fetchFn(url.href, {
+      redirect: "manual",
+      signal: init.signal,
+      headers: { "user-agent": "BackRow", ...init.headers },
+    });
     const location = response.headers.get("location");
     if (response.status >= 300 && response.status < 400 && location) {
       await response.body?.cancel();
       if (hop >= MAX_REDIRECTS) throw new HttpError(502, "Too many redirects");
-      url = checkUrl(new URL(location, url).href, limits.allowPrivate);
+      url = checkUrl(new URL(location, url).href, allowPrivate);
       continue;
     }
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new HttpError(502, `It answered with an error (${response.status})`);
-    }
-    return readUpTo(response, limits.maxBytes);
+    return response;
   }
 }
 

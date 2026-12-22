@@ -23,6 +23,8 @@ export const MAX_CHAT_LENGTH = 500;
 export const MAX_URL_LENGTH = 2048;
 export const MAX_MAGNET_LENGTH = 8192;
 export const MAX_FILE_NAME_LENGTH = 512;
+/** A title as an addon gives it, with its year or episode number. */
+export const MAX_TITLE_LENGTH = 340;
 export const MAX_MEMBERS = 8;
 /** A room stays open this long after the last person leaves, so friends can come back to it. */
 export const ROOM_KEEP_MS = 7 * 24 * 60 * 60_000;
@@ -232,7 +234,9 @@ function nonNegative(value: unknown): value is number {
 function parseSource(d: unknown): PlaybackSource | null {
   if (!isRecord(d)) return null;
   if (d.kind === "url") {
-    return typeof d.url === "string" && isPlayableUrl(d.url) ? { kind: "url", url: d.url } : null;
+    if (typeof d.url !== "string" || !isPlayableUrl(d.url)) return null;
+    if (d.title === undefined) return { kind: "url", url: d.url };
+    return text(d.title, MAX_TITLE_LENGTH) ? { kind: "url", url: d.url, title: d.title } : null;
   }
   if (d.kind === "torrent") {
     if (typeof d.magnet !== "string" || !isMagnet(d.magnet)) return null;

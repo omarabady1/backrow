@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answers, parseCards, parseDetails, parseManifest, resourceUrl } from "./addon-parse.js";
+import { answers, parseCards, parseDetails, parseManifest, resourceUrl, parseStreams } from "./addon-parse.js";
 
 // Cut down from Cinemeta's real manifest.
 const CINEMETA = {
@@ -151,5 +151,61 @@ describe("parseDetails", () => {
       "A",
     );
     expect(details).toMatchObject({ imdbRating: "7.5", genres: ["Drama"], cast: ["Someone"], directors: ["Them"] });
+  });
+});
+
+describe("text from addons", () => {
+  it("reads web-page codes as the letters they stand for", () => {
+    const meta = { id: "tt1", type: "movie", name: "Tom &amp; Jerry", cast: ["Judith O&apos;Dea", "Andr&#233;", "a &unknown; b"] };
+    expect(parseDetails({ meta }, "A")).toMatchObject({ name: "Tom & Jerry", cast: ["Judith O'Dea", "André", "a &unknown; b"] });
+  });
+});
+
+describe("parseStreams", () => {
+  const HASH = "0123456789ABCDEF0123456789abcdef01234567";
+
+  it("reads links and torrents", () => {
+    const { streams, unplayable } = parseStreams(
+      {
+        streams: [
+          { name: "1080p", title: "Restored", url: "https://films.test/charade.mkv" },
+          {
+            infoHash: HASH,
+            fileIdx: 2,
+            sources: ["tracker:udp://tracker.test:80/announce", "dht:abc", "tracker:file:///c:/x"],
+            behaviorHints: { filename: "Charade.mkv" },
+          },
+        ],
+      },
+      "Films",
+    );
+    expect(unplayable).toBe(0);
+    expect(streams).toEqual([
+      { name: "1080p", description: "Restored", source: { kind: "url", url: "https://films.test/charade.mkv" } },
+      {
+        name: "Films",
+        description: null,
+        source: {
+          kind: "torrent",
+          magnet: `magnet:?xt=urn:btih:${HASH.toLowerCase()}&tr=udp%3A%2F%2Ftracker.test%3A80%2Fannounce`,
+          fileIndex: 2,
+          fileName: "Charade.mkv",
+        },
+      },
+    ]);
+  });
+
+  it("counts what it can't play", () => {
+    const streams = [
+      { externalUrl: "https://shop.test/charade" },
+      { ytId: "abc" },
+      { url: "https://films.test/live.m3u8?x=1" },
+      { url: "file:///c:/secret.mp4" },
+      { url: "https://films.test/a.mp4", behaviorHints: { proxyHeaders: { request: { referer: "x" } } } },
+      { infoHash: "nope" },
+      null,
+    ];
+    expect(parseStreams({ streams }, "Films")).toEqual({ streams: [], unplayable: 7 });
+    expect(parseStreams("nonsense", "Films")).toEqual({ streams: [], unplayable: 0 });
   });
 });

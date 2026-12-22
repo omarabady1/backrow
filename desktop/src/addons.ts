@@ -7,10 +7,12 @@ import {
   type CatalogPage,
   type CatalogRow,
   type SearchResults,
+  type StreamAddon,
   type TitleCard,
   type TitleDetails,
+  type TitleStreams,
 } from "@backrow/shared";
-import { answers, countCards, parseCards, parseDetails, parseManifest, resourceUrl, type Manifest } from "./addon-parse.js";
+import { answers, countCards, parseCards, parseDetails, parseManifest, parseStreams, resourceUrl, type Manifest } from "./addon-parse.js";
 import { DiskCache } from "./disk-cache.js";
 import { HttpError } from "./errors.js";
 import { checkUrl, isPrivateHost, safeFetch, type Fetch } from "./safe-fetch.js";
@@ -24,6 +26,8 @@ const FRESH = { manifest: 24 * HOUR, catalog: 3 * HOUR, details: 24 * HOUR, sear
 const JSON_LIMITS = { timeoutMs: 15_000, maxBytes: 16 * 1024 * 1024 };
 /** Search waits for every addon, so a slow one gets less time. */
 const SEARCH_TIMEOUT_MS = 8_000;
+/** An addon may ask other servers before it answers with sources. */
+const STREAMS_TIMEOUT_MS = 30_000;
 const IMAGE_LIMITS = { timeoutMs: 20_000, maxBytes: 12 * 1024 * 1024 };
 const JSON_CACHE_BYTES = 60 * 1024 * 1024;
 const IMAGE_CACHE_BYTES = 300 * 1024 * 1024;
@@ -37,8 +41,8 @@ interface SavedAddon {
 
 /**
  * The addons this PC uses for browsing, listed in addons.json in the data folder, and everything
- * asked of them. They supply lists, details and search. Their video streams are never asked for:
- * movies play only from sources the person has.
+ * asked of them: lists, search, details, and where a title can be watched. BackRow comes with no
+ * addon that supplies video; those are the ones the person adds.
  */
 export class Addons {
   private constructor(
@@ -100,13 +104,8 @@ export class Addons {
     if (manifest.needsSetup) {
       throw new HttpError(400, `${manifest.name} has to be set up on its own site first. Then paste the link it gives you.`);
     }
-    if (!offers(manifest, "catalog") && !offers(manifest, "meta")) {
-      throw new HttpError(
-        400,
-        offers(manifest, "stream")
-          ? `${manifest.name} only supplies video streams. BackRow uses addons for browsing and movie details, not for video.`
-          : `${manifest.name} has no movie lists or details, so BackRow can't use it yet.`,
-      );
+    if (!["catalog", "meta", "stream"].some((resource) => offers(manifest, resource))) {
+      throw new HttpError(400, `${manifest.name} has no movie lists, details or video, so BackRow can't use it yet.`);
     }
     // Two clicks in a row may both have got this far.
     if (!this.saved.some((a) => a.url === url)) {
@@ -200,6 +199,28 @@ export class Addons {
     throw new HttpError(404, problem);
   }
 
+  /** The addons in use that may have video for a movie or episode. */
+  async streamAddons(type: string, id: string): Promise<StreamAddon[]> {
+    const { addons } = await this.inUse();
+    return addons.filter((a) => answers(a.manifest, "stream", type, id)).map((a) => ({ id: a.id, name: a.manifest.name }));
+  }
+
+  /** Where one addon says it can be watched. Asked anew each time, since links stop working after a while. */
+  async streams(addonId: string, type: string, id: string): Promise<TitleStreams> {
+    const { url } = this.find(addonId);
+    const { name } = await this.manifest(url);
+    try {
+      return parseStreams(parseJson(await this.fetch(url, resourceUrl(url, "stream", type, id), STREAMS_TIMEOUT_MS)), name);
+    } catch (error) {
+      throw new HttpError(502, `${name} didn't answer: ${reason(error)}`);
+    }
+  }
+
+  /** Whether an addon in use runs on this very PC or home server, so its video may come from there too. */
+  isOwnServer(hostname: string): boolean {
+    return isPrivateHost(hostname) && this.saved.some((a) => a.enabled && new URL(a.url).hostname === hostname);
+  }
+
   /** A poster or backdrop, for app://backrow/image. */
   async image(url: string): Promise<{ bytes: Buffer; type: string }> {
     const cached = await this.images.get(url);
@@ -237,8 +258,7 @@ export class Addons {
     const cached = await this.answersCache.get(url);
     if (cached && cached.ageMs < freshMs) return JSON.parse(cached.bytes.toString("utf8"));
     try {
-      const allowPrivate = isPrivateHost(new URL(addonUrl).hostname);
-      const bytes = await safeFetch(url, { ...JSON_LIMITS, timeoutMs, allowPrivate }, this.fetchFn);
+      const bytes = await this.fetch(addonUrl, url, timeoutMs);
       const json = parseJson(bytes);
       await this.answersCache.set(url, bytes);
       return json;
@@ -246,6 +266,11 @@ export class Addons {
       if (cached) return JSON.parse(cached.bytes.toString("utf8"));
       throw error;
     }
+  }
+
+  private fetch(addonUrl: string, url: string, timeoutMs: number): Promise<Buffer> {
+    const allowPrivate = isPrivateHost(new URL(addonUrl).hostname);
+    return safeFetch(url, { ...JSON_LIMITS, timeoutMs, allowPrivate }, this.fetchFn);
   }
 
   private find(id: string): SavedAddon {

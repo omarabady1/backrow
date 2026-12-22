@@ -18,7 +18,12 @@ export interface LastAction {
  * the host's PC with no torrent (everyone else plays their own copy of it).
  */
 export type PlaybackSource =
-  | { kind: "url"; url: string }
+  | {
+      kind: "url";
+      url: string;
+      /** The movie's or episode's name, when the link came from an addon rather than being pasted. */
+      title?: string;
+    }
   | {
       kind: "torrent";
       magnet: string;

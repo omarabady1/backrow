@@ -37,6 +37,9 @@ const api: BackRowApi = {
   catalogPage: (row, skip) => ipcRenderer.invoke("catalogPage", row.addonId, row.type, row.id, skip),
   searchTitles: (query) => ipcRenderer.invoke("searchTitles", query),
   titleDetails: (type, id) => ipcRenderer.invoke("titleDetails", type, id),
+  streamAddons: (type, id) => ipcRenderer.invoke("streamAddons", type, id),
+  titleStreams: (addonId, type, id) => ipcRenderer.invoke("titleStreams", addonId, type, id),
+  openLink: (url) => ipcRenderer.invoke("openLink", url),
   onOpenPath: (listener) => {
     const handler = (_event: unknown, path: unknown) => {
       if (typeof path === "string") listener(path);

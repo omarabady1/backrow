@@ -47,7 +47,8 @@ export function AddonsSheet({ onChange, onClose }: { onChange: () => void; onClo
       <section>
         <h2 id="addons-title">Addons</h2>
         <p className="lede">
-          Addons supply the lists, search and movie details you browse. Each one's server sees your IP address and what you look up there.
+          Addons supply the lists, search and movie details you browse, and some supply video. Each one's server sees your IP
+          address and what you look up there. Only add ones you trust, and only watch what you have the rights to.
         </p>
         <form onSubmit={(e) => void add(e)}>
           <div className="field">
@@ -84,7 +85,7 @@ export function AddonsSheet({ onChange, onClose }: { onChange: () => void; onClo
                 <small>{addon.builtIn ? "Comes with BackRow" : addon.host}</small>
                 {addon.description && <p>{addon.description}</p>}
                 {addon.problem && <p className="alert">{addon.problem}</p>}
-                {addon.hasStreams && <p>BackRow uses it for browsing only, not its video streams.</p>}
+                {addon.hasStreams && <p>Supplies video sources.</p>}
               </div>
               {!addon.builtIn && (
                 <button

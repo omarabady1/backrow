@@ -17,7 +17,9 @@ what it needs to do what you ask. This is everything it talks to:
   sees your IP address and which lists, titles and searches you open. The servers that host its
   posters see your IP address and which pictures load. Cinemeta, run by
   [Stremio](https://www.stremio.com/), comes with BackRow, and you can turn it off. Any others are
-  ones you added.
+  ones you added. When you press Play, the ones that supply video see which movie or episode it is.
+- **Video servers**, when the movie is a direct link from an addon or one the host pasted: the server
+  that has the file sees the IP address of everyone in the party.
 - **GitHub**, once when the app starts, to check for a newer version of BackRow.
   [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement)
 - **Google Fonts**, for the app's typeface. [Google's privacy policy](https://policies.google.com/privacy)

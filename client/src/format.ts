@@ -16,6 +16,7 @@ export function sourceTitle(source: PlaybackSource | null): { name: string; meta
   if (!source) return null;
   if (source.kind === "torrent") return { name: source.fileName, meta: `${formatBytes(source.fileSize)} · torrent` };
   if (source.kind === "file") return { name: source.fileName, meta: `${formatBytes(source.fileSize)} · from the host's PC` };
+  if (source.title) return { name: source.title, meta: "from an addon" };
   let file = source.url;
   try {
     file = decodeURIComponent(new URL(source.url).pathname.split("/").pop() || source.url);
@@ -27,6 +28,7 @@ export function sourceTitle(source: PlaybackSource | null): { name: string; meta
 
 /** A file name as a movie title: "Dune.Part.Two.2024.mkv" reads "Dune Part Two 2024". */
 export function movieName(source: PlaybackSource | null): string | null {
+  if (source?.kind === "url" && source.title) return source.title;
   const title = sourceTitle(source);
   return title ? title.name.replace(/\.[a-z0-9]+(\.[a-z0-9]+)*$/i, "").replace(/[_.]+/g, " ") : null;
 }

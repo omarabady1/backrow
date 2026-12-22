@@ -1,4 +1,4 @@
-import type { Episode, TitleCard, TitleDetails } from "@backrow/shared";
+import { isMagnet, isPlayableUrl, type Episode, type StreamSource, type TitleCard, type TitleDetails, type TitleStreams } from "@backrow/shared";
 import { HttpError } from "./errors.js";
 
 // Turns what addons send (JSON in the shapes of the Stremio addon protocol, from anyone's server)
@@ -38,6 +38,8 @@ type Json = Record<string, unknown>;
 const MAX_CATALOGS = 100;
 const MAX_CARDS = 200;
 const MAX_EPISODES = 5000;
+const MAX_STREAMS = 200;
+const MAX_TRACKERS = 30;
 /** Live TV and channels aren't something to watch together from a start. */
 const SKIPPED_TYPES = new Set(["tv", "channel", "events"]);
 
@@ -46,7 +48,18 @@ const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 function text(v: unknown, max: number): string | null {
   const s = typeof v === "string" ? v.trim() : typeof v === "number" && Number.isFinite(v) ? String(v) : "";
-  return s ? s.slice(0, max) : null;
+  return s ? plain(s).slice(0, max) : null;
+}
+
+const ENTITIES: Record<string, string> = { amp: "&", apos: "'", quot: '"', lt: "<", gt: ">", nbsp: " " };
+
+/** Some addons pass on text written for web pages: "O&apos;Dea". The window shows it all as plain text. */
+function plain(s: string): string {
+  return s.replace(/&(?:#(\d{1,6})|#x([0-9a-f]{1,5})|(amp|apos|quot|lt|gt|nbsp));/gi, (all, dec?: string, hex?: string, name?: string) => {
+    if (name) return ENTITIES[name.toLowerCase()]!;
+    const code = dec ? Number(dec) : parseInt(hex!, 16);
+    return code >= 32 && code <= 0x10ffff ? String.fromCodePoint(code) : all;
+  });
 }
 
 /** Names from a list, or from one string with commas (older addons). */
@@ -56,8 +69,7 @@ function names(v: unknown, max: number): string[] {
 }
 
 function image(v: unknown): string | null {
-  const s = text(v, 2048);
-  if (!s) return null;
+  const s = typeof v === "string" && v.length <= 2048 ? v.trim() : "";
   const url = s.replace(/^http:\/\//i, "https://").replace(/^\/\//, "https://");
   return url.startsWith("https://") && URL.canParse(url) ? url : null;
 }
@@ -240,4 +252,48 @@ function parseEpisodes(videos: unknown): Episode[] {
     });
   }
   return episodes.sort((a, b) => a.season - b.season || a.episode - b.episode);
+}
+
+/** An addon's answer about where to watch a title. What BackRow can't play is only counted. */
+export function parseStreams(json: unknown, addonName: string): TitleStreams {
+  const sent = isObject(json) ? list(json.streams) : [];
+  const streams = sent.flatMap((s) => {
+    const source = isObject(s) ? streamSource(s) : null;
+    if (!isObject(s) || !source) return [];
+    return [
+      {
+        name: text(s.name, 200) ?? addonName,
+        // "title" is the older name for it.
+        description: text(s.description, 1000) ?? text(s.title, 1000),
+        source,
+      },
+    ];
+  });
+  return { streams: streams.slice(0, MAX_STREAMS), unplayable: sent.length - streams.length };
+}
+
+function streamSource(s: Json): StreamSource | null {
+  const hints = isObject(s.behaviorHints) ? s.behaviorHints : {};
+  const infoHash = text(s.infoHash, 40)?.toLowerCase();
+  if (infoHash) {
+    if (!/^[0-9a-f]{40}$/.test(infoHash)) return null;
+    const trackers = list(s.sources)
+      .filter((t): t is string => typeof t === "string" && t.length <= 500)
+      .filter((t) => /^tracker:(https?|udp|wss?):\/\//i.test(t))
+      .map((t) => t.slice("tracker:".length))
+      .slice(0, MAX_TRACKERS);
+    const magnet = `magnet:?xt=urn:btih:${infoHash}${trackers.map((t) => `&tr=${encodeURIComponent(t)}`).join("")}`;
+    if (!isMagnet(magnet)) return null;
+    return { kind: "torrent", magnet, fileIndex: whole(s.fileIdx), fileName: text(hints.filename, 512) };
+  }
+  const url = typeof s.url === "string" ? s.url : null;
+  if (!url || !isPlayableUrl(url) || isPlaylist(url)) return null;
+  // The room shares only the link, so one that needs its own headers wouldn't open for friends.
+  if (isObject(hints.proxyHeaders) && Object.keys(hints.proxyHeaders).length > 0) return null;
+  return { kind: "url", url };
+}
+
+/** HLS and DASH: lists of many small files, which BackRow can't play. */
+export function isPlaylist(url: string): boolean {
+  return /\.(m3u8?|mpd)$/i.test(new URL(url).pathname);
 }
