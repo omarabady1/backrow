@@ -59,6 +59,7 @@ export class EmbeddedSubtitles {
     for (const [key, { job }] of this.jobs) if (key.startsWith(`${infoHash}/`)) job.kill();
   }
 
+  /** Stops reading every file: the person left the party, or the app is quitting. */
   stopAll(): void {
     for (const { job } of this.jobs.values()) job.kill();
   }

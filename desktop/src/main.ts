@@ -5,7 +5,7 @@ import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { APP_ORIGIN, DEEP_LINK_SCHEME, MAX_URL_LENGTH, deepLinkPath, type AppSettings } from "@backrow/shared";
 import { Addons } from "./addons.js";
-import { handleAppRequest } from "./app-protocol.js";
+import { endsDownloads, handleAppRequest } from "./app-protocol.js";
 import { Converter } from "./convert.js";
 import { HttpError } from "./errors.js";
 import { findFfmpeg } from "./ffmpeg.js";
@@ -276,6 +276,16 @@ async function main(): Promise<void> {
 
   window = createWindow(deepLinkFrom(process.argv) ?? "/");
   window.on("closed", () => (window = null));
+  // Each screen is a page of its own, and one that's gone can't tidy up after itself.
+  let shown: string | null = null;
+  window.webContents.on("did-navigate", (_event, url) => {
+    const ends = endsDownloads(shown, url);
+    shown = url;
+    if (!ends) return;
+    converter?.stopAll();
+    embedded?.stopAll();
+    void engine.releaseAll().catch((e: Error) => log(e.message));
+  });
 
   const idleTimer = setInterval(() => void engine.releaseIdle().catch((e: Error) => log(e.message)), IDLE_CHECK_MS);
   const sweep = () =>

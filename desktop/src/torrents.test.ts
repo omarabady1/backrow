@@ -147,4 +147,16 @@ describe("looking for people sharing a torrent", () => {
     await next;
     expect(client.limit).toBe(-1);
   });
+
+  it("stops everything when the party is left, also a search", async () => {
+    const adding = engine.add(magnet(A));
+    await added(A);
+    client.torrents[0]!.arrive();
+    await adding;
+    const searching = expect(engine.add(magnet(B))).rejects.toThrow("Stopped looking");
+    await added(B);
+    await engine.releaseAll();
+    await searching;
+    expect(client.torrents).toEqual([]);
+  });
 });

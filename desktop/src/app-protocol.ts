@@ -32,6 +32,16 @@ const TYPES: Record<string, string> = {
   ".json": "application/json",
 };
 
+const isRoom = (url: string) => URL.canParse(url) && new URL(url).pathname.startsWith("/r/");
+
+/**
+ * Whether going from one screen to another ends what was downloading. Movies download in a party
+ * only; the one exception is a source just chosen while browsing, on its way into its new room.
+ */
+export function endsDownloads(from: string | null, to: string): boolean {
+  return !isRoom(to) || (from !== null && isRoom(from));
+}
+
 /**
  * Answers app://backrow/…: the window's own files, and its video. /media/stream plays a torrent
  * file as it downloads (or a person's own file); /media/convert plays it through FFmpeg. /image is a poster from an

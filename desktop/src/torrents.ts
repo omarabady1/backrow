@@ -322,6 +322,12 @@ export class TorrentEngine {
     if (pending) this.onEnded(pending.name);
   }
 
+  /** The person left the party: every torrent stops, both ways, and so does every search for one. */
+  async releaseAll(): Promise<void> {
+    const all = new Set([...this.lastUsed.keys(), ...this.searches.keys(), ...this.queues.keys()]);
+    await Promise.all([...all].map((infoHash) => this.release(infoHash)));
+  }
+
   /** Releases torrents nobody has used for a while (the tab closed, or the party ended). */
   async releaseIdle(now = Date.now()): Promise<void> {
     for (const torrent of [...this.client.torrents]) {

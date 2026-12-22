@@ -106,7 +106,7 @@ export class Converter {
     return new Response(body, { headers: { "content-type": "video/mp4", "cache-control": "no-store" } });
   }
 
-  /** Stops every conversion (the app is quitting). */
+  /** Stops every conversion (the person left the party, or the app is quitting). */
   stopAll(): void {
     for (const job of this.jobs) job.kill();
   }
