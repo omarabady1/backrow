@@ -7,6 +7,7 @@ import {
   formatTime,
   type ChatMessage,
   type CloseReason,
+  type DownloadEntry,
   type LastAction,
   type Member,
   type PlaybackSource,
@@ -27,7 +28,7 @@ import { useSessionRecorder, useStartAgain } from "./sessions";
 import { DownloadCard } from "./DownloadCard";
 import { backrow } from "./desktop";
 import { Player, type PlayerMedia } from "./player";
-import { formatBytes, formatSpeed, movieName, sourceTitle } from "./format";
+import { formatBytes, formatDownloaded, formatSpeed, movieName, sourceTitle } from "./format";
 import { Avatar, Icon, Lobby, Mark, nameColor } from "./ui";
 import { isSound, useMovieSubtitles, useStored, useSubtitleStyle, type Sound, type SubtitleChoice } from "./prefs";
 import {
@@ -498,7 +499,7 @@ function Room({
         </div>
         {room.closedReason === "ended" && (room.chat.length > 0 || source) && <Recap room={room} />}
         {source?.kind === "torrent" && backrow && !copy.own && (
-          <KeepOrDelete infoHash={source.infoHash} name={source.fileName} size={source.fileSize} />
+          <KeepOrDelete infoHash={source.infoHash} name={source.fileName} />
         )}
         <div className="actions">
           <a className="btn btn-pri btn-lg" href="/">
@@ -1462,23 +1463,43 @@ function Recap({ room }: { room: RoomSnapshot }) {
   );
 }
 
-/** After the room closes: keep this PC's copy, or delete it now. */
-function KeepOrDelete({ infoHash, name, size }: { infoHash: string; name: string; size: number }) {
+/** After the room closes: keep this PC's copy, finished or not, or delete it now. */
+function KeepOrDelete({ infoHash, name }: { infoHash: string; name: string }) {
+  const [entry, setEntry] = useState<DownloadEntry | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  useEffect(() => {
+    if (!backrow) return;
+    const api = backrow;
+    let live = true;
+    // The download stops first, so what the list says about it is final.
+    api
+      .release(infoHash)
+      .catch(() => undefined)
+      .then(() => api.downloads())
+      .then(
+        (all) => live && setEntry(all.find((d) => d.infoHash === infoHash) ?? null),
+        () => undefined,
+      );
+    return () => {
+      live = false;
+    };
+  }, [infoHash]);
   async function choose(keep: boolean) {
     try {
-      await backrow!.release(infoHash).catch(() => undefined);
       await backrow!.decide(infoHash, keep);
       setDone(keep ? "Kept. You'll find it under Downloads and settings." : "Deleted from this PC.");
     } catch (e) {
       setDone(e instanceof Error ? e.message : String(e));
     }
   }
+  // Nothing was downloaded, or it's kept already.
+  if (!entry || (entry.state === "kept" && !done)) return null;
+  const size = [formatBytes(entry.sizeBytes), formatDownloaded(entry.progress)].filter(Boolean).join(", ");
   return (
     <div className="keep">
       <h2>Keep your copy?</h2>
       <p className="lede">
-        <b>{name}</b> ({formatBytes(size)}) is on this PC. {done ?? "If you don't choose, it's deleted in 7 days."}
+        <b>{name}</b> ({size}) is on this PC. {done ?? "If you don't choose, it's deleted in 7 days."}
       </p>
       {!done && (
         <div className="actions">

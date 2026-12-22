@@ -43,6 +43,6 @@ export class MediaFiles {
    * torrent's download, or in the app's own data for a person's own file, which stays untouched.
    */
   dir(id: string): string {
-    return this.single(id) ? join(this.store.dataDir, "local", id) : this.store.downloadDir(id);
+    return (!this.single(id) && this.store.downloadDir(id)) || join(this.store.dataDir, "local", id);
   }
 }

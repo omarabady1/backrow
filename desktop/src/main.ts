@@ -221,9 +221,8 @@ async function main(): Promise<void> {
     const h = hash(infoHash);
     if (typeof keep !== "boolean") throw new HttpError(400, "Say keep or delete");
     if (await engine.isActive(h)) throw new HttpError(409, "That download is still in use");
-    const problem = await store.decide(h, keep);
-    if (problem) log(problem);
-    return { downloads: [...store.downloads], problem };
+    await store.decide(h, keep);
+    return [...store.downloads];
   });
   handle("pauseDownloads", (paused: unknown) => {
     if (typeof paused !== "boolean") throw new HttpError(400, "Say pause or resume");
@@ -241,8 +240,9 @@ async function main(): Promise<void> {
   });
   handle("reveal", (infoHash: unknown) => {
     const h = hash(infoHash);
-    if (!store.downloads.some((d) => d.infoHash === h)) throw new HttpError(404, "No such download");
-    void shell.openPath(store.downloadDir(h));
+    const dir = store.downloadDir(h);
+    if (!dir) throw new HttpError(404, "No such download");
+    void shell.openPath(dir);
   });
   handle("settings", () => store.settings);
   handle("updateSettings", async (patch: unknown) => {

@@ -66,6 +66,13 @@ declare module "webtorrent" {
   }
 }
 
+declare module "fs-chunk-store" {
+  /** WebTorrent's usual store: the torrent's files, under path. */
+  export default class FSChunkStore {
+    constructor(chunkLength: number, opts: { path: string });
+  }
+}
+
 declare module "parse-torrent" {
   export interface ParsedTorrent {
     infoHash: string;

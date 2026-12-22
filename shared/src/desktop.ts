@@ -97,10 +97,16 @@ export interface DownloadEntry {
   endedAt: number | null;
   /** For pending downloads: when it's deleted unless kept (ms). */
   deleteAt: number | null;
-  /** The folder its files are in: <movies folder>/Temp/<infoHash>, or <movies folder>/Kept/<name> once kept. */
+  /** The folder its files are in: <movies folder>/<name>. */
   dir: string;
-  /** It was kept and moved to the Kept folder (it stays kept when watched again). */
+  /**
+   * The person kept it, and it stays kept when watched again. (Kept movies used to move to a Kept
+   * folder; the name stays because version 0.1.2 reads this list too.)
+   */
   inKept: boolean;
+  /** The files played from it, by number, and how much of them is on this PC (0 to 1), as of the last party. */
+  openedFiles?: number[];
+  progress?: number | null;
 }
 
 export interface AppSettings {
@@ -110,7 +116,7 @@ export interface AppSettings {
   downloadLimitKBps: number;
   /** Keep every download without asking. */
   alwaysKeep: boolean;
-  /** The movies folder (with Temp and Kept inside); null until the person picks one on first launch. */
+  /** The movies folder, with a folder for each movie inside; null until the person picks one on first launch. */
   downloadFolder: string | null;
 }
 
@@ -245,8 +251,8 @@ export interface BackRowApi {
    */
   useOwnCopy(infoHash: string, fileIndex: number, localId: string, room: { magnet: string; fileSize: number }): Promise<boolean>;
   downloads(): Promise<DownloadEntry[]>;
-  /** Keep the file (it moves to the Kept folder), or delete it now. problem says if a kept file couldn't move. */
-  decide(infoHash: string, keep: boolean): Promise<{ downloads: DownloadEntry[]; problem: string | null }>;
+  /** Keep the file for good, finished or not, or delete it now. Returns what's left. */
+  decide(infoHash: string, keep: boolean): Promise<DownloadEntry[]>;
   /** Pauses or resumes every download on this PC (playback waits for what's already downloaded). */
   pauseDownloads(paused: boolean): Promise<boolean>;
   /** The movies folder now in use (the suggested one until the person picks). */

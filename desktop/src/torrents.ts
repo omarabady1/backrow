@@ -4,7 +4,8 @@ import parseRange from "range-parser";
 import WebTorrent, { type Torrent, type TorrentFile } from "webtorrent";
 import parseTorrent, { toMagnetURI, type ParsedTorrent } from "parse-torrent";
 import type { FileStatus, TorrentInfo } from "@backrow/shared";
-import type { DownloadStore } from "./store.js";
+import { MovieFolderStore } from "./movie-folder-store.js";
+import type { Downloaded, DownloadStore } from "./store.js";
 import { HttpError } from "./errors.js";
 import { OwnCopyStore } from "./own-copy-store.js";
 
@@ -41,6 +42,8 @@ export class TorrentEngine {
   private readonly queues = new Map<string, Promise<unknown>>();
   /** Torrents whose file list is on its way, each with a way to stop waiting for it. */
   private readonly searches = new Map<string, () => void>();
+  /** The files played since each torrent was added, by number. */
+  private readonly opened = new Map<string, Set<number>>();
   private paused = false;
 
   constructor(
@@ -120,8 +123,9 @@ export class TorrentEngine {
       // The pause was for an earlier movie. Kept on, it would keep this one from reaching anybody.
       if (this.paused) this.setPaused(false);
       torrent = this.client.add(known ?? source, {
-        path: this.store.downloadDir(parsed.infoHash),
         deselect: true,
+        store: MovieFolderStore,
+        storeOpts: { folderFor: (name: string) => this.store.folderFor(parsed.infoHash, name) },
         announce: parsed.announce ?? [],
       });
     }
@@ -253,12 +257,13 @@ export class TorrentEngine {
     if (existing) {
       this.lastUsed.delete(infoHash);
       this.ownCopies.delete(infoHash);
+      this.opened.delete(infoHash);
       await this.client.remove(existing, { destroyStore: false });
     }
     // Never delete the copy itself, should someone pick a file from the app's own download.
     const dir = this.store.downloadDir(infoHash);
-    const inside = relative(dir, copy.path);
-    if (inside.startsWith("..") || isAbsolute(inside)) await this.store.discard(infoHash);
+    const inside = dir && relative(dir, copy.path);
+    if (!inside || inside.startsWith("..") || isAbsolute(inside)) await this.store.discard(infoHash);
     if (!metadata || !sameSize) return false;
 
     const parsed = await parseTorrent(metadata);
@@ -316,10 +321,22 @@ export class TorrentEngine {
       await this.client.remove(torrent, { destroyStore: false });
       return;
     }
-    const downloaded = torrent.downloaded;
+    const downloaded = this.downloaded(torrent, infoHash);
     await this.client.remove(infoHash, { destroyStore: false });
     const pending = await this.store.markEnded(infoHash, downloaded);
     if (pending) this.onEnded(pending.name);
+  }
+
+  /** How much of the files played from a torrent, now or in an earlier party, is on this PC. */
+  private downloaded(torrent: Torrent, infoHash: string): Downloaded {
+    const before = this.store.downloads.find((d) => d.infoHash === infoHash)?.openedFiles ?? [];
+    const openedFiles = [...new Set([...before, ...(this.opened.get(infoHash) ?? [])])];
+    this.opened.delete(infoHash);
+    const files = openedFiles.flatMap((index) => torrent.files[index] ?? []);
+    const total = files.reduce((sum, f) => sum + f.length, 0);
+    // WebTorrent counts a finished file that ends exactly on a piece as slightly short.
+    const here = files.reduce((sum, f) => sum + (f.done ? f.length : f.downloaded), 0);
+    return { bytes: torrent.downloaded, openedFiles, progress: total > 0 ? here / total : null };
   }
 
   /** The person left the party: every torrent stops, both ways, and so does every search for one. */
@@ -355,7 +372,10 @@ export class TorrentEngine {
     if (!file) throw new HttpError(404, "No such file in that torrent");
     // Download the whole chosen file in the background; streams still jump the queue. (A torrent
     // shared from someone's own copy downloads nothing: its store only reads.)
-    if (!this.ownCopies.has(infoHash)) file.select();
+    if (!this.ownCopies.has(infoHash)) {
+      file.select();
+      this.opened.set(infoHash, (this.opened.get(infoHash) ?? new Set()).add(index));
+    }
     this.touch(infoHash);
     return { torrent, file };
   }

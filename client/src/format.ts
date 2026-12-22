@@ -6,6 +6,12 @@ export function formatBytes(bytes: number): string {
   return `${Math.round(bytes / 1e3)} KB`;
 }
 
+/** How much of a movie is on this PC (0 to 1), rounded down so only a whole one reads as finished; null when unknown. */
+export function formatDownloaded(progress: number | null | undefined): string | null {
+  if (progress == null) return null;
+  return progress >= 1 ? "fully downloaded" : `${Math.floor(progress * 100)}% downloaded`;
+}
+
 /** Bytes per second as megabits per second, the unit people know from speed tests. */
 export function formatSpeed(bytesPerSec: number): string {
   return `${((bytesPerSec * 8) / 1e6).toFixed(1)} Mbps`;

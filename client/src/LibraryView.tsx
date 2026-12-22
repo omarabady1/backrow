@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { MAX_NAME_LENGTH, type AppSettings, type DownloadEntry } from "@backrow/shared";
 import { api } from "./desktop";
 import { saveName, savedName } from "./identity";
-import { formatBytes } from "./format";
+import { formatBytes, formatDownloaded } from "./format";
 import { SpeedLimit } from "./DownloadCard";
 import { useSubtitleStyle } from "./prefs";
 import { SubtitleLookFields } from "./subtitles";
@@ -43,10 +43,7 @@ export function LibraryView() {
     run(
       api()
         .decide(infoHash, keep)
-        .then(({ downloads, problem }) => {
-          setDownloads(downloads);
-          if (problem) setError(problem);
-        }),
+        .then(setDownloads),
     );
   const update = (patch: Partial<AppSettings>) => run(api().updateSettings(patch).then(setSettings));
   const changeFolder = () =>
@@ -64,14 +61,14 @@ export function LibraryView() {
       <section aria-labelledby="downloads-title">
         <h1 id="downloads-title">Downloads</h1>
         <p className="lede">
-          Movies from your parties. When a party ends you choose to keep or delete your copy. Kept movies move to the
-          Kept folder; unanswered ones are deleted after 7 days.
+          Movies from your parties. When a party ends you choose to keep or delete your copy. Without an answer it's
+          deleted after 7 days. An unfinished one carries on from where it was when you play it in a party again.
         </p>
         {downloads && downloads.length === 0 && <p className="lede">Nothing downloaded yet.</p>}
         {downloads?.map((d) => (
           <div className="keep" key={d.infoHash}>
             <p className="lede">
-              <b>{d.name}</b> ({formatBytes(d.sizeBytes)}) · {STATE[d.state]}
+              <b>{d.name}</b> ({[formatBytes(d.sizeBytes), formatDownloaded(d.progress)].filter(Boolean).join(", ")}) · {STATE[d.state]}
               {d.state === "pending" && d.deleteAt !== null && `, deleted ${new Date(d.deleteAt).toLocaleDateString()} otherwise`}
             </p>
             <div className="actions">
@@ -115,7 +112,7 @@ export function LibraryView() {
               <p className="path" title={folder}>
                 {folder}
               </p>
-              <p>Parties download into Temp inside it, and kept movies move to Kept. Changing it affects new downloads.</p>
+              <p>Each movie gets its own folder inside it. Changing it affects new downloads.</p>
             </div>
             <button className="btn btn-out" onClick={() => void changeFolder()}>
               Change

@@ -1,4 +1,5 @@
-import { cp, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   DEFAULT_SETTINGS,
@@ -12,17 +13,27 @@ interface SavedData {
   downloads: DownloadEntry[];
 }
 
-/** Folders inside the movies folder: parties download into Temp, and kept movies move to Kept. */
-export const TEMP_FOLDER = "Temp";
-export const KEPT_FOLDER = "Kept";
+/** Up to version 0.1.2 parties downloaded into Temp in the movies folder, and kept movies moved to Kept. */
+const OLD_FOLDERS = ["Temp", "Kept"];
+
+/** How much of a torrent was on this PC when its party ended. */
+export interface Downloaded {
+  bytes: number;
+  /** The files played so far, by number, and how much of them is here (0 to 1). */
+  openedFiles?: number[];
+  progress?: number | null;
+}
 
 /**
  * The app's settings and the list of downloads, kept in backrow.json in its data folder.
- * Each torrent downloads into <movies folder>/Temp/<infoHash>. When a party ends, a download is
- * kept (with "always keep" on) or waits for a keep-or-delete answer, and is deleted after 7 days
- * without one. A kept download moves to <movies folder>/Kept/<its name>.
+ * Each torrent downloads into <movies folder>/<its name> and never moves, so the same movie always
+ * carries on from what's there. When a party ends, a download is kept (with "always keep" on) or
+ * waits for a keep-or-delete answer, and is deleted after 7 days without one.
  */
 export class DownloadStore {
+  /** Folders picked for torrents that aren't on the list yet, by infoHash. */
+  private readonly claims = new Map<string, string>();
+
   private constructor(
     readonly dataDir: string,
     /** The movies folder until the person picks one. */
@@ -42,15 +53,17 @@ export class DownloadStore {
     } catch {
       // First run, or an unreadable file: start fresh.
     }
-    // Downloads from before the movies folder existed stay where they are.
+    // Downloads from earlier versions stay where they are.
     for (const entry of data.downloads) {
       entry.dir ??= join(dataDir, "downloads", entry.infoHash);
-      entry.inKept ??= false;
+      entry.inKept = Boolean(entry.inKept) || entry.state === "kept";
     }
     const store = new DownloadStore(dataDir, defaultFolder, data);
     // A download still "active" means the app stopped mid-party; that party has ended.
-    for (const entry of data.downloads) if (entry.state === "active") await store.end(entry, Date.now());
+    for (const entry of data.downloads) if (entry.state === "active") store.end(entry, Date.now());
     await store.save();
+    // Only empty folders go; ones with movies in them stay until those are deleted.
+    for (const name of OLD_FOLDERS) await rmdir(join(store.folder, name)).catch(() => undefined);
     return store;
   }
 
@@ -67,15 +80,33 @@ export class DownloadStore {
     return this.data.settings.downloadFolder ?? this.defaultFolder;
   }
 
-  downloadDir(infoHash: string): string {
-    return this.find(infoHash)?.dir ?? join(this.folder, TEMP_FOLDER, infoHash);
+  /** The folder a torrent on the list downloads into. */
+  downloadDir(infoHash: string): string | null {
+    return this.find(infoHash)?.dir ?? null;
+  }
+
+  /**
+   * The folder to download a torrent into: the one it already has, or a new one named after it.
+   * Never one that exists already, since deleting the download deletes its whole folder.
+   */
+  folderFor(infoHash: string, name: string): string {
+    const known = this.downloadDir(infoHash);
+    if (known) return known;
+    this.claims.delete(infoHash);
+    // A folder in use may not be on the disk yet. Windows ignores case in names.
+    const taken = new Set([...this.data.downloads.map((e) => e.dir), ...this.claims.values()].map((dir) => dir.toLowerCase()));
+    const path = join(this.folder, folderName(name));
+    let dir = path;
+    for (let n = 2; taken.has(dir.toLowerCase()) || existsSync(dir); n++) dir = `${path} (${n})`;
+    this.claims.set(infoHash, dir);
+    return dir;
   }
 
   async updateSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
     if (patch.downloadFolder) {
-      // Check the folder can be used before saving it.
-      await mkdir(join(patch.downloadFolder, TEMP_FOLDER), { recursive: true });
-      await mkdir(join(patch.downloadFolder, KEPT_FOLDER), { recursive: true });
+      // Check the app can make folders in it before saving it.
+      await mkdir(patch.downloadFolder, { recursive: true });
+      await rmdir(await mkdtemp(join(patch.downloadFolder, "backrow-")));
     }
     this.data.settings = { ...this.data.settings, ...patch };
     await this.save();
@@ -95,9 +126,10 @@ export class DownloadStore {
         sizeBytes: 0,
         endedAt: null,
         deleteAt: null,
-        dir: this.downloadDir(infoHash),
+        dir: this.claims.get(infoHash) ?? this.folderFor(infoHash, name),
         inKept: false,
       });
+      this.claims.delete(infoHash);
     }
     await this.save();
   }
@@ -106,35 +138,29 @@ export class DownloadStore {
    * The party using this torrent ended. Returns the entry if it now waits for a keep-or-delete
    * answer, or null when it was kept automatically or had nothing worth keeping.
    */
-  async markEnded(infoHash: string, downloadedBytes: number, now = Date.now()): Promise<DownloadEntry | null> {
+  async markEnded(infoHash: string, downloaded: Downloaded, now = Date.now()): Promise<DownloadEntry | null> {
     const entry = this.find(infoHash);
     if (!entry || entry.state !== "active") return null;
-    entry.sizeBytes = downloadedBytes;
-    if (downloadedBytes === 0 && !entry.inKept) {
+    entry.sizeBytes = downloaded.bytes;
+    if (downloaded.openedFiles) entry.openedFiles = downloaded.openedFiles;
+    if (downloaded.progress !== undefined) entry.progress = downloaded.progress;
+    if (downloaded.bytes === 0 && !entry.inKept) {
       await this.remove(infoHash);
       return null;
     }
-    await this.end(entry, now);
+    this.end(entry, now);
     await this.save();
     // end() changed the state; re-read it rather than trust the narrowing above.
     return (entry.state as DownloadEntry["state"]) === "pending" ? entry : null;
   }
 
-  /**
-   * The person's answer: keep the file (it moves to the Kept folder), or delete it now.
-   * Returns a problem worth telling them about, such as a kept movie that couldn't be moved.
-   */
-  async decide(infoHash: string, keep: boolean): Promise<string | null> {
+  /** The person's answer: keep the file for good, finished or not, or delete it now. */
+  async decide(infoHash: string, keep: boolean): Promise<void> {
     const entry = this.find(infoHash);
-    if (!entry || entry.state === "active") return null;
-    if (!keep) {
-      await this.remove(infoHash);
-      return null;
-    }
-    Object.assign(entry, { state: "kept", deleteAt: null });
-    const problem = await this.moveToKept(entry);
+    if (!entry || entry.state === "active") return;
+    if (!keep) return this.remove(infoHash);
+    Object.assign(entry, { state: "kept", inKept: true, deleteAt: null });
     await this.save();
-    return problem;
   }
 
   /**
@@ -143,8 +169,10 @@ export class DownloadStore {
    */
   async discard(infoHash: string): Promise<void> {
     const entry = this.find(infoHash);
-    if (!entry || entry.inKept || entry.state === "kept") return;
-    await this.remove(infoHash);
+    if (!entry) return;
+    if (!entry.inKept) return this.remove(infoHash);
+    entry.state = "kept";
+    await this.save();
   }
 
   /** Deletes pending downloads nobody answered for. Returns how many were deleted. */
@@ -156,43 +184,14 @@ export class DownloadStore {
     return expired.length;
   }
 
-  private async end(entry: DownloadEntry, now: number): Promise<void> {
+  private end(entry: DownloadEntry, now: number): void {
     entry.endedAt = now;
     // A movie kept before stays kept when it's watched again.
     if (this.data.settings.alwaysKeep || entry.inKept) {
-      entry.state = "kept";
-      entry.deleteAt = null;
-      await this.moveToKept(entry);
+      Object.assign(entry, { state: "kept", inKept: true, deleteAt: null });
     } else {
       entry.state = "pending";
       entry.deleteAt = now + PENDING_DELETE_AFTER_MS;
-    }
-  }
-
-  /**
-   * Moves a kept download from Temp to Kept/<its name>. If it can't be moved (a file still in
-   * use), it stays where it is, still kept, and the reason is returned.
-   */
-  private async moveToKept(entry: DownloadEntry): Promise<string | null> {
-    if (entry.inKept) return null;
-    const keptDir = join(this.folder, KEPT_FOLDER);
-    try {
-      await mkdir(keptDir, { recursive: true });
-      const target = await freePath(join(keptDir, folderName(entry.name)));
-      if (await exists(entry.dir)) {
-        try {
-          await rename(entry.dir, target);
-        } catch {
-          // On another drive (the movies folder changed since): copy, then delete the original.
-          await cp(entry.dir, target, { recursive: true });
-          await rm(entry.dir, { recursive: true, force: true });
-        }
-      }
-      entry.dir = target;
-      entry.inKept = true;
-      return null;
-    } catch (error) {
-      return `Kept, but couldn't move it to the Kept folder: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
 
@@ -201,7 +200,8 @@ export class DownloadStore {
   }
 
   private async remove(infoHash: string): Promise<void> {
-    await rm(this.downloadDir(infoHash), { recursive: true, force: true });
+    const dir = this.downloadDir(infoHash);
+    if (dir) await rm(dir, { recursive: true, force: true });
     this.data.downloads = this.data.downloads.filter((e) => e.infoHash !== infoHash);
     await this.save();
   }
@@ -213,9 +213,7 @@ export class DownloadStore {
   }
 }
 
-const exists = (path: string) => stat(path).then(() => true, () => false);
-
-/** A folder name for a kept movie: its name without the video extension, safe on Windows. */
+/** A folder name for a movie: its name without the video extension, safe on Windows. */
 export function folderName(name: string): string {
   const clean = [...name.replace(/\.(mkv|mp4|m4v|webm|avi|mov)$/i, "")]
     .map((c) => (c.charCodeAt(0) < 32 || '<>:"/\\|?*'.includes(c) ? " " : c))
@@ -225,13 +223,4 @@ export function folderName(name: string): string {
     .replace(/[. ]+$/, "")
     .trim();
   return clean || "Movie";
-}
-
-/** path, or path (2), path (3)… whichever doesn't exist yet. */
-async function freePath(path: string): Promise<string> {
-  if (!(await exists(path))) return path;
-  for (let n = 2; ; n++) {
-    const candidate = `${path} (${n})`;
-    if (!(await exists(candidate))) return candidate;
-  }
 }

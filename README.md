@@ -40,9 +40,11 @@ open to other programs). The window reaches the app only through `window.backrow
   converting only the sound, unless the video codec itself can't be decoded on this PC (then a
   hardware H.264 encoder re-encodes it). A seek outside what's loaded restarts FFmpeg there.
   FFmpeg reads the torrent through a loopback server on a random port with a random token.
-- **Keep or delete.** When a party ends, each person keeps or deletes their copy (closing screen,
-  or under Downloads and settings). Unanswered downloads are deleted after 7 days unless "Always
-  keep" is on. Data lives in `%APPDATA%\BackRow`.
+- **Keep or delete.** Each torrent downloads into its own folder in the movies folder
+  (`Videos\BackRow` until another is picked) and stays there, so playing it again carries on from
+  what's already downloaded. When a party ends, each person keeps or deletes their copy (closing
+  screen, or under Downloads and settings). Unanswered downloads are deleted after 7 days unless
+  "Always keep" is on. Data lives in `%APPDATA%\BackRow`.
 - **Subtitles** are each person's own, drawn by the player over the picture (size and timing
   offset adjustable). Text tracks inside a torrent file are read by one FFmpeg pass into
   `Subtitles/` next to the download, growing as the file downloads. Arabic and English search
