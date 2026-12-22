@@ -135,7 +135,7 @@ export function TitlePage({
   );
 }
 
-/** "Charade (1963)": also what subtitle search looks for. */
+/** "Charade (1963)" */
 const withYear = (card: TitleCard) => (card.year ? `${card.name} (${card.year.slice(0, 4)})` : card.name);
 
 /** Plays the title from an addon, or picks a file on this PC and opens a room with it; friends then pick their own copies. */
@@ -150,6 +150,7 @@ function StartParty({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const aboutId = title.id ?? title.show?.id;
   const start = async () => {
     setBusy(true);
     setError(null);
@@ -165,6 +166,8 @@ function StartParty({
         fileName: copy.name,
         fileSize: copy.size,
         durationSec: media?.durationSec ?? null,
+        // From a show's page it could be any episode; the file's name says which.
+        ...(aboutId && { about: { type: title.type, id: aboutId } }),
       };
       saveCopy(movieKey(source)!, { id: copy.id, delaySec: 0 });
       savePlaying(source, title);

@@ -1,4 +1,4 @@
-import type { Episode, PlaybackSource, TitleStream } from "@backrow/shared";
+import { episodeLabel, type Episode, type PlaybackSource, type TitleStream } from "@backrow/shared";
 import { movieKey } from "./ownCopies";
 
 // Which title a room's movie is, kept on the PC that chose it, so the player can offer its other
@@ -78,6 +78,5 @@ export function similarStream(streams: TitleStream[], from: PickedFrom): TitleSt
   );
 }
 
-/** "S01E02", the way subtitle search knows episodes. */
-export const episodeCode = (e: Episode): string =>
-  `S${String(e.season).padStart(2, "0")}E${String(e.episode).padStart(2, "0")}`;
+/** "S01E02" */
+export const episodeCode = (e: Episode): string => episodeLabel(e.season, e.episode);

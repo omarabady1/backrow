@@ -45,10 +45,13 @@ open to other programs). The window reaches the app only through `window.backrow
   keep" is on. Data lives in `%APPDATA%\BackRow`.
 - **Subtitles** are each person's own, drawn by the player over the picture (size and timing
   offset adjustable). Text tracks inside a torrent file are read by one FFmpeg pass into
-  `Subtitles/` next to the download, growing as the file downloads. Arabic and English search goes
-  to the OpenSubtitles API from the main process; its key comes from `desktop/.env`
-  (`BACKROW_OPENSUBTITLES_KEY`, see `.env.example`) and is built into the app. Without a login each
-  person gets 5 downloads a day; downloads are kept in `%APPDATA%\BackRow\subtitles`.
+  `Subtitles/` next to the download, growing as the file downloads. Arabic and English search
+  (`subtitle-search.ts`) asks for the exact movie or episode by its IMDb id, from what was picked
+  while browsing or else from the file's name. It goes to Stremio's OpenSubtitles addon, which needs
+  no key, and to the OpenSubtitles API when the app is built with one (`BACKROW_OPENSUBTITLES_KEY`
+  in `desktop/.env`, see `.env.example`); downloads from the latter are limited to 5 a day per
+  person. Long anime are also looked up by their full episode count. Downloads are kept in
+  `%APPDATA%\BackRow\subtitles`.
 - **Browsing.** The app opens on lists, search and title pages from addons that speak the
   [Stremio addon protocol](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/protocol.md).
   Cinemeta comes with the app; others are added by link. The main process does all the talking

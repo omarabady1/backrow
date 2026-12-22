@@ -192,6 +192,14 @@ export class Addons {
     return { groups: [...groups].map(([type, titles]) => ({ type, titles })), failed: [...new Set(failed)] };
   }
 
+  /** Movies or shows by name from Cinemeta, which knows them by their IMDb ids; none while it's turned off. */
+  async findTitles(type: "movie" | "series", name: string): Promise<TitleCard[]> {
+    const search = name.trim().slice(0, MAX_SEARCH_LENGTH);
+    if (!search || !this.saved.some((a) => a.url === CINEMETA_URL && a.enabled)) return [];
+    const address = resourceUrl(CINEMETA_URL, "catalog", type, "top", { search });
+    return parseCards(await this.json(CINEMETA_URL, address, FRESH.search, SEARCH_TIMEOUT_MS));
+  }
+
   /** A title's details, from the first addon that has them. */
   async details(type: string, id: string): Promise<TitleDetails> {
     const { addons } = await this.inUse();

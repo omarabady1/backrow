@@ -13,6 +13,12 @@ export interface LastAction {
   positionSec: number;
 }
 
+/** A movie, show or episode as addons know it: tt0056923, or tt0903747:3:7 for season 3, episode 7. */
+export interface TitleRef {
+  type: string;
+  id: string;
+}
+
 /**
  * What the room is watching: a direct video URL, one file inside a torrent, or a movie file on
  * the host's PC with no torrent (everyone else plays their own copy of it).
@@ -23,6 +29,7 @@ export type PlaybackSource =
       url: string;
       /** The movie's or episode's name, when the link came from an addon rather than being pasted. */
       title?: string;
+      about?: TitleRef;
     }
   | {
       kind: "torrent";
@@ -31,6 +38,8 @@ export type PlaybackSource =
       fileIndex: number;
       fileName: string;
       fileSize: number;
+      /** What it is, when it was picked while browsing, so everyone's subtitle search knows the episode. */
+      about?: TitleRef;
     }
   | {
       kind: "file";
@@ -38,6 +47,7 @@ export type PlaybackSource =
       fileSize: number;
       /** The host's copy's length, for friends to compare theirs with; null when it couldn't be read. */
       durationSec: number | null;
+      about?: TitleRef;
     };
 
 export interface PlaybackState {

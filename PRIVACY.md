@@ -11,8 +11,10 @@ what it needs to do what you ask. This is everything it talks to:
 - **Other people sharing the same torrent.** When a party plays a torrent, your copy of BackRow
   downloads and shares it with other BitTorrent peers and trackers, who see your IP address and
   which torrent you are sharing. Upload is capped and stops when the party ends.
-- **OpenSubtitles**, only when you search for or download subtitles: it receives the movie title
-  you search for and the language. [OpenSubtitles' privacy policy](https://www.opensubtitles.com/en/privacy)
+- **Subtitle search**, only when you open the subtitle menu or download subtitles. Stremio's
+  OpenSubtitles addon and [OpenSubtitles](https://www.opensubtitles.com/en/privacy) see your IP
+  address, which movie or episode it is, and the file's size and fingerprint. If the movie wasn't
+  picked while browsing, its title is first looked up with Cinemeta (see Addons).
 - **Addons**, only when you browse movies and shows. The server of each addon you have turned on
   sees your IP address and which lists, titles and searches you open. The servers that host its
   posters see your IP address and which pictures load. Cinemeta, run by

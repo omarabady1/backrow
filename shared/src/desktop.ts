@@ -1,7 +1,7 @@
 // The BackRow desktop app: what its window can ask the app for (window.backrow), and the
 // app:// addresses its video player reads from.
 
-import type { PlaybackSource } from "./playback.js";
+import type { PlaybackSource, TitleRef } from "./playback.js";
 import type {
   AddonInfo,
   CatalogPage,
@@ -181,10 +181,15 @@ export interface SubtitleResult {
   language: SubtitleLanguage;
   /** The release it was timed for, such as "Dune.Part.Two.2024.1080p.WEB-DL". */
   release: string;
-  downloads: number;
+  /** How many people took it; null when the source doesn't say. */
+  downloads: number | null;
   hearingImpaired: boolean;
   /** Timed for this exact file (matched by its fingerprint), so it fits without adjusting. */
   matchesFile: boolean;
+  /** Set when the site files it, or names it, as another episode number than the one playing. */
+  filedAs: string | null;
+  /** Downloading it counts against the person's 5 a day. */
+  isLimited: boolean;
 }
 
 /** A party this PC was in, kept so its chat can be read later and the party rejoined or started again. */
@@ -257,9 +262,16 @@ export interface BackRowApi {
    * downloads, so ask again until it's complete.
    */
   embeddedSubtitle(infoHash: string, fileIndex: number, stream: number): Promise<SubtitleText>;
-  /** Searches online for Arabic and English subtitles; a torrent file is also matched by its fingerprint. */
-  searchSubtitles(fileName: string, file: { infoHash: string; fileIndex: number } | null): Promise<SubtitleResult[]>;
-  /** One search result's subtitles, as SRT or WebVTT text. Each download counts against a daily allowance. */
+  /**
+   * Searches online for Arabic and English subtitles of a movie, or of the exact episode: about says
+   * which, else the file's name. A file this PC has is also matched by its fingerprint.
+   */
+  searchSubtitles(
+    fileName: string,
+    file: { infoHash: string; fileIndex: number } | null,
+    about: TitleRef | null,
+  ): Promise<SubtitleResult[]>;
+  /** One search result's subtitles, as SRT or WebVTT text. */
   downloadSubtitle(id: string): Promise<string>;
   /** Keeps a subtitle file (.srt or .vtt) from this PC; downloadSubtitle(id) then reads it back. */
   addSubtitleFile(bytes: Uint8Array, fileName: string): Promise<AddedSubtitle>;

@@ -23,7 +23,7 @@ try {
   // No .env: subtitle search says it isn't set up.
 }
 const openSubtitlesKey = process.env.BACKROW_OPENSUBTITLES_KEY ?? "";
-if (!openSubtitlesKey) console.warn("No BACKROW_OPENSUBTITLES_KEY in desktop/.env: subtitle search will be off");
+if (!openSubtitlesKey) console.warn("No BACKROW_OPENSUBTITLES_KEY in desktop/.env: subtitle search uses only Stremio's addon");
 
 // Start clean: everything in dist/ ships in the installer.
 await rm(path("../dist"), { recursive: true, force: true });

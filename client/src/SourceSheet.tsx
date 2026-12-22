@@ -79,7 +79,7 @@ export function SourceSheet({
     setBusy(true);
     setError(null);
     try {
-      const source = await roomSource(stream, watch.title, inUse);
+      const source = await roomSource(stream, watch, inUse);
       if (attempt.current !== stream) return;
       const addonId = Object.keys(answers).find((id) => {
         const answer = answers[id]!;
@@ -239,8 +239,9 @@ function stopTrying(attempt: { current: TitleStream | null }, inUse: string | nu
 }
 
 /** What the room plays. A torrent has to be opened first, to know its files. */
-async function roomSource({ source }: TitleStream, title: string, inUse: string | null): Promise<PlaybackSource> {
-  if (source.kind === "url") return { kind: "url", url: source.url, title };
+async function roomSource({ source }: TitleStream, { type, id, title }: Watch, inUse: string | null): Promise<PlaybackSource> {
+  const about = { type, id };
+  if (source.kind === "url") return { kind: "url", url: source.url, title, about };
   const info = await api().addTorrent(source.magnet);
   const file = chooseFile(info.files, source);
   if (!file) {
@@ -254,5 +255,6 @@ async function roomSource({ source }: TitleStream, title: string, inUse: string 
     fileIndex: file.index,
     fileName: file.name.split(/[\\/]/).pop() ?? file.name,
     fileSize: file.length,
+    about,
   };
 }

@@ -2,7 +2,7 @@
 // The server owns one playback state per room; clients send actions and follow its broadcasts.
 
 import type { SubtitleLanguage } from "./desktop.js";
-import type { PlaybackSource, PlaybackState } from "./playback.js";
+import type { PlaybackSource, PlaybackState, TitleRef } from "./playback.js";
 
 export const PROTOCOL_VERSION = 5;
 
@@ -25,6 +25,7 @@ export const MAX_MAGNET_LENGTH = 8192;
 export const MAX_FILE_NAME_LENGTH = 512;
 /** A title as an addon gives it, with its year or episode number. */
 export const MAX_TITLE_LENGTH = 340;
+export const MAX_TITLE_ID_LENGTH = 300;
 export const MAX_MEMBERS = 8;
 /** A room stays open this long after the last person leaves, so friends can come back to it. */
 export const ROOM_KEEP_MS = 7 * 24 * 60 * 60_000;
@@ -100,7 +101,10 @@ export interface HostSubtitleShift {
 
 /** A subtitle file someone in the room downloaded or added for the playing movie. */
 export interface SharedSubtitle {
-  /** The file's id at OpenSubtitles, or "u" and 12 hex digits for a file someone added from their PC. */
+  /**
+   * The file's id at OpenSubtitles, "s" and 12 hex digits for one from Stremio's OpenSubtitles
+   * addon, or "u" and 12 hex digits for a file someone added from their PC.
+   */
   id: string;
   language: SubtitleLanguage;
   release: string;
@@ -232,8 +236,18 @@ function nonNegative(value: unknown): value is number {
   return finite(value) && value >= 0;
 }
 
+function parseTitleRef(d: unknown): TitleRef | null {
+  return isRecord(d) && text(d.type, 50) && text(d.id, MAX_TITLE_ID_LENGTH) ? { type: d.type, id: d.id } : null;
+}
+
 function parseSource(d: unknown): PlaybackSource | null {
   if (!isRecord(d)) return null;
+  if (d.about === undefined) return parseFileOrLink(d);
+  const [source, about] = [parseFileOrLink(d), parseTitleRef(d.about)];
+  return source && about && { ...source, about };
+}
+
+function parseFileOrLink(d: Record<string, unknown>): PlaybackSource | null {
   if (d.kind === "url") {
     if (typeof d.url !== "string" || !isPlayableUrl(d.url)) return null;
     if (d.title === undefined) return { kind: "url", url: d.url };
@@ -291,7 +305,7 @@ function parseStats(d: unknown): MemberStats | null | undefined {
 }
 
 function subtitleId(value: unknown): value is string {
-  return typeof value === "string" && /^(\d{1,12}|u[0-9a-f]{12})$/.test(value);
+  return typeof value === "string" && /^(\d{1,12}|[su][0-9a-f]{12})$/.test(value);
 }
 
 function subtitlePick(value: unknown): SubtitlePick | null {

@@ -5,13 +5,15 @@ import {
   activeCues,
   lineDirection,
   parseSubtitles,
-  titleFromFileName,
+  parseReleaseName,
+  releaseLabel,
   type Cue,
   type SharedSubtitle,
   type SubtitlePick,
   type SubtitleLanguage,
   type SubtitleResult,
   type SubtitleStream,
+  type TitleRef,
 } from "@backrow/shared";
 import { backrow } from "./desktop";
 import type { Player } from "./player";
@@ -29,6 +31,8 @@ export interface SubtitleTarget {
   fileName: string;
   /** For a torrent: lets the app read tracks inside it and match it by fingerprint. */
   file: { infoHash: string; fileIndex: number } | null;
+  /** The movie or episode, when it was picked while browsing; otherwise the file's name has to tell. */
+  about: TitleRef | null;
   /** Tracks inside the file (empty until FFmpeg has read it, or when it can't). */
   embedded: SubtitleStream[];
 }
@@ -151,6 +155,8 @@ export function useSubtitleSearch(target: SubtitleTarget | null, wanted: boolean
   const fileName = target?.fileName ?? "";
   const infoHash = target?.file?.infoHash ?? null;
   const fileIndex = target?.file?.fileIndex ?? null;
+  const type = target?.about?.type ?? null;
+  const id = target?.about?.id ?? null;
   // A search that failed runs again the next time the menu opens.
   const settled = state.key === key && (state.search.status === "searching" || state.search.status === "done");
   const inFlight = useRef<string | null>(null);
@@ -168,7 +174,7 @@ export function useSubtitleSearch(target: SubtitleTarget | null, wanted: boolean
     void Promise.resolve().then(() => set({ status: "searching" }));
     const file = infoHash !== null && fileIndex !== null ? { infoHash, fileIndex } : null;
     backrow
-      .searchSubtitles(fileName, file)
+      .searchSubtitles(fileName, file, type !== null && id !== null ? { type, id } : null)
       .then(
         (results) => set({ status: "done", results }),
         (error: unknown) => {
@@ -179,7 +185,7 @@ export function useSubtitleSearch(target: SubtitleTarget | null, wanted: boolean
       .finally(() => {
         if (inFlight.current === key) inFlight.current = null;
       });
-  }, [wanted, key, settled, fileName, infoHash, fileIndex]);
+  }, [wanted, key, settled, fileName, infoHash, fileIndex, type, id]);
 
   if (!backrow) return { status: "error", error: "Subtitle search works in the BackRow app." };
   return state.key === key ? state.search : { status: "idle" };
@@ -455,7 +461,7 @@ export function SubtitleMenu({
     { id: "en", label: "English" },
   ];
   const loadingThis = (c: SubtitleChoice) => track.status === "loading" && choiceKey(c) === choiceKey(choice);
-  const title = target ? titleFromFileName(target.fileName) : null;
+  const title = target ? releaseLabel(parseReleaseName(target.fileName)) : "";
 
   return (
     <div className="subs-menu" ref={ref} role="dialog" aria-label="Subtitles" tabIndex={-1}>
@@ -537,7 +543,7 @@ export function SubtitleMenu({
             options={options(tab)}
             search={search}
             language={tab}
-            title={title ? `${title.title}${title.year ? ` (${title.year})` : ""}` : "this movie"}
+            title={title || "this movie"}
             choice={choice}
             loading={loadingThis}
             onChoose={onChoose}
@@ -641,8 +647,10 @@ function OnlineList({
             const meta = [
               o.sharedBy ? (o.id.startsWith("u") ? `Added by ${o.sharedBy}` : `${o.sharedBy} has it, free to use`) : null,
               r?.matchesFile ? "Made for this file" : null,
-              r ? `${compactCount(r.downloads)} downloads` : null,
+              r?.filedAs ? `Listed as ${r.filedAs}` : null,
+              r && r.downloads !== null ? `${compactCount(r.downloads)} downloads` : null,
               r?.hearingImpaired ? "Hearing impaired" : null,
+              r?.isLimited && !o.sharedBy ? "Daily limit" : null,
             ].filter(Boolean);
             return (
               <li key={o.id}>
@@ -661,7 +669,8 @@ function OnlineList({
       {status}
       {options.length > 0 && (
         <p className="subs-note fine">
-          From OpenSubtitles. A new pick uses 1 of your 5 downloads a day, then it's shared with the room so friends get it free.
+          From OpenSubtitles, closest to your file first. Your pick is shared with the room.
+          {options.some((o) => o.result?.isLimited && !o.sharedBy) && " Ones marked Daily limit use 1 of your 5 downloads a day."}
         </p>
       )}
     </>

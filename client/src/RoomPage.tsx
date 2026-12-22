@@ -224,6 +224,7 @@ function Room({
         key: source.url,
         fileName: sourceTitle(source)!.name,
         file: file && { infoHash: file.id, fileIndex: file.index },
+        about: source.about ?? null,
         embedded: [],
       };
     }
@@ -232,6 +233,7 @@ function Room({
       key: source.kind === "torrent" ? `${source.infoHash}/${source.fileIndex}` : `f:${source.fileSize}:${source.fileName}`,
       fileName: file?.fileName ?? source.fileName,
       file: file && { infoHash: file.id, fileIndex: file.index },
+      about: source.about ?? null,
       embedded: movie.status === "ready" ? (movie.info?.subtitles ?? []) : [],
     };
   }, [source, movie, copy.file]);

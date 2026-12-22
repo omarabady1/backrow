@@ -3,7 +3,7 @@ import electronUpdater from "electron-updater";
 import { appendFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { APP_ORIGIN, DEEP_LINK_SCHEME, MAX_URL_LENGTH, deepLinkPath, type AppSettings } from "@backrow/shared";
+import { APP_ORIGIN, DEEP_LINK_SCHEME, MAX_URL_LENGTH, deepLinkPath, type AppSettings, type TitleRef } from "@backrow/shared";
 import { Addons } from "./addons.js";
 import { endsDownloads, handleAppRequest } from "./app-protocol.js";
 import { Converter } from "./convert.js";
@@ -16,6 +16,7 @@ import { MediaFiles } from "./media-files.js";
 import { resolveServerOrigin } from "./server-origin.js";
 import { SessionStore } from "./sessions.js";
 import { DownloadStore } from "./store.js";
+import { SubtitleSearch } from "./subtitle-search.js";
 import { EmbeddedSubtitles, OpenSubtitles } from "./subtitles.js";
 import { TorrentEngine } from "./torrents.js";
 
@@ -112,9 +113,9 @@ async function main(): Promise<void> {
   const embedded = ffmpeg
     ? new EmbeddedSubtitles(ffmpeg, (h) => media.dir(h), (h, i) => media.isDownloaded(h, i))
     : null;
-  const openSubtitles = new OpenSubtitles(
-    openSubtitlesKey,
-    `BackRow v${app.getVersion()}`,
+  const subtitles = new SubtitleSearch(
+    addons,
+    new OpenSubtitles(openSubtitlesKey, `BackRow v${app.getVersion()}`),
     join(dataDir, "subtitles"),
     (h, i, start, length) => media.readBytes(h, i, start, length),
   );
@@ -197,23 +198,23 @@ async function main(): Promise<void> {
     const info = await converter.probe(`${h}/${i}`, url);
     return embedded.read(h, i, fileIndex(stream), url, info.subtitles);
   });
-  handle("searchSubtitles", (fileName: unknown, file: unknown) => {
+  handle("searchSubtitles", (fileName: unknown, file: unknown, about: unknown) => {
     if (typeof fileName !== "string" || !fileName || fileName.length > 500) throw new HttpError(400, "Bad file name");
     let target: { infoHash: string; fileIndex: number } | null = null;
     if (file !== null) {
       const f = (typeof file === "object" ? file : {}) as Record<string, unknown>;
       target = { infoHash: hash(f.infoHash), fileIndex: fileIndex(f.fileIndex) };
     }
-    return openSubtitles.search(fileName, target);
+    return subtitles.search(fileName, target, titleRef(about));
   });
   handle("downloadSubtitle", (id: unknown) => {
     if (typeof id !== "string") throw new HttpError(400, "Bad subtitle id");
-    return openSubtitles.download(id);
+    return subtitles.download(id);
   });
   handle("addSubtitleFile", (bytes: unknown, fileName: unknown) => {
     if (!(bytes instanceof Uint8Array)) throw new HttpError(400, "Send the file's bytes");
     if (typeof fileName !== "string" || fileName.length > 500) throw new HttpError(400, "Bad file name");
-    return openSubtitles.add(bytes, fileName);
+    return subtitles.add(bytes, fileName);
   });
   handle("downloads", () => [...store.downloads]);
   handle("decide", async (infoHash: unknown, keep: unknown) => {
@@ -384,6 +385,13 @@ function hash(value: unknown): string {
 function localId(value: unknown): string {
   if (typeof value !== "string" || !isId(value)) throw new HttpError(400, "Bad file id");
   return value;
+}
+
+/** What the window says is playing; null when it doesn't know. */
+function titleRef(value: unknown): TitleRef | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { type, id } = value as Record<string, unknown>;
+  return { type: shortText(type), id: shortText(id) };
 }
 
 function fileIndex(value: unknown): number {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeCues, guessLanguage, lineDirection, parseSubtitles, titleFromFileName } from "./subtitles.js";
+import { activeCues, guessLanguage, lineDirection, parseSubtitles } from "./subtitles.js";
 
 describe("guessLanguage", () => {
   const srt = (line: string) => `1\n00:00:01,000 --> 00:00:02,000\n${line}\n`;
@@ -79,20 +79,5 @@ describe("lineDirection", () => {
     expect(lineDirection("سجل الإمبراطورية.")).toBe("auto");
     expect(lineDirection("...and then")).toBe("auto");
     expect(lineDirection("Hello")).toBe("auto");
-  });
-});
-
-describe("titleFromFileName", () => {
-  it("cuts a release name at its year", () => {
-    expect(titleFromFileName("Dune.Part.Two.2024.2160p.WEB-DL.DDP5.1.mkv")).toEqual({ title: "Dune Part Two", year: 2024 });
-    expect(titleFromFileName("Movies/The Matrix (1999) [1080p]/The.Matrix.1999.mp4")).toEqual({ title: "The Matrix", year: 1999 });
-  });
-
-  it("keeps a year that is the title", () => {
-    expect(titleFromFileName("1917.2019.1080p.BluRay.x264.mkv")).toEqual({ title: "1917", year: 2019 });
-  });
-
-  it("cuts at a quality tag when there's no year", () => {
-    expect(titleFromFileName("Big_Buck_Bunny_1080p_h264.mov")).toEqual({ title: "Big Buck Bunny", year: null });
   });
 });
