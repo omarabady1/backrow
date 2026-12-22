@@ -19,6 +19,7 @@ import { backrow } from "./desktop";
 import { movieKey, useStoredCopy } from "./ownCopies";
 import type { Player, PlayerMedia } from "./player";
 import type { RoomClient } from "./roomClient";
+import { message } from "./subtitles";
 
 const STATS_INTERVAL_MS = 2000;
 /** Reading an MKV's details waits on the torrent; each try runs until the app gives up on it. */
@@ -26,9 +27,11 @@ const READ_RETRY_MS = 3000;
 const READ_GIVE_UP_MS = 20 * 60_000;
 /** A magnet link needs the file list from someone sharing it; each try waits 90 s, and the app keeps trying this long. */
 const FIND_GIVE_UP_MS = 15 * 60_000;
+/** A link answers right away or not at all, so reading its details isn't worth retrying for long. */
+const LINK_GIVE_UP_MS = 60_000;
 
 export type CopyState =
-  /** No movie, or a direct link (which plays as it is). */
+  /** No movie. */
   | { status: "none" }
   /** The room plays a file from the host's PC, and this PC hasn't picked its own copy yet. */
   | { status: "pick" }
@@ -104,10 +107,12 @@ export function useMovieCopy(source: PlaybackSource | null, members: Member[], m
   const ownMissing = ownChecked && !checked.info;
 
   // What to play: the own file, the torrent's file (also while the own file is missing), or nothing yet.
-  let file: { id: string; index: number; fileName: string; magnet: string | null } | null = null;
-  if (own) file = { id: own.id, index: 0, fileName: own.name, magnet: null };
+  const link = useLink(source?.kind === "url" ? source.url : null);
+  let file: PlayFile | null = null;
+  if (own) file = { id: own.id, index: 0, fileName: own.name, magnet: null, isLink: false };
+  else if (link?.info) file = { id: link.info.id, index: 0, fileName: link.info.name, magnet: null, isLink: true };
   else if (torrent && (!stored.id || ownMissing))
-    file = { id: torrent.infoHash, index: torrent.fileIndex, fileName: torrent.fileName, magnet: torrent.magnet };
+    file = { id: torrent.infoHash, index: torrent.fileIndex, fileName: torrent.fileName, magnet: torrent.magnet, isLink: false };
   const waitingForOwn = stored.id !== null && !ownChecked;
 
   /** Set just before switching from the torrent to an own copy, which stops the torrent itself (see useShareOwnCopy). */
@@ -116,7 +121,8 @@ export function useMovieCopy(source: PlaybackSource | null, members: Member[], m
   const sharing = useShareOwnCopy(torrent, own);
 
   let state: CopyState;
-  if (!source || source.kind === "url") state = { status: "none" };
+  if (!source) state = { status: "none" };
+  else if (source.kind === "url") state = link?.state ?? played;
   else if (!backrow) state = { status: "error", error: "Movies play in the BackRow app." };
   else if (waitingForOwn) state = { status: "preparing", reading: true, stillLooking: false };
   else if (!file) state = { status: "pick" };
@@ -168,6 +174,42 @@ export function useMovieCopy(source: PlaybackSource | null, members: Member[], m
   };
 }
 
+interface PlayFile {
+  id: string;
+  index: number;
+  fileName: string;
+  magnet: string | null;
+  isLink: boolean;
+}
+
+/**
+ * A direct link, opened by the app so it plays like a file. info is set once it's open; until
+ * then, or when it can't be opened, state says what to show instead. The app wants more of a server
+ * than the player does (skipping around), so an https link it can't open is played as it is.
+ */
+function useLink(url: string | null): { info: LocalFileInfo; state: null } | { info: null; state: CopyState } | null {
+  const [opened, setOpened] = useState<{ url: string; info: LocalFileInfo | null; error: string } | null>(null);
+  useEffect(() => {
+    if (!url || !backrow) return;
+    let live = true;
+    backrow.openLink(url).then(
+      (info) => live && setOpened({ url, info, error: "" }),
+      (e: unknown) => live && setOpened({ url, info: null, error: message(e) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [url]);
+  return useMemo(() => {
+    if (!url) return null;
+    const asItIs: CopyState = { status: "ready", media: { kind: "direct", url }, info: null };
+    if (!backrow) return { info: null, state: asItIs };
+    if (opened?.url !== url) return { info: null, state: { status: "preparing", reading: false, stillLooking: false } };
+    if (opened.info) return { info: opened.info, state: null };
+    return { info: null, state: url.startsWith("https:") ? asItIs : { status: "error", error: opened.error } };
+  }, [url, opened]);
+}
+
 /** The copy an own copy is measured against: whoever plays the torrent's file, else the host's copy. */
 function reference(source: PlaybackSource, members: Member[], memberId: string | null): { sec: number; name: string } | null {
   const host = members.find((m) => m.isHost);
@@ -192,7 +234,7 @@ export function sameCut(match: CopyMatch): boolean {
  * and letting it go when the room moves on), then works out how this PC plays it.
  */
 function usePlayFile(
-  file: { id: string; index: number; fileName: string; magnet: string | null } | null,
+  file: PlayFile | null,
   client: RoomClient,
   player: Player,
   handingOver: { current: string | null },
@@ -201,6 +243,7 @@ function usePlayFile(
   const index = file?.index ?? null;
   const fileName = file?.fileName ?? null;
   const magnet = file?.magnet ?? null;
+  const isLink = file?.isLink ?? false;
   const [state, setState] = useState<{ id: string | null; state: CopyState }>({ id: null, state: { status: "none" } });
 
   useEffect(() => {
@@ -242,7 +285,7 @@ function usePlayFile(
           );
         }, STATS_INTERVAL_MS);
       }
-      const { media, info } = await playMedia(id, index, fileName, () => cancelled);
+      const { media, info } = await playMedia(id, index, fileName, isLink, () => cancelled);
       set({ status: "ready", media, info });
     })().catch((error: unknown) => set({ status: "error", error: error instanceof Error ? error.message : String(error) }));
 
@@ -256,7 +299,7 @@ function usePlayFile(
       // The room moved on (new video, left the room): stop sharing; the app asks about keeping it.
       void api.release(id).catch(() => undefined);
     };
-  }, [id, index, fileName, magnet, client, player, handingOver]);
+  }, [id, index, fileName, magnet, isLink, client, player, handingOver]);
 
   return state.id === id && id !== null ? state.state : { status: "preparing", reading: false, stillLooking: false };
 }
@@ -297,10 +340,11 @@ async function playMedia(
   id: string,
   fileIndex: number,
   fileName: string,
+  isLink: boolean,
   isCancelled: () => boolean,
 ): Promise<{ media: PlayerMedia; info: MediaInfo | null }> {
   const direct: PlayerMedia = { kind: "direct", url: streamUrl(id, fileIndex) };
-  const info = await readInfo(id, fileIndex, fileName, isCancelled);
+  const info = await readInfo(id, fileIndex, fileName, isLink, isCancelled);
   // No converter, or an MP4 FFmpeg couldn't read: try playing it as it is.
   if (!info) return { media: direct, info: null };
   const mode = choosePlayMode(fileName, info, canPlayHevc(info));
@@ -322,7 +366,13 @@ async function playMedia(
  * slow torrent, and a try that runs out of time fails. An MP4 or WebM may still play as it is
  * then, but an MKV or AVI never will, so for those keep trying while more downloads.
  */
-async function readInfo(id: string, fileIndex: number, fileName: string, isCancelled: () => boolean): Promise<MediaInfo | null> {
+async function readInfo(
+  id: string,
+  fileIndex: number,
+  fileName: string,
+  isLink: boolean,
+  isCancelled: () => boolean,
+): Promise<MediaInfo | null> {
   const started = Date.now();
   for (;;) {
     try {
@@ -330,10 +380,11 @@ async function readInfo(id: string, fileIndex: number, fileName: string, isCance
     } catch (error) {
       const noConverter = error instanceof Error && error.message.includes("can't read video files");
       if (noConverter || inBrowserContainer(fileName) || isCancelled()) return null;
-      if (Date.now() - started > READ_GIVE_UP_MS) {
-        throw new Error("Couldn't read this video file. Too few people may be sharing it; try another torrent.", {
-          cause: error,
-        });
+      if (Date.now() - started > (isLink ? LINK_GIVE_UP_MS : READ_GIVE_UP_MS)) {
+        const why = isLink
+          ? "The link may have expired; try another source."
+          : "Too few people may be sharing it; try another torrent.";
+        throw new Error(`Couldn't read this video file. ${why}`, { cause: error });
       }
       await new Promise((resolve) => window.setTimeout(resolve, READ_RETRY_MS));
     }

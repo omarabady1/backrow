@@ -97,10 +97,6 @@ function decodeEntities(text: string): string {
     .replace(/&amp;/g, "&");
 }
 
-/**
- * A movie's title and year from a release file name, for searching:
- * "Dune.Part.Two.2024.2160p.WEB-DL.mkv" → { title: "Dune Part Two", year: 2024 }.
- */
 /** Arabic or English, by which script most of the text is in (a file added from a PC doesn't say). */
 export function guessLanguage(cues: readonly Cue[]): SubtitleLanguage {
   let arabic = 0;
@@ -114,20 +110,4 @@ export function guessLanguage(cues: readonly Cue[]): SubtitleLanguage {
     }
   }
   return arabic > latin ? "ar" : "en";
-}
-
-export function titleFromFileName(fileName: string): { title: string; year: number | null } {
-  const base = (fileName.split(/[\\/]/).pop() ?? fileName).replace(/\.[a-z0-9]{2,4}$/i, "");
-  const words = base.replace(/[._]+/g, " ").replace(/[[\](){}]/g, " ").trim();
-  // The year is the last 19xx or 20xx that isn't the first word (a film may be called "1917").
-  const years = [...words.matchAll(/\b(19\d\d|20\d\d)\b/g)].filter((m) => (m.index ?? 0) > 0);
-  const year = years.at(-1);
-  if (year) return { title: tidy(words.slice(0, year.index)), year: Number(year[1]) };
-  // No year: cut at the first quality or source tag.
-  const tag = /\b(2160p|1080p|720p|480p|4k|uhd|web[- ]?dl|webrip|bluray|blu[- ]ray|brrip|hdrip|dvdrip|remux|x264|x265|h264|h265|hevc|s\d\de\d\d)\b/i.exec(words);
-  return { title: tidy(tag ? words.slice(0, tag.index) : words), year: null };
-}
-
-function tidy(text: string): string {
-  return text.replace(/\s+/g, " ").replace(/[\s-]+$/, "").trim();
 }

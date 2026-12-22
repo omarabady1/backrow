@@ -14,6 +14,8 @@ export interface AppProtocolDeps {
   inputUrl(infoHash: string, index: number): string;
   /** The built web app (client/dist). */
   rendererDir: string;
+  /** A picture an addon named (a poster), fetched by the app. */
+  image?(url: string): Promise<{ bytes: Uint8Array; type: string }>;
   /** The room server the window may talk to. */
   serverOrigin?: string;
 }
@@ -30,10 +32,20 @@ const TYPES: Record<string, string> = {
   ".json": "application/json",
 };
 
+const isRoom = (url: string) => URL.canParse(url) && new URL(url).pathname.startsWith("/r/");
+
+/**
+ * Whether going from one screen to another ends what was downloading. Movies download in a party
+ * only; the one exception is a source just chosen while browsing, on its way into its new room.
+ */
+export function endsDownloads(from: string | null, to: string): boolean {
+  return !isRoom(to) || (from !== null && isRoom(from));
+}
+
 /**
  * Answers app://backrow/…: the window's own files, and its video. /media/stream plays a torrent
- * file as it downloads (or a person's own file); /media/convert plays it through FFmpeg. Nothing here touches the network,
- * so there is no port for other programs or websites to reach.
+ * file as it downloads (or a person's own file); /media/convert plays it through FFmpeg. /image is a poster from an
+ * addon, which the app fetches itself. There is no port for other programs or websites to reach.
  */
 export async function handleAppRequest(request: Request, deps: AppProtocolDeps): Promise<Response> {
   const url = new URL(request.url);
@@ -50,6 +62,13 @@ export async function handleAppRequest(request: Request, deps: AppProtocolDeps):
       if (video !== "copy" && video !== "h264") throw new HttpError(400, "video must be copy or h264");
       const index = Number(m[2]);
       return await deps.converter.stream(`${m[1]}/${index}`, deps.inputUrl(m[1]!, index), start, video);
+    }
+
+    if (url.pathname === "/image" && deps.image) {
+      const { bytes, type } = await deps.image(url.searchParams.get("url") ?? "");
+      return new Response(new Uint8Array(bytes), {
+        headers: { "content-type": type, "cache-control": "max-age=86400", "x-content-type-options": "nosniff" },
+      });
     }
 
     return await serveFile(url.pathname, deps);

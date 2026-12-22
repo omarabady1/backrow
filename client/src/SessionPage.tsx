@@ -25,7 +25,7 @@ export function SessionPage({ code }: { code: string }) {
         </div>
         <div className="actions">
           <a className="btn btn-out btn-lg" href="/">
-            Back to home
+            Back to browsing
           </a>
         </div>
       </Lobby>
@@ -70,7 +70,7 @@ export function SessionPage({ code }: { code: string }) {
         )}
       </section>
       <p className="or">
-        <a href="/">Back to home</a>
+        <a href="/">Back to browsing</a>
         <button className="btn btn-text btn-danger" onClick={() => void remove().catch((e: Error) => setError(e.message))}>
           Remove from this PC
         </button>

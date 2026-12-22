@@ -1,19 +1,15 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { mkdir, readFile, rename } from "node:fs/promises";
+import { join } from "node:path";
 import {
-  MAX_RELEASE_LENGTH,
-  guessLanguage,
-  parseSubtitles,
-  titleFromFileName,
-  type AddedSubtitle,
+  type ReleaseName,
   type SubtitleLanguage,
   type SubtitleResult,
   type SubtitleStream,
   type SubtitleText,
 } from "@backrow/shared";
 import { HttpError } from "./errors.js";
+import type { Wanted } from "./subtitle-search.js";
 
 /**
  * Reads the text subtitle tracks inside a torrent file. Subtitles are spread through the whole
@@ -59,6 +55,7 @@ export class EmbeddedSubtitles {
     for (const [key, { job }] of this.jobs) if (key.startsWith(`${infoHash}/`)) job.kill();
   }
 
+  /** Stops reading every file: the person left the party, or the app is quitting. */
   stopAll(): void {
     for (const { job } of this.jobs.values()) job.kill();
   }
@@ -96,65 +93,38 @@ export class EmbeddedSubtitles {
 
 const API = "https://api.opensubtitles.com/api/v1";
 const LANGUAGES: SubtitleLanguage[] = ["ar", "en"];
-const RESULTS_PER_LANGUAGE = 25;
 const SEARCH_TIMEOUT_MS = 20_000;
-/** Reading a torrent file's last 64 KB can wait on peers; search without the fingerprint after this. */
-const FINGERPRINT_TIMEOUT_MS = 15_000;
 
 /** Reads part of a torrent file. */
 export type ReadBytes = (infoHash: string, index: number, start: number, length: number) => Promise<{ bytes: Buffer; fileLength: number }>;
 
-/** A subtitle file is well under this; anything bigger is something else. */
-const MAX_ADDED_FILE_BYTES = 2 * 1024 * 1024;
-
 /**
- * Searches OpenSubtitles for Arabic and English subtitles and downloads the one a person picks.
- * Searching is free; each download counts against the person's daily allowance (5 a day per
- * address without an account). Downloads are kept on this PC, so picking one again costs nothing.
- * Files a person adds from their PC are kept the same way.
+ * OpenSubtitles' own API, which needs a key. Searching is free; each download counts against the
+ * person's daily allowance (5 a day per address without an account).
  */
 export class OpenSubtitles {
   constructor(
     /** Null when this copy of the app was built without a key. */
     private readonly apiKey: string | null,
     private readonly userAgent: string,
-    private readonly cacheDir: string,
-    private readonly readBytes: ReadBytes,
   ) {}
 
-  async search(fileName: string, file: { infoHash: string; fileIndex: number } | null): Promise<SubtitleResult[]> {
-    const { title, year } = titleFromFileName(fileName);
-    const hash = file ? await withTimeout(movieHash(this.readBytes, file.infoHash, file.fileIndex), FINGERPRINT_TIMEOUT_MS).catch(() => null) : null;
-    const languages = LANGUAGES.join(",");
-    // By fingerprint (exact matches) and by title, in parallel; parameters in alphabetical order, as the API asks.
+  /** Files for the movie or episode, by its id when that's known and else by name, and files made for this very video. */
+  async search(name: ReleaseName, wanted: Wanted | null, fingerprint: Fingerprint | null): Promise<SubtitleResult[]> {
+    if (!this.apiKey) return [];
+    const query = searchQuery(name, wanted);
     const [byHash, byTitle] = await Promise.all([
-      hash ? this.get(`/subtitles?languages=${languages}&moviehash=${hash}`) : Promise.resolve(null),
-      title ? this.get(`/subtitles?languages=${languages}&query=${encodeQuery(title)}${year ? `&year=${year}` : ""}`) : Promise.resolve(null),
+      fingerprint ? this.get(`/subtitles?languages=${LANGUAGES.join(",")}&moviehash=${fingerprint.hash}`) : null,
+      query ? this.get(`/subtitles?${query}`) : null,
     ]);
     const results = new Map<string, SubtitleResult>();
-    for (const [response, fromHash] of [
-      [byHash, true],
-      [byTitle, false],
-    ] as const) {
-      for (const item of readResults(response, fromHash)) {
-        const known = results.get(item.id);
-        if (!known) results.set(item.id, item);
-        else known.matchesFile ||= item.matchesFile;
-      }
+    for (const item of [...readResults(byHash, true), ...readResults(byTitle, false)]) {
+      if (!results.has(item.id)) results.set(item.id, item);
     }
-    const sorted = [...results.values()].sort(
-      (a, b) => Number(b.matchesFile) - Number(a.matchesFile) || b.downloads - a.downloads,
-    );
-    return LANGUAGES.flatMap((lang) => sorted.filter((r) => r.language === lang).slice(0, RESULTS_PER_LANGUAGE));
+    return [...results.values()];
   }
 
   async download(id: string): Promise<string> {
-    if (!/^(\d{1,12}|u[0-9a-f]{12})$/.test(id)) throw new HttpError(400, "Bad subtitle id");
-    const cached = join(this.cacheDir, `${id}.srt`);
-    const kept = await readFile(cached, "utf8").catch(() => null);
-    if (kept !== null) return kept;
-    if (id.startsWith("u")) throw new HttpError(404, "That subtitle file isn't on this PC anymore. Add it again.");
-
     const res = await this.request("/download", { method: "POST", body: JSON.stringify({ file_id: Number(id) }) });
     const body = (await res.json().catch(() => ({}))) as { link?: string; message?: string; reset_time?: string };
     if (!res.ok || !body.link) {
@@ -165,22 +135,7 @@ export class OpenSubtitles {
     }
     const file = await fetch(body.link, { signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS) });
     if (!file.ok) throw new HttpError(502, "Couldn't download that subtitle file");
-    const text = decodeText(new Uint8Array(await file.arrayBuffer()));
-    await mkdir(this.cacheDir, { recursive: true });
-    await writeFile(cached, text);
-    return text;
-  }
-
-  async add(bytes: Uint8Array, fileName: string): Promise<AddedSubtitle> {
-    if (bytes.length > MAX_ADDED_FILE_BYTES) throw new HttpError(413, "That file is too big to be subtitles");
-    const text = decodeText(bytes);
-    const cues = parseSubtitles(text);
-    if (cues.length === 0) throw new HttpError(400, "BackRow can't read subtitles in that file. Use an .srt or .vtt file.");
-    const id = `u${createHash("sha256").update(text).digest("hex").slice(0, 12)}`;
-    await mkdir(this.cacheDir, { recursive: true });
-    await writeFile(join(this.cacheDir, `${id}.srt`), text);
-    const release = basename(fileName).replace(/\.(srt|vtt)$/i, "").trim().slice(0, MAX_RELEASE_LENGTH);
-    return { id, language: guessLanguage(cues), release: release || "Subtitle file" };
+    return decodeText(new Uint8Array(await file.arrayBuffer()));
   }
 
   private async get(path: string): Promise<unknown> {
@@ -236,27 +191,50 @@ function readResults(response: unknown, fromHash: boolean): SubtitleResult[] {
       downloads: a.download_count ?? 0,
       hearingImpaired: Boolean(a.hearing_impaired),
       matchesFile: fromHash || Boolean(a.moviehash_match),
+      filedAs: null,
+      isLimited: true,
     });
   }
   return out;
 }
 
-/** The API wants + for spaces, lower case. */
-function encodeQuery(text: string): string {
-  return encodeURIComponent(text.toLowerCase()).replace(/%20/g, "+");
+/** The question about one movie or episode, with its parts in alphabetical order, as the API asks; null when there's nothing to go by. */
+export function searchQuery(name: ReleaseName, wanted: Wanted | null): string | null {
+  const languages = LANGUAGES.join(",");
+  if (wanted) {
+    // The API wants ids as plain numbers: tt0903747 is 903747.
+    const id = String(Number(wanted.imdbId.slice(2)));
+    const { episode } = wanted;
+    return episode
+      ? `episode_number=${episode.episode}&languages=${languages}&parent_imdb_id=${id}&season_number=${episode.season}`
+      : `imdb_id=${id}&languages=${languages}`;
+  }
+  if (!name.title) return null;
+  // It wants + for spaces, and lower case.
+  const query = encodeURIComponent(name.title.toLowerCase()).replace(/%20/g, "+");
+  if (name.episode === null) return `languages=${languages}&query=${query}${name.year ? `&year=${name.year}` : ""}`;
+  return `episode_number=${name.episode}&languages=${languages}&query=${query}${name.season === null ? "" : `&season_number=${name.season}`}`;
+}
+
+/** Tells one video file from every other. */
+export interface Fingerprint {
+  /** 16 hex digits. */
+  hash: string;
+  /** In bytes. */
+  size: number;
 }
 
 /**
  * OpenSubtitles' fingerprint of a video file: its size plus the sums of the 64-bit words of its
  * first and last 64 KB, as 16 hex digits.
  */
-export async function movieHash(readBytes: ReadBytes, infoHash: string, index: number): Promise<string> {
+export async function movieHash(readBytes: ReadBytes, infoHash: string, index: number): Promise<Fingerprint> {
   const CHUNK = 64 * 1024;
   const head = await readBytes(infoHash, index, 0, CHUNK);
   const size = head.fileLength;
   if (size < CHUNK * 2) throw new Error("Too small to fingerprint");
   const tail = await readBytes(infoHash, index, size - CHUNK, CHUNK);
-  return hashChunks(BigInt(size), head.bytes, tail.bytes);
+  return { hash: hashChunks(BigInt(size), head.bytes, tail.bytes), size };
 }
 
 export function hashChunks(size: bigint, head: Buffer, tail: Buffer): string {
@@ -276,8 +254,4 @@ export function decodeText(bytes: Uint8Array): string {
     // Windows-1256 matches ASCII, so English text without accents reads right too.
     return new TextDecoder("windows-1256").decode(bytes);
   }
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return Promise.race([promise, new Promise<T>((_, reject) => setTimeout(() => reject(new Error("timed out")), ms))]);
 }

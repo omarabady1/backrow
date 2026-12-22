@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { handleAppRequest, type AppProtocolDeps } from "./app-protocol.js";
+import { endsDownloads, handleAppRequest, type AppProtocolDeps } from "./app-protocol.js";
 
 const HASH = "c".repeat(40);
 let dir: string;
@@ -75,5 +75,28 @@ describe("app:// media", () => {
     expect((await get(`/media/convert/${HASH}/1?video=vp9`)).status).toBe(400);
     deps.converter = null;
     expect((await get(`/media/convert/${HASH}/1?video=copy`)).status).toBe(501);
+  });
+});
+
+describe("app:// pictures", () => {
+  it("serves an addon's picture by its address", async () => {
+    deps.image = vi.fn(async () => ({ bytes: new Uint8Array([1, 2]), type: "image/png" }));
+    const res = await get(`/image?url=${encodeURIComponent("https://img.test/a.png?x=1")}`);
+    expect(deps.image).toHaveBeenCalledWith("https://img.test/a.png?x=1");
+    expect(res.headers.get("content-type")).toBe("image/png");
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([1, 2]));
+  });
+});
+
+describe("endsDownloads", () => {
+  const home = "app://backrow/";
+  const room = "app://backrow/r/ABC123#t=x";
+
+  it("ends them on every way out of a party, but not on the way into one", () => {
+    expect(endsDownloads(room, home)).toBe(true);
+    expect(endsDownloads(room, "app://backrow/s/ABC123")).toBe(true);
+    expect(endsDownloads(room, "app://backrow/r/DEF456#t=y")).toBe(true);
+    expect(endsDownloads(home, room)).toBe(false);
+    expect(endsDownloads(null, room)).toBe(false);
   });
 });

@@ -1,7 +1,16 @@
 // The BackRow desktop app: what its window can ask the app for (window.backrow), and the
 // app:// addresses its video player reads from.
 
-import type { PlaybackSource } from "./playback.js";
+import type { PlaybackSource, TitleRef } from "./playback.js";
+import type {
+  AddonInfo,
+  CatalogPage,
+  CatalogRow,
+  SearchResults,
+  StreamAddon,
+  TitleDetails,
+  TitleStreams,
+} from "./catalog.js";
 import type { ChatMessage } from "./protocol.js";
 
 /**
@@ -88,10 +97,16 @@ export interface DownloadEntry {
   endedAt: number | null;
   /** For pending downloads: when it's deleted unless kept (ms). */
   deleteAt: number | null;
-  /** The folder its files are in: <movies folder>/Temp/<infoHash>, or <movies folder>/Kept/<name> once kept. */
+  /** The folder its files are in: <movies folder>/<name>. */
   dir: string;
-  /** It was kept and moved to the Kept folder (it stays kept when watched again). */
+  /**
+   * The person kept it, and it stays kept when watched again. (Kept movies used to move to a Kept
+   * folder; the name stays because version 0.1.2 reads this list too.)
+   */
   inKept: boolean;
+  /** The files played from it, by number, and how much of them is on this PC (0 to 1), as of the last party. */
+  openedFiles?: number[];
+  progress?: number | null;
 }
 
 export interface AppSettings {
@@ -101,7 +116,7 @@ export interface AppSettings {
   downloadLimitKBps: number;
   /** Keep every download without asking. */
   alwaysKeep: boolean;
-  /** The movies folder (with Temp and Kept inside); null until the person picks one on first launch. */
+  /** The movies folder, with a folder for each movie inside; null until the person picks one on first launch. */
   downloadFolder: string | null;
 }
 
@@ -172,10 +187,15 @@ export interface SubtitleResult {
   language: SubtitleLanguage;
   /** The release it was timed for, such as "Dune.Part.Two.2024.1080p.WEB-DL". */
   release: string;
-  downloads: number;
+  /** How many people took it; null when the source doesn't say. */
+  downloads: number | null;
   hearingImpaired: boolean;
   /** Timed for this exact file (matched by its fingerprint), so it fits without adjusting. */
   matchesFile: boolean;
+  /** Set when the site files it, or names it, as another episode number than the one playing. */
+  filedAs: string | null;
+  /** Downloading it counts against the person's 5 a day. */
+  isLimited: boolean;
 }
 
 /** A party this PC was in, kept so its chat can be read later and the party rejoined or started again. */
@@ -231,8 +251,8 @@ export interface BackRowApi {
    */
   useOwnCopy(infoHash: string, fileIndex: number, localId: string, room: { magnet: string; fileSize: number }): Promise<boolean>;
   downloads(): Promise<DownloadEntry[]>;
-  /** Keep the file (it moves to the Kept folder), or delete it now. problem says if a kept file couldn't move. */
-  decide(infoHash: string, keep: boolean): Promise<{ downloads: DownloadEntry[]; problem: string | null }>;
+  /** Keep the file for good, finished or not, or delete it now. Returns what's left. */
+  decide(infoHash: string, keep: boolean): Promise<DownloadEntry[]>;
   /** Pauses or resumes every download on this PC (playback waits for what's already downloaded). */
   pauseDownloads(paused: boolean): Promise<boolean>;
   /** The movies folder now in use (the suggested one until the person picks). */
@@ -248,9 +268,16 @@ export interface BackRowApi {
    * downloads, so ask again until it's complete.
    */
   embeddedSubtitle(infoHash: string, fileIndex: number, stream: number): Promise<SubtitleText>;
-  /** Searches online for Arabic and English subtitles; a torrent file is also matched by its fingerprint. */
-  searchSubtitles(fileName: string, file: { infoHash: string; fileIndex: number } | null): Promise<SubtitleResult[]>;
-  /** One search result's subtitles, as SRT or WebVTT text. Each download counts against a daily allowance. */
+  /**
+   * Searches online for Arabic and English subtitles of a movie, or of the exact episode: about says
+   * which, else the file's name. A file this PC has is also matched by its fingerprint.
+   */
+  searchSubtitles(
+    fileName: string,
+    file: { infoHash: string; fileIndex: number } | null,
+    about: TitleRef | null,
+  ): Promise<SubtitleResult[]>;
+  /** One search result's subtitles, as SRT or WebVTT text. */
   downloadSubtitle(id: string): Promise<string>;
   /** Keeps a subtitle file (.srt or .vtt) from this PC; downloadSubtitle(id) then reads it back. */
   addSubtitleFile(bytes: Uint8Array, fileName: string): Promise<AddedSubtitle>;
@@ -260,6 +287,24 @@ export interface BackRowApi {
   session(code: string): Promise<SavedSession | null>;
   saveSession(session: SavedSession): Promise<void>;
   removeSession(code: string): Promise<void>;
+  /** The installed addons, which supply the lists, details and search for browsing. */
+  addons(): Promise<AddonInfo[]>;
+  /** Installs the addon at a pasted link. */
+  addAddon(link: string): Promise<AddonInfo[]>;
+  removeAddon(id: string): Promise<AddonInfo[]>;
+  setAddonEnabled(id: string, enabled: boolean): Promise<AddonInfo[]>;
+  /** The lists to browse; failed names addons that couldn't be reached. */
+  catalogs(): Promise<{ rows: CatalogRow[]; failed: string[] }>;
+  /** One list's titles, from number skip on. */
+  catalogPage(row: Pick<CatalogRow, "addonId" | "type" | "id" | "genre">, skip: number): Promise<CatalogPage>;
+  searchTitles(query: string): Promise<SearchResults>;
+  titleDetails(type: string, id: string): Promise<TitleDetails>;
+  /** The addons that may have video for a movie or episode. */
+  streamAddons(type: string, id: string): Promise<StreamAddon[]>;
+  /** What one of them offers for it. */
+  titleStreams(addonId: string, type: string, id: string): Promise<TitleStreams>;
+  /** Gets a direct video link ready to play and seek in; it's then addressed like a file on this PC. */
+  openLink(url: string): Promise<LocalFileInfo>;
   /** Invite links opened while the app runs (backrow://…) arrive here, as app paths like /r/CODE#t=…. */
   onOpenPath(listener: (path: string) => void): () => void;
 }

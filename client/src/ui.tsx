@@ -2,21 +2,9 @@ import type { ReactNode } from "react";
 import { lobbyStill } from "./stills";
 
 /** The BackRow mark: the screen in red, a front row in grey, and the back row lit. */
-/** The logo, which goes home; onClick takes its place where leaving needs asking first. */
-export function Mark({ onClick }: { onClick?: () => void } = {}) {
+export function Mark() {
   return (
-    <a
-      className="mark"
-      href="/"
-      aria-label="BackRow, home"
-      onClick={
-        onClick &&
-        ((e) => {
-          e.preventDefault();
-          onClick();
-        })
-      }
-    >
+    <span className="mark">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <rect x="2" y="2" width="20" height="7" rx="2" fill="var(--accent)" />
         <rect x="3" y="12" width="5" height="4" rx="1.5" fill="#555" />
@@ -27,7 +15,7 @@ export function Mark({ onClick }: { onClick?: () => void } = {}) {
         <rect x="16" y="18" width="5" height="4" rx="1.5" fill="#fff" />
       </svg>
       <span className="mark-name">BackRow</span>
-    </a>
+    </span>
   );
 }
 
@@ -138,6 +126,18 @@ export const Icon = {
       <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" />
     </svg>
   ),
+  swap: (
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 8.5h15M15.5 5l3.5 3.5-3.5 3.5" />
+      <path d="M20 16.5H5M8.5 13L5 16.5 8.5 20" />
+    </svg>
+  ),
+  episodes: (
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 6h16M4 12h8M4 18h8" />
+      <path d="M16 11.5v7l5-3.5z" />
+    </svg>
+  ),
   minus: (
     <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M6 12h12" />
@@ -151,6 +151,29 @@ export const Icon = {
   check: (
     <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M5 12.5l4.5 4.5L19 7.5" />
+    </svg>
+  ),
+  settings: (
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
+      <circle cx="16" cy="7" r="2.5" />
+      <circle cx="8" cy="17" r="2.5" />
+    </svg>
+  ),
+  search: (
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="M16 16l4.5 4.5" />
+    </svg>
+  ),
+  left: (
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M14.5 5.5L8 12l6.5 6.5" />
+    </svg>
+  ),
+  right: (
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M9.5 5.5L16 12l-6.5 6.5" />
     </svg>
   ),
   close: (

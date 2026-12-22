@@ -30,11 +30,12 @@ export function rejoinPath(session: Pick<SessionSummary, "code" | "inviteToken">
 }
 
 /**
- * Starting a saved party again needs the person to confirm the rights to a torrent, unless they
- * hosted it (and confirmed then). A direct link needs no confirmation.
+ * Starting a saved party again needs the person to confirm the rights to a torrent or an addon's
+ * link, unless they hosted it (and confirmed then). A link someone pasted needs no confirmation.
  */
 export function startNeedsRights(session: Pick<SessionSummary, "hosted" | "source">): boolean {
-  return session.source?.kind === "torrent" && !session.hosted;
+  const { source, hosted } = session;
+  return !hosted && (source?.kind === "torrent" || (source?.kind === "url" && source.title !== undefined));
 }
 
 const START_KEY = "backrow.startAgain";

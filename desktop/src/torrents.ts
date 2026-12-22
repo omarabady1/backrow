@@ -4,14 +4,20 @@ import parseRange from "range-parser";
 import WebTorrent, { type Torrent, type TorrentFile } from "webtorrent";
 import parseTorrent, { toMagnetURI, type ParsedTorrent } from "parse-torrent";
 import type { FileStatus, TorrentInfo } from "@backrow/shared";
-import type { DownloadStore } from "./store.js";
+import { MovieFolderStore } from "./movie-folder-store.js";
+import type { Downloaded, DownloadStore } from "./store.js";
 import { HttpError } from "./errors.js";
 import { OwnCopyStore } from "./own-copy-store.js";
 
 /** How long to wait for a torrent's file list from peers before giving up. */
 const METADATA_TIMEOUT_MS = 90_000;
+/** How long after one try to find a torrent's people the next one starts. */
+const ASK_AGAIN_MS = 5_000;
 /** A torrent nobody has asked about for this long is treated as finished with. */
 export const IDLE_RELEASE_MS = 2 * 60_000;
+
+/** What add() says when release() stopped it. */
+const STOPPED = "Stopped looking for people sharing it";
 
 const VIDEO_TYPES: Record<string, string> = {
   ".mp4": "video/mp4",
@@ -34,12 +40,17 @@ export class TorrentEngine {
   private readonly ownCopies = new Map<string, string>();
   /** Stopping a torrent and switching it to someone's own copy run one at a time per torrent. */
   private readonly queues = new Map<string, Promise<unknown>>();
+  /** Torrents whose file list is on its way, each with a way to stop waiting for it. */
+  private readonly searches = new Map<string, () => void>();
+  /** The files played since each torrent was added, by number. */
+  private readonly opened = new Map<string, Set<number>>();
   private paused = false;
 
   constructor(
     private readonly store: DownloadStore,
     /** Called when a party's download waits for a keep-or-delete answer. */
     private readonly onEnded: (name: string) => void,
+    private readonly log: (message: string) => void = () => undefined,
   ) {
     // uTP needs a native module, so peers are TCP only.
     this.client = new WebTorrent({ uploadLimit: this.uploadBytesPerSec(), utp: false });
@@ -52,7 +63,7 @@ export class TorrentEngine {
     this.client.throttleDownload(this.paused ? 0 : kbps > 0 ? kbps * 1024 : -1);
   }
 
-  /** Pauses or resumes every download. */
+  /** Pauses or resumes every download, until another movie is opened. */
   setPaused(paused: boolean): boolean {
     this.paused = paused;
     for (const torrent of this.client.torrents) if (torrent.ready) this.applyPause(torrent);
@@ -100,19 +111,25 @@ export class TorrentEngine {
   private async addParsed(source: string | Uint8Array, parsed: ParsedTorrent): Promise<TorrentInfo> {
     // A magnet link needs peers to send the file list; once one has, it's kept here, so opening
     // the same movie again (or after a restart) starts at once, even with nobody answering yet.
+    let stopped = false;
+    this.searches.set(parsed.infoHash, () => (stopped = true));
     const known = typeof source === "string" ? await this.savedMetadata(parsed.infoHash) : null;
-    const torrent =
-      (await this.client.get(parsed.infoHash)) ??
-      this.client.add(known ?? source, {
-        path: this.store.downloadDir(parsed.infoHash),
+    let torrent = await this.client.get(parsed.infoHash);
+    if (!torrent) {
+      if (stopped) {
+        this.searches.delete(parsed.infoHash);
+        throw new HttpError(409, STOPPED);
+      }
+      // The pause was for an earlier movie. Kept on, it would keep this one from reaching anybody.
+      if (this.paused) this.setPaused(false);
+      torrent = this.client.add(known ?? source, {
         deselect: true,
+        store: MovieFolderStore,
+        storeOpts: { folderFor: (name: string) => this.store.folderFor(parsed.infoHash, name) },
         announce: parsed.announce ?? [],
       });
-    await this.whenReady(torrent, () => {
-      // Give up on this torrent only, never a later copy of it added again under the same hash
-      // (that one may be playing). Keep any files: a kept movie, or an earlier party's download.
-      this.client.remove(torrent, { destroyStore: false }).catch(() => undefined);
-    });
+    }
+    await this.found(torrent, parsed.infoHash);
     if (this.paused) this.applyPause(torrent);
     if (!known) await this.saveMetadata(torrent);
     await this.store.markActive(torrent.infoHash, torrent.name);
@@ -240,12 +257,13 @@ export class TorrentEngine {
     if (existing) {
       this.lastUsed.delete(infoHash);
       this.ownCopies.delete(infoHash);
+      this.opened.delete(infoHash);
       await this.client.remove(existing, { destroyStore: false });
     }
     // Never delete the copy itself, should someone pick a file from the app's own download.
     const dir = this.store.downloadDir(infoHash);
-    const inside = relative(dir, copy.path);
-    if (inside.startsWith("..") || isAbsolute(inside)) await this.store.discard(infoHash);
+    const inside = dir && relative(dir, copy.path);
+    if (!inside || inside.startsWith("..") || isAbsolute(inside)) await this.store.discard(infoHash);
     if (!metadata || !sameSize) return false;
 
     const parsed = await parseTorrent(metadata);
@@ -285,8 +303,12 @@ export class TorrentEngine {
     return Boolean(torrent?.ready && torrent.files[index]?.done);
   }
 
-  /** The party is over for this torrent: stop sharing it and ask what to do with the file. */
+  /**
+   * The party is over for this torrent: stop sharing it and ask what to do with the file. One that
+   * is still looking for people stops looking at once.
+   */
   release(infoHash: string): Promise<void> {
+    this.searches.get(infoHash)?.();
     return this.serial(infoHash, () => this.stop(infoHash));
   }
 
@@ -299,15 +321,35 @@ export class TorrentEngine {
       await this.client.remove(torrent, { destroyStore: false });
       return;
     }
-    const downloaded = torrent.downloaded;
+    const downloaded = this.downloaded(torrent, infoHash);
     await this.client.remove(infoHash, { destroyStore: false });
     const pending = await this.store.markEnded(infoHash, downloaded);
     if (pending) this.onEnded(pending.name);
   }
 
+  /** How much of the files played from a torrent, now or in an earlier party, is on this PC. */
+  private downloaded(torrent: Torrent, infoHash: string): Downloaded {
+    const before = this.store.downloads.find((d) => d.infoHash === infoHash)?.openedFiles ?? [];
+    const openedFiles = [...new Set([...before, ...(this.opened.get(infoHash) ?? [])])];
+    this.opened.delete(infoHash);
+    const files = openedFiles.flatMap((index) => torrent.files[index] ?? []);
+    const total = files.reduce((sum, f) => sum + f.length, 0);
+    // WebTorrent counts a finished file that ends exactly on a piece as slightly short.
+    const here = files.reduce((sum, f) => sum + (f.done ? f.length : f.downloaded), 0);
+    return { bytes: torrent.downloaded, openedFiles, progress: total > 0 ? here / total : null };
+  }
+
+  /** The person left the party: every torrent stops, both ways, and so does every search for one. */
+  async releaseAll(): Promise<void> {
+    const all = new Set([...this.lastUsed.keys(), ...this.searches.keys(), ...this.queues.keys()]);
+    await Promise.all([...all].map((infoHash) => this.release(infoHash)));
+  }
+
   /** Releases torrents nobody has used for a while (the tab closed, or the party ended). */
   async releaseIdle(now = Date.now()): Promise<void> {
     for (const torrent of [...this.client.torrents]) {
+      // Still looking for people: add() gives up on it in its own time.
+      if (!torrent.ready) continue;
       if (now - (this.lastUsed.get(torrent.infoHash) ?? 0) > IDLE_RELEASE_MS) {
         await this.release(torrent.infoHash);
       }
@@ -330,7 +372,10 @@ export class TorrentEngine {
     if (!file) throw new HttpError(404, "No such file in that torrent");
     // Download the whole chosen file in the background; streams still jump the queue. (A torrent
     // shared from someone's own copy downloads nothing: its store only reads.)
-    if (!this.ownCopies.has(infoHash)) file.select();
+    if (!this.ownCopies.has(infoHash)) {
+      file.select();
+      this.opened.set(infoHash, (this.opened.get(infoHash) ?? new Set()).add(index));
+    }
     this.touch(infoHash);
     return { torrent, file };
   }
@@ -370,15 +415,67 @@ export class TorrentEngine {
     this.lastUsed.set(infoHash, Date.now());
   }
 
-  /** Waits for a torrent's file list; only add() gives up on the torrent itself when it never comes. */
-  private whenReady(torrent: Torrent, onTimeout?: () => void): Promise<void> {
+  /**
+   * Waits for a new torrent's file list, and removes the torrent if it never comes or nobody wants
+   * it any more. The torrent itself doesn't know its infoHash yet right after it was added.
+   */
+  private async found(torrent: Torrent, infoHash: string): Promise<void> {
+    const started = Date.now();
+    const stopAsking = this.keepAsking(torrent);
+    try {
+      await this.whenReady(torrent, (stop) => this.searches.set(infoHash, stop));
+    } catch (error) {
+      const seconds = Math.round((Date.now() - started) / 1000);
+      this.log(`No file list after ${seconds} s from ${torrent.numPeers} people: ${(error as Error).message}`);
+      // Remove this torrent only, never a later copy of it added again under the same hash
+      // (that one may be playing). Keep any files: a kept movie, or an earlier party's download.
+      await this.client.remove(torrent, { destroyStore: false }).catch(() => undefined);
+      throw error;
+    } finally {
+      stopAsking();
+      this.searches.delete(infoHash);
+    }
+  }
+
+  /**
+   * WebTorrent asks the DHT (which finds people without a tracker) for a torrent's people once, and
+   * then not for 15 minutes. That one try can come back empty while other torrents keep the DHT
+   * busy, and many sources have no tracker to fall back on, so this asks again until someone
+   * answers. Returns a way to stop.
+   */
+  private keepAsking(torrent: Torrent): () => void {
+    const { dht } = this.client;
+    if (torrent.ready || !dht) return () => undefined;
+    let timer: NodeJS.Timeout | undefined;
+    let stopped = false;
+    const again = () => {
+      // A try can still be on its way when the search ends.
+      if (stopped) return;
+      timer = setTimeout(() => {
+        if (torrent.numPeers > 0) return again();
+        dht.lookup(torrent.infoHash, again);
+      }, ASK_AGAIN_MS);
+    };
+    again();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }
+
+  /** Waits for a torrent's file list; only found() gives up on the torrent itself when it never comes. */
+  private whenReady(torrent: Torrent, onWaiting?: (stop: () => void) => void): Promise<void> {
     if (torrent.ready) return Promise.resolve();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const giveUp = (error: HttpError) => {
         cleanup();
-        onTimeout?.();
-        reject(new HttpError(504, "Couldn't find anyone sharing this torrent. Check it has seeders."));
-      }, METADATA_TIMEOUT_MS);
+        reject(error);
+      };
+      const timer = setTimeout(
+        () => giveUp(new HttpError(504, "Couldn't find anyone sharing this torrent. Check it has seeders.")),
+        METADATA_TIMEOUT_MS,
+      );
+      onWaiting?.(() => giveUp(new HttpError(409, STOPPED)));
       const onReady = () => {
         cleanup();
         resolve();

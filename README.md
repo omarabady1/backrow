@@ -40,15 +40,32 @@ open to other programs). The window reaches the app only through `window.backrow
   converting only the sound, unless the video codec itself can't be decoded on this PC (then a
   hardware H.264 encoder re-encodes it). A seek outside what's loaded restarts FFmpeg there.
   FFmpeg reads the torrent through a loopback server on a random port with a random token.
-- **Keep or delete.** When a party ends, each person keeps or deletes their copy (closing screen,
-  or Downloads on the home screen). Unanswered downloads are deleted after 7 days unless "Always
-  keep" is on. Data lives in `%APPDATA%\BackRow`.
+- **Keep or delete.** Each torrent downloads into its own folder in the movies folder
+  (`Videos\BackRow` until another is picked) and stays there, so playing it again carries on from
+  what's already downloaded. When a party ends, each person keeps or deletes their copy (closing
+  screen, or under Downloads and settings). Unanswered downloads are deleted after 7 days unless
+  "Always keep" is on. Data lives in `%APPDATA%\BackRow`.
 - **Subtitles** are each person's own, drawn by the player over the picture (size and timing
   offset adjustable). Text tracks inside a torrent file are read by one FFmpeg pass into
-  `Subtitles/` next to the download, growing as the file downloads. Arabic and English search goes
-  to the OpenSubtitles API from the main process; its key comes from `desktop/.env`
-  (`BACKROW_OPENSUBTITLES_KEY`, see `.env.example`) and is built into the app. Without a login each
-  person gets 5 downloads a day; downloads are kept in `%APPDATA%\BackRow\subtitles`.
+  `Subtitles/` next to the download, growing as the file downloads. Arabic and English search
+  (`subtitle-search.ts`) asks for the exact movie or episode by its IMDb id, from what was picked
+  while browsing or else from the file's name. It goes to Stremio's OpenSubtitles addon, which needs
+  no key, and to the OpenSubtitles API when the app is built with one (`BACKROW_OPENSUBTITLES_KEY`
+  in `desktop/.env`, see `.env.example`); downloads from the latter are limited to 5 a day per
+  person. Long anime are also looked up by their full episode count. Downloads are kept in
+  `%APPDATA%\BackRow\subtitles`.
+- **Browsing.** The app opens on lists, search and title pages from addons that speak the
+  [Stremio addon protocol](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/protocol.md).
+  Cinemeta comes with the app; others are added by link. The main process does all the talking
+  (`addons.ts`), only over https to public hosts unless the addon you added is itself on your own
+  network (`safe-fetch.ts`), and keeps answers and posters in `%APPDATA%\BackRow\cache`.
+- **Video from addons.** An addon that supplies video offers sources for a movie or episode: direct
+  links and torrents. The person picks one and confirms the rights, and it opens in a new room, so
+  watching alone and starting a party are the same thing. The host can change to another
+  source from the player, which carries on from the same spot, and during a show switch season and
+  episode, all in the same room; which title a room is playing is kept on their PC only. BackRow comes with no such addon. Every
+  app reads a direct link itself (`link-files.ts`), so MKV and DTS play and a dropped connection
+  resumes. HLS and DASH streams, and links that need special headers, aren't supported.
 - **Player shortcuts.** Space or K play/pause, ← → (J L) jump 10 s, for everyone. Just for you:
   ↑ ↓ volume, M mute, F fullscreen, C subtitles on/off, [ ] subtitles earlier/later.
 - **Invite links** are `https://<site>/r/CODE#t=TOKEN`. The site offers to open

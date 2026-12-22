@@ -7,6 +7,7 @@ import {
   formatTime,
   type ChatMessage,
   type CloseReason,
+  type DownloadEntry,
   type LastAction,
   type Member,
   type PlaybackSource,
@@ -18,13 +19,16 @@ import { useSeekFeedback } from "./useSeekFeedback";
 import { useMovieCopy, type CopyState } from "./useMovieCopy";
 import { CopyCard } from "./CopyCard";
 import { HostTools } from "./HostTools";
+import { EpisodePanel } from "./EpisodePanel";
+import { episodeCode, playingTitle, type Watch } from "./playing";
+import { SourceSheet } from "./SourceSheet";
 import { ChatLog } from "./ChatLog";
 import { useBackButton } from "./backButton";
 import { useSessionRecorder, useStartAgain } from "./sessions";
 import { DownloadCard } from "./DownloadCard";
 import { backrow } from "./desktop";
 import { Player, type PlayerMedia } from "./player";
-import { formatBytes, formatSpeed, movieName, sourceTitle } from "./format";
+import { formatBytes, formatDownloaded, formatSpeed, movieName, sourceTitle } from "./format";
 import { Avatar, Icon, Lobby, Mark, nameColor } from "./ui";
 import { isSound, useMovieSubtitles, useStored, useSubtitleStyle, type Sound, type SubtitleChoice } from "./prefs";
 import {
@@ -57,7 +61,7 @@ const FLOAT_OUT_MS = 350;
 
 /** Clicks on buttons, links or forms over the picture aren't clicks on the picture. */
 function onScreenControl(target: EventTarget): boolean {
-  return Boolean((target as Element).closest("button, input, a, form, label, .subs-menu"));
+  return Boolean((target as Element).closest("button, input, a, form, label, .subs-menu, .episodes-panel"));
 }
 
 const CLOSED: Record<CloseReason, { title: string; text: string }> = {
@@ -88,17 +92,17 @@ export function RoomPage({ code, tokenFromLink }: { code: string; tokenFromLink:
         </div>
         <div className="actions">
           <a className="btn btn-out btn-lg" href="/">
-            Back to home
+            Back to browsing
           </a>
         </div>
       </Lobby>
     );
   }
-  if (!name) return <TakeASeat code={code} onDone={setName} />;
+  if (!name) return <TakeASeat code={code} hosting={identity.hostKey !== null} onDone={setName} />;
   return <Room code={code} name={name} identity={{ ...identity, inviteToken: identity.inviteToken }} />;
 }
 
-function TakeASeat({ code, onDone }: { code: string; onDone: (name: string) => void }) {
+function TakeASeat({ code, hosting, onDone }: { code: string; hosting: boolean; onDone: (name: string) => void }) {
   const [value, setValue] = useState("");
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -111,7 +115,16 @@ function TakeASeat({ code, onDone }: { code: string; onDone: (name: string) => v
       <div>
         <h1>Take a seat</h1>
         <p className="lede">
-          You're invited to a BackRow party in room <b className="num">{code}</b>. Tell your friends who just walked in.
+          {hosting ? (
+            <>
+              You're hosting room <b className="num">{code}</b>. Pick a name, so your friends know who invited them.
+            </>
+          ) : (
+            <>
+              You're invited to a BackRow party in room <b className="num">{code}</b>. Tell your friends who just walked
+              in.
+            </>
+          )}
         </p>
       </div>
       <form onSubmit={submit}>
@@ -130,7 +143,7 @@ function TakeASeat({ code, onDone }: { code: string; onDone: (name: string) => v
         </div>
         <div className="actions">
           <button type="submit" className="btn btn-pri btn-lg" disabled={!value.trim()}>
-            Join the party
+            {hosting ? "Start the party" : "Join the party"}
           </button>
         </div>
       </form>
@@ -171,10 +184,7 @@ function Room({
   const player = useMemo(() => new Player(videoRef), []);
   const copy = useMovieCopy(room.closedReason ? null : source, room.members, room.memberId, client, player);
   const movie = copy.state;
-  const media = useMemo<PlayerMedia | null>(
-    () => (source?.kind === "url" ? { kind: "direct", url: source.url } : movie.status === "ready" ? movie.media : null),
-    [source, movie],
-  );
+  const media: PlayerMedia | null = movie.status === "ready" ? movie.media : null;
   // An own copy of another release runs on its own clock; the player maps it to the room's.
   useEffect(() => player.setTiming(copy.timing), [player, copy.timing]);
   // A file the player can't read (a damaged download, an odd own copy) says so instead of loading forever.
@@ -208,13 +218,23 @@ function Room({
   const [subtitleStyle, setSubtitleStyle] = useSubtitleStyle();
   const target = useMemo<SubtitleTarget | null>(() => {
     if (!source) return null;
-    if (source.kind === "url") return { key: source.url, fileName: sourceTitle(source)!.name, file: null, embedded: [] };
-    // Subtitle choices are remembered per movie; tracks and the fingerprint come from the file this PC plays.
     const file = copy.file;
+    if (source.kind === "url") {
+      // Reading a link's own subtitle tracks would download the whole movie a second time, so they aren't offered.
+      return {
+        key: source.url,
+        fileName: sourceTitle(source)!.name,
+        file: file && { infoHash: file.id, fileIndex: file.index },
+        about: source.about ?? null,
+        embedded: [],
+      };
+    }
+    // Subtitle choices are remembered per movie; tracks and the fingerprint come from the file this PC plays.
     return {
       key: source.kind === "torrent" ? `${source.infoHash}/${source.fileIndex}` : `f:${source.fileSize}:${source.fileName}`,
       fileName: file?.fileName ?? source.fileName,
       file: file && { infoHash: file.id, fileIndex: file.index },
+      about: source.about ?? null,
       embedded: movie.status === "ready" ? (movie.info?.subtitles ?? []) : [],
     };
   }, [source, movie, copy.file]);
@@ -232,6 +252,22 @@ function Room({
   // The chat drawer over the player, for writing while the movie fills the screen.
   const [chatOpen, setChatOpen] = useState(false);
   const closeChat = useCallback(() => setChatOpen(false), []);
+  // What this movie is, when the host picked it while browsing: they can play it from another source,
+  // and a show's other episodes.
+  const title = useMemo(() => (source && room.isHost && backrow ? playingTitle(source) : null), [source, room.isHost]);
+  const { show } = title ?? {};
+  const [episodesOpen, setEpisodesOpen] = useState(false);
+  const closeEpisodes = useCallback(() => setEpisodesOpen(false), []);
+  const [nextUp, setNextUp] = useState<Watch | null>(null);
+  const chooseSource =
+    title && title.id !== null
+      ? () => {
+          setEpisodesOpen(false);
+          setMenuOpen(false);
+          setChatOpen(false);
+          setNextUp({ type: title.type, id: title.id!, title: title.title, show });
+        }
+      : null;
   const search = useSubtitleSearch(target, menuOpen);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const clickTimer = useRef<number | undefined>(undefined);
@@ -250,7 +286,7 @@ function Room({
       if (!onControls) timer = window.setTimeout(() => setIdle(true), IDLE_MS);
     };
     const onOver = (e: PointerEvent) => {
-      onControls = Boolean((e.target as Element).closest(".deck, .subs-menu, .chat-drawer"));
+      onControls = Boolean((e.target as Element).closest(".deck, .subs-menu, .chat-drawer, .episodes-panel"));
       wake();
     };
     const onLeave = () => {
@@ -435,6 +471,7 @@ function Room({
     const sheet = document.querySelector<HTMLDialogElement>("dialog[open]");
     if (sheet) return sheet.close();
     if (menuOpen) return setMenuOpen(false);
+    if (episodesOpen) return setEpisodesOpen(false);
     if (chatOpen) return setChatOpen(false);
     if (document.fullscreenElement) return void document.exitFullscreen();
     leaveSheet.current?.showModal();
@@ -462,7 +499,7 @@ function Room({
         </div>
         {room.closedReason === "ended" && (room.chat.length > 0 || source) && <Recap room={room} />}
         {source?.kind === "torrent" && backrow && !copy.own && (
-          <KeepOrDelete infoHash={source.infoHash} name={source.fileName} size={source.fileSize} />
+          <KeepOrDelete infoHash={source.infoHash} name={source.fileName} />
         )}
         <div className="actions">
           <a className="btn btn-pri btn-lg" href="/">
@@ -478,7 +515,7 @@ function Room({
   return (
     <>
       <header className="bar">
-        <Mark onClick={() => leaveSheet.current?.showModal()} />
+        <Mark />
         <div className="crumb">
           <span className="slash" aria-hidden="true">
             /
@@ -503,7 +540,7 @@ function Room({
 
       <main className="stage">
         <section
-          className={["player", idle && playing && !menuOpen && !chatOpen && "idle", chatOpen && "chatting"].filter(Boolean).join(" ")}
+          className={["player", idle && playing && !menuOpen && !chatOpen && !episodesOpen && "idle", chatOpen && "chatting"].filter(Boolean).join(" ")}
           ref={playerRef}
           aria-label="Player"
           onDragOver={(e) => {
@@ -556,6 +593,7 @@ function Room({
                   : []
               }
               skipWaiting={() => client.send({ type: "skipWaiting" })}
+              chooseSource={chooseSource}
             />
             <Toast action={playback?.lastAction ?? null} version={playback?.version ?? 0} />
             {hud && <Hud key={hud.id} text={hud.text} />}
@@ -574,6 +612,18 @@ function Room({
               onLook={setSubtitleStyle}
               onAddFile={backrow && target ? addSubtitleFile : null}
               onClose={closeMenu}
+            />
+          )}
+          {episodesOpen && title && show && (
+            <EpisodePanel
+              type={title.type}
+              show={show}
+              current={title.id}
+              onPlay={(e) => {
+                setEpisodesOpen(false);
+                setNextUp({ type: title.type, id: e.id, title: `${show.name} ${episodeCode(e)}`, show });
+              }}
+              onClose={closeEpisodes}
             />
           )}
           <Chat
@@ -599,6 +649,17 @@ function Room({
             onToggleMute={toggleMute}
             subtitlesOn={subs.choice.kind !== "off"}
             menuOpen={menuOpen}
+            episodesOpen={episodesOpen}
+            onToggleEpisodes={
+              show
+                ? () => {
+                    setChatOpen(false);
+                    setMenuOpen(false);
+                    setEpisodesOpen((open) => !open);
+                  }
+                : null
+            }
+            onChooseSource={chooseSource}
             onToggleMenu={() => {
               setChatOpen(false);
               setMenuOpen((open) => !open);
@@ -639,8 +700,8 @@ function Room({
         <h2 id="leave-title">Leave the party?</h2>
         <p className="lede">
           {room.isHost
-            ? "The party stays open for a week after everyone goes, and you can come back to it from Home. To close it for everyone, end it in Host tools."
-            : "Everyone else keeps watching. You can rejoin from Home while the party is open."}
+            ? "The party stays open for a week after everyone goes, and you can come back to it from Join party. To close it for everyone, end it in Host tools."
+            : "Everyone else keeps watching. You can rejoin from Join party while the party is open."}
         </p>
         <div className="actions">
           <button className="btn btn-pri" disabled={leaving} onClick={() => void leave()}>
@@ -651,6 +712,22 @@ function Room({
           </button>
         </div>
       </dialog>
+
+      {nextUp && (
+        <SourceSheet
+          watch={nextUp}
+          like={nextUp.id === title?.id ? null : title?.from}
+          room={source}
+          isSame={nextUp.id === title?.id}
+          onPlay={(next) => {
+            // The same movie carries on from where the room is; another episode starts at its beginning.
+            const positionSec = nextUp.id === title?.id && playback ? expectedPosition(playback, client.serverNow()) : 0;
+            client.send({ type: "setSource", source: next, rightsConfirmed: true, positionSec });
+            setNextUp(null);
+          }}
+          onClose={() => setNextUp(null)}
+        />
+      )}
 
       {room.isHost && (
         <dialog className="sheet" ref={hostSheet} aria-labelledby="host-title">
@@ -717,6 +794,7 @@ function ScreenOverlay({
   loading,
   waitingFor,
   skipWaiting,
+  chooseSource,
 }: {
   isHost: boolean;
   source: PlaybackSource | null;
@@ -733,7 +811,14 @@ function ScreenOverlay({
   waitingFor: string[];
   /** Carry on without them. */
   skipWaiting: () => void;
+  /** For the host, when the movie came from browsing. */
+  chooseSource: (() => void) | null;
 }) {
+  const another = chooseSource && (
+    <button className="btn btn-out" onClick={chooseSource}>
+      Choose another source
+    </button>
+  );
   if (!source) {
     return (
       <div className="over">
@@ -754,6 +839,15 @@ function ScreenOverlay({
   if (source.kind === "file" && movie.status === "pick") {
     return <PickCopy fileName={source.fileName} fileSize={source.fileSize} isHost={isHost} pickOwn={pickOwn} />;
   }
+  if (source.kind === "url" && movie.status === "preparing") {
+    return (
+      <div className="over">
+        <h2>Opening the video</h2>
+        <p>Asking its server for the start of it.</p>
+        {another}
+      </div>
+    );
+  }
   if (source.kind !== "url" && movie.status === "preparing") {
     const torrent = source.kind === "torrent";
     return (
@@ -768,14 +862,16 @@ function ScreenOverlay({
               ? "Nobody sharing this movie has answered yet. BackRow keeps trying, and it starts as soon as someone does."
               : `Connecting to ${source.fileName} (${formatBytes(source.fileSize)}). It downloads to your PC while you watch.`}
         </p>
+        {another}
       </div>
     );
   }
-  if (source.kind !== "url" && movie.status === "error") {
+  if (movie.status === "error") {
     return (
       <div className="over">
-        <h2>{source.kind === "torrent" ? "The movie didn't start" : "Your copy didn't start"}</h2>
+        <h2>{source.kind === "file" ? "Your copy didn't start" : "The movie didn't start"}</h2>
         <p role="alert">{movie.error}</p>
+        {another}
       </div>
     );
   }
@@ -790,6 +886,7 @@ function ScreenOverlay({
         <button className="btn btn-out" onClick={retry}>
           Try again
         </button>
+        {another}
       </div>
     );
   }
@@ -873,6 +970,9 @@ function Controls({
   subtitlesOn,
   menuOpen,
   onToggleMenu,
+  episodesOpen,
+  onToggleEpisodes,
+  onChooseSource,
   chatOpen,
   onToggleChat,
   onFullscreen,
@@ -894,6 +994,11 @@ function Controls({
   subtitlesOn: boolean;
   menuOpen: boolean;
   onToggleMenu: () => void;
+  episodesOpen: boolean;
+  /** Null when this isn't an episode the host picked from a show. */
+  onToggleEpisodes: (() => void) | null;
+  /** Null when the host didn't pick this movie while browsing. */
+  onChooseSource: (() => void) | null;
   chatOpen: boolean;
   onToggleChat: () => void;
   onFullscreen: () => void;
@@ -1011,6 +1116,24 @@ function Controls({
             "Nothing loaded yet"
           )}
         </p>
+        {onChooseSource && (
+          <button className="icon-btn" aria-label="Change source" aria-haspopup="dialog" title="Change source" onClick={onChooseSource}>
+            {Icon.swap}
+          </button>
+        )}
+        {onToggleEpisodes && (
+          <button
+            className="icon-btn toggle"
+            data-episodes-toggle
+            aria-label="Episodes"
+            aria-expanded={episodesOpen}
+            aria-haspopup="dialog"
+            title="Episodes"
+            onClick={onToggleEpisodes}
+          >
+            {Icon.episodes}
+          </button>
+        )}
         <button
           className={`icon-btn cc ${subtitlesOn ? "on" : ""}`}
           data-subtitle-toggle
@@ -1340,23 +1463,43 @@ function Recap({ room }: { room: RoomSnapshot }) {
   );
 }
 
-/** After the room closes: keep this PC's copy, or delete it now. */
-function KeepOrDelete({ infoHash, name, size }: { infoHash: string; name: string; size: number }) {
+/** After the room closes: keep this PC's copy, finished or not, or delete it now. */
+function KeepOrDelete({ infoHash, name }: { infoHash: string; name: string }) {
+  const [entry, setEntry] = useState<DownloadEntry | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  useEffect(() => {
+    if (!backrow) return;
+    const api = backrow;
+    let live = true;
+    // The download stops first, so what the list says about it is final.
+    api
+      .release(infoHash)
+      .catch(() => undefined)
+      .then(() => api.downloads())
+      .then(
+        (all) => live && setEntry(all.find((d) => d.infoHash === infoHash) ?? null),
+        () => undefined,
+      );
+    return () => {
+      live = false;
+    };
+  }, [infoHash]);
   async function choose(keep: boolean) {
     try {
-      await backrow!.release(infoHash).catch(() => undefined);
       await backrow!.decide(infoHash, keep);
-      setDone(keep ? "Kept. You'll find it under Downloads on the home screen." : "Deleted from this PC.");
+      setDone(keep ? "Kept. You'll find it under Downloads and settings." : "Deleted from this PC.");
     } catch (e) {
       setDone(e instanceof Error ? e.message : String(e));
     }
   }
+  // Nothing was downloaded, or it's kept already.
+  if (!entry || (entry.state === "kept" && !done)) return null;
+  const size = [formatBytes(entry.sizeBytes), formatDownloaded(entry.progress)].filter(Boolean).join(", ");
   return (
     <div className="keep">
       <h2>Keep your copy?</h2>
       <p className="lede">
-        <b>{name}</b> ({formatBytes(size)}) is on this PC. {done ?? "If you don't choose, it's deleted in 7 days."}
+        <b>{name}</b> ({size}) is on this PC. {done ?? "If you don't choose, it's deleted in 7 days."}
       </p>
       {!done && (
         <div className="actions">

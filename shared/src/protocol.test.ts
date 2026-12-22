@@ -74,6 +74,28 @@ describe("parseClientMessage", () => {
     ).toEqual({ type: "join", inviteToken: "abcdefgh12", memberId: "member_123", name: "Sara" });
   });
 
+  it("keeps the title of an addon's link", () => {
+    const source = { kind: "url", url: "https://films.test/charade.mkv", title: "Charade (1963)" };
+    const message = { type: "setSource", rightsConfirmed: true, source };
+    expect(ok({ ...message, source: { ...source, extra: 1 } })).toEqual(message);
+    expect(ok({ ...message, source: { ...source, title: " " } })).toBeNull();
+  });
+
+  it("keeps what the movie is, last, as the app sends it", () => {
+    const about = { type: "series", id: "tt0903747:3:7" };
+    const source = { kind: "url", url: "https://films.test/a.mkv", title: "Breaking Bad S03E07", about };
+    const message = { type: "setSource", rightsConfirmed: true, source };
+    // A party started again compares the two as text.
+    expect(JSON.stringify(ok(message))).toBe(JSON.stringify({ type: "setSource", source, rightsConfirmed: true }));
+    expect(ok({ ...message, source: { ...source, about: { type: "series" } } })).toBeNull();
+  });
+
+  it("takes subtitle files from each source", () => {
+    const share = { type: "shareSubtitle", language: "ar", release: "A", text: "1" };
+    for (const id of ["123", "s0123456789ab", "u0123456789ab"]) expect(ok({ ...share, id })).toMatchObject({ id });
+    expect(ok({ ...share, id: "x0123456789ab" })).toBeNull();
+  });
+
   it.each([
     "not json",
     "null",

@@ -3,17 +3,20 @@ import electronUpdater from "electron-updater";
 import { appendFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { APP_ORIGIN, DEEP_LINK_SCHEME, deepLinkPath, type AppSettings } from "@backrow/shared";
-import { handleAppRequest } from "./app-protocol.js";
+import { APP_ORIGIN, DEEP_LINK_SCHEME, MAX_URL_LENGTH, deepLinkPath, type AppSettings, type TitleRef } from "@backrow/shared";
+import { Addons } from "./addons.js";
+import { endsDownloads, handleAppRequest } from "./app-protocol.js";
 import { Converter } from "./convert.js";
 import { HttpError } from "./errors.js";
 import { findFfmpeg } from "./ffmpeg.js";
+import { LinkFiles } from "./link-files.js";
 import { LocalFiles, isId } from "./local-files.js";
 import { Loopback } from "./loopback.js";
 import { MediaFiles } from "./media-files.js";
 import { resolveServerOrigin } from "./server-origin.js";
 import { SessionStore } from "./sessions.js";
 import { DownloadStore } from "./store.js";
+import { SubtitleSearch } from "./subtitle-search.js";
 import { EmbeddedSubtitles, OpenSubtitles } from "./subtitles.js";
 import { TorrentEngine } from "./torrents.js";
 
@@ -97,9 +100,11 @@ async function main(): Promise<void> {
     process.env.BACKROW_DATA_DIR ? join(dataDir, "Movies") : join(app.getPath("videos"), "BackRow"),
   );
   const sessions = await SessionStore.open(dataDir);
-  const engine = new TorrentEngine(store, (name) => log(`Party for "${name}" ended; waiting for keep or delete`));
+  const addons = await Addons.open(dataDir);
+  const engine = new TorrentEngine(store, (name) => log(`Party for "${name}" ended; waiting for keep or delete`), log);
   const localFiles = await LocalFiles.open(dataDir);
-  const media = new MediaFiles(engine, localFiles, store);
+  const links = new LinkFiles((hostname) => addons.isOwnServer(hostname));
+  const media = new MediaFiles(engine, localFiles, links, store);
   const loopback = new Loopback(media);
   await loopback.start();
   const ffmpeg = findFfmpeg(app.isPackaged ? process.resourcesPath : null);
@@ -108,9 +113,9 @@ async function main(): Promise<void> {
   const embedded = ffmpeg
     ? new EmbeddedSubtitles(ffmpeg, (h) => media.dir(h), (h, i) => media.isDownloaded(h, i))
     : null;
-  const openSubtitles = new OpenSubtitles(
-    openSubtitlesKey,
-    `BackRow v${app.getVersion()}`,
+  const subtitles = new SubtitleSearch(
+    addons,
+    new OpenSubtitles(openSubtitlesKey, `BackRow v${app.getVersion()}`),
     join(dataDir, "subtitles"),
     (h, i, start, length) => media.readBytes(h, i, start, length),
   );
@@ -128,6 +133,7 @@ async function main(): Promise<void> {
       inputUrl: (infoHash, index) => loopback.url(infoHash, index),
       rendererDir,
       serverOrigin,
+      image: (url) => addons.image(url),
     }),
   );
 
@@ -192,32 +198,31 @@ async function main(): Promise<void> {
     const info = await converter.probe(`${h}/${i}`, url);
     return embedded.read(h, i, fileIndex(stream), url, info.subtitles);
   });
-  handle("searchSubtitles", (fileName: unknown, file: unknown) => {
+  handle("searchSubtitles", (fileName: unknown, file: unknown, about: unknown) => {
     if (typeof fileName !== "string" || !fileName || fileName.length > 500) throw new HttpError(400, "Bad file name");
     let target: { infoHash: string; fileIndex: number } | null = null;
     if (file !== null) {
       const f = (typeof file === "object" ? file : {}) as Record<string, unknown>;
       target = { infoHash: hash(f.infoHash), fileIndex: fileIndex(f.fileIndex) };
     }
-    return openSubtitles.search(fileName, target);
+    return subtitles.search(fileName, target, titleRef(about));
   });
   handle("downloadSubtitle", (id: unknown) => {
     if (typeof id !== "string") throw new HttpError(400, "Bad subtitle id");
-    return openSubtitles.download(id);
+    return subtitles.download(id);
   });
   handle("addSubtitleFile", (bytes: unknown, fileName: unknown) => {
     if (!(bytes instanceof Uint8Array)) throw new HttpError(400, "Send the file's bytes");
     if (typeof fileName !== "string" || fileName.length > 500) throw new HttpError(400, "Bad file name");
-    return openSubtitles.add(bytes, fileName);
+    return subtitles.add(bytes, fileName);
   });
   handle("downloads", () => [...store.downloads]);
   handle("decide", async (infoHash: unknown, keep: unknown) => {
     const h = hash(infoHash);
     if (typeof keep !== "boolean") throw new HttpError(400, "Say keep or delete");
     if (await engine.isActive(h)) throw new HttpError(409, "That download is still in use");
-    const problem = await store.decide(h, keep);
-    if (problem) log(problem);
-    return { downloads: [...store.downloads], problem };
+    await store.decide(h, keep);
+    return [...store.downloads];
   });
   handle("pauseDownloads", (paused: unknown) => {
     if (typeof paused !== "boolean") throw new HttpError(400, "Say pause or resume");
@@ -235,8 +240,9 @@ async function main(): Promise<void> {
   });
   handle("reveal", (infoHash: unknown) => {
     const h = hash(infoHash);
-    if (!store.downloads.some((d) => d.infoHash === h)) throw new HttpError(404, "No such download");
-    void shell.openPath(store.downloadDir(h));
+    const dir = store.downloadDir(h);
+    if (!dir) throw new HttpError(404, "No such download");
+    void shell.openPath(dir);
   });
   handle("settings", () => store.settings);
   handle("updateSettings", async (patch: unknown) => {
@@ -250,8 +256,37 @@ async function main(): Promise<void> {
   handle("saveSession", (session: unknown) => sessions.save(session));
   handle("removeSession", (code: unknown) => sessions.remove(String(code)));
 
+  handle("addons", () => addons.list());
+  handle("addAddon", (link: unknown) => addons.add(shortText(link, 4096)));
+  handle("removeAddon", (id: unknown) => addons.remove(shortText(id)));
+  handle("setAddonEnabled", (id: unknown, enabled: unknown) => {
+    if (typeof enabled !== "boolean") throw new HttpError(400, "Say on or off");
+    return addons.setEnabled(shortText(id), enabled);
+  });
+  handle("catalogs", () => addons.catalogs());
+  handle("catalogPage", (addonId: unknown, type: unknown, id: unknown, skip: unknown, genre: unknown) =>
+    addons.catalogPage(shortText(addonId), shortText(type), shortText(id), fileIndex(skip), genre === null ? null : shortText(genre)),
+  );
+  handle("searchTitles", (query: unknown) => addons.search(shortText(query)));
+  handle("streamAddons", (type: unknown, id: unknown) => addons.streamAddons(shortText(type), shortText(id)));
+  handle("titleStreams", (addonId: unknown, type: unknown, id: unknown) =>
+    addons.streams(shortText(addonId), shortText(type), shortText(id)),
+  );
+  handle("openLink", (url: unknown) => links.open(shortText(url, MAX_URL_LENGTH)));
+  handle("titleDetails", (type: unknown, id: unknown) => addons.details(shortText(type), shortText(id)));
+
   window = createWindow(deepLinkFrom(process.argv) ?? "/");
   window.on("closed", () => (window = null));
+  // Each screen is a page of its own, and one that's gone can't tidy up after itself.
+  let shown: string | null = null;
+  window.webContents.on("did-navigate", (_event, url) => {
+    const ends = endsDownloads(shown, url);
+    shown = url;
+    if (!ends) return;
+    converter?.stopAll();
+    embedded?.stopAll();
+    void engine.releaseAll().catch((e: Error) => log(e.message));
+  });
 
   const idleTimer = setInterval(() => void engine.releaseIdle().catch((e: Error) => log(e.message)), IDLE_CHECK_MS);
   const sweep = () =>
@@ -352,8 +387,20 @@ function localId(value: unknown): string {
   return value;
 }
 
+/** What the window says is playing; null when it doesn't know. */
+function titleRef(value: unknown): TitleRef | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { type, id } = value as Record<string, unknown>;
+  return { type: shortText(type), id: shortText(id) };
+}
+
 function fileIndex(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0) throw new HttpError(400, "Bad file number");
+  return value;
+}
+
+function shortText(value: unknown, max = 500): string {
+  if (typeof value !== "string" || value.length > max) throw new HttpError(400, "That's too long");
   return value;
 }
 
