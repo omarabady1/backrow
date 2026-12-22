@@ -131,21 +131,29 @@ export class Addons {
   /** Every list the addons in use offer. failed names the ones that couldn't be reached. */
   async catalogs(): Promise<{ rows: CatalogRow[]; failed: string[] }> {
     const { addons, failed } = await this.inUse();
-    const rows = addons.flatMap(({ id, manifest }) =>
+    const rows = addons.flatMap(({ id, url, manifest }) =>
       manifest.catalogs
         .filter((c) => c.browsable)
-        .map((c) => ({ addonId: id, addonName: manifest.name, type: c.type, id: c.id, name: c.name })),
+        .map((c) => ({
+          addonId: id,
+          addonName: manifest.name,
+          type: c.type,
+          id: c.id,
+          name: c.name,
+          // Cinemeta answers for anime too, though it doesn't list it.
+          genres: url === CINEMETA_URL && c.genres.length > 0 ? [...c.genres, "Anime"] : c.genres,
+        })),
     );
     return { rows, failed };
   }
 
-  /** One list's titles from number skip on. */
-  async catalogPage(addonId: string, type: string, catalogId: string, skip: number): Promise<CatalogPage> {
+  /** One list's titles from number skip on, of one genre or of any. */
+  async catalogPage(addonId: string, type: string, catalogId: string, skip: number, genre: string | null = null): Promise<CatalogPage> {
     const { url } = this.find(addonId);
     const catalog = (await this.manifest(url)).catalogs.find((c) => c.type === type && c.id === catalogId && c.browsable);
     if (!catalog) throw new HttpError(404, "That addon no longer has this list");
     if (skip > 0 && !catalog.canSkip) return { titles: [], next: null };
-    const extra = { ...catalog.required, ...(skip > 0 && { skip: String(skip) }) };
+    const extra = { ...catalog.required, ...(genre && { genre }), ...(skip > 0 && { skip: String(skip) }) };
     const answer = await this.json(url, resourceUrl(url, "catalog", type, catalogId, extra), FRESH.catalog);
     // Counted as the addon sent them: it doesn't know which ones BackRow left out.
     const sent = countCards(answer);

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { imageUrl, type AddonInfo } from "@backrow/shared";
 import { useBackButton } from "./backButton";
 import { api } from "./desktop";
+import { useScrollLock } from "./scrollLock";
 import { message } from "./subtitles";
 import { Icon } from "./ui";
 
@@ -14,6 +15,7 @@ export function AddonsSheet({ onChange, onClose }: { onChange: () => void; onClo
   const [error, setError] = useState<string | null>(null);
   useEffect(() => dialog.current?.showModal(), []);
   useBackButton(onClose);
+  useScrollLock();
   useEffect(() => {
     api()
       .addons()

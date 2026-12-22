@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { imageUrl, type Episode, type PlaybackSource, type TitleCard, type TitleDetails } from "@backrow/shared";
 import { useBackButton } from "./backButton";
 import { TitleName } from "./BrowsePage";
+import { episodeToPlay, lastEpisode } from "./catalog";
 import { api } from "./desktop";
+import { useScrollLock } from "./scrollLock";
 import { SourceSheet, type Watch } from "./SourceSheet";
 import { movieKey, saveCopy } from "./ownCopies";
 import { startAgain } from "./sessions";
@@ -16,6 +18,7 @@ export function TitlePage({ card, onClose }: { card: TitleCard; onClose: () => v
   const [error, setError] = useState<string | null>(null);
   useEffect(() => dialog.current?.showModal(), []);
   useBackButton(onClose);
+  useScrollLock();
   useEffect(() => {
     let live = true;
     api()
@@ -38,6 +41,9 @@ export function TitlePage({ card, onClose }: { card: TitleCard; onClose: () => v
     description: details?.description ?? card.description,
   };
   const [watch, setWatch] = useState<Watch | null>(null);
+  const next = useMemo(() => episodeToPlay(details?.episodes ?? [], lastEpisode(card.id)), [details, card]);
+  const playEpisode = (e: Episode) =>
+    setWatch({ type: card.type, id: e.id, title: `${card.name} ${episodeCode(e)}`, showId: card.id });
   const facts = [shown.year, details?.runtime, details?.imdbRating && `IMDb ${details.imdbRating}`].filter(Boolean);
 
   return (
@@ -70,8 +76,11 @@ export function TitlePage({ card, onClose }: { card: TitleCard; onClose: () => v
           </p>
         )}
         <StartParty
-          isShow={Boolean(details?.episodes.length)}
-          onPlay={details && !details.episodes.length ? () => setWatch({ type: card.type, id: card.id, title: withYear(shown) }) : null}
+          episode={next}
+          onPlay={
+            details &&
+            (() => (next ? playEpisode(next) : setWatch({ type: card.type, id: card.id, title: withYear(shown) })))
+          }
         />
         {details && (details.directors.length > 0 || details.cast.length > 0) && (
           <dl className="title-people">
@@ -92,7 +101,8 @@ export function TitlePage({ card, onClose }: { card: TitleCard; onClose: () => v
         {details && details.episodes.length > 0 && (
           <Episodes
             episodes={details.episodes}
-            onPlay={(e) => setWatch({ type: card.type, id: e.id, title: `${card.name} ${episodeCode(e)}` })}
+            first={next?.season}
+            onPlay={playEpisode}
           />
         )}
         {details && <p className="title-source">Details from {details.addonName}</p>}
@@ -102,14 +112,14 @@ export function TitlePage({ card, onClose }: { card: TitleCard; onClose: () => v
   );
 }
 
-/** Picks a file on this PC and opens a room with it; friends then pick their own copies. */
 /** "Charade (1963)": also what subtitle search looks for. */
 const withYear = (card: TitleCard) => (card.year ? `${card.name} (${card.year.slice(0, 4)})` : card.name);
 
 /** "S01E02", the way subtitle search knows episodes. */
 const episodeCode = (e: Episode) => `S${String(e.season).padStart(2, "0")}E${String(e.episode).padStart(2, "0")}`;
 
-function StartParty({ isShow, onPlay }: { isShow: boolean; onPlay: (() => void) | null }) {
+/** Plays the title from an addon, or picks a file on this PC and opens a room with it; friends then pick their own copies. */
+function StartParty({ episode, onPlay }: { episode: Episode | null; onPlay: (() => void) | null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const start = async () => {
@@ -140,7 +150,7 @@ function StartParty({ isShow, onPlay }: { isShow: boolean; onPlay: (() => void) 
       <div className="actions">
         {onPlay && (
           <button className="btn btn-pri btn-lg" disabled={busy} onClick={onPlay}>
-            Play
+            {episode ? `Play S${episode.season} E${episode.episode}` : "Play"}
           </button>
         )}
         <button className={`btn btn-lg ${onPlay ? "btn-out" : "btn-pri"}`} disabled={busy} onClick={() => void start()}>
@@ -148,7 +158,7 @@ function StartParty({ isShow, onPlay }: { isShow: boolean; onPlay: (() => void) 
         </button>
       </div>
       <p>
-        {isShow ? "Press Play on an episode, or pick one on your PC." : "Play it from an addon, or pick it on your PC."} It opens in
+        {episode ? "Play an episode from an addon, or pick one on your PC." : "Play it from an addon, or pick it on your PC."} It opens in
         a room of your own. Watch alone, or send friends the invite link at any point.
       </p>
       {error && (
@@ -160,13 +170,14 @@ function StartParty({ isShow, onPlay }: { isShow: boolean; onPlay: (() => void) 
   );
 }
 
-function Episodes({ episodes, onPlay }: { episodes: Episode[]; onPlay: (episode: Episode) => void }) {
+/** The episodes, a season at a time, beginning with the season the Play button is at. */
+function Episodes({ episodes, first, onPlay }: { episodes: Episode[]; first?: number; onPlay: (episode: Episode) => void }) {
   const seasons = useMemo(() => {
     const all = [...new Set(episodes.map((e) => e.season))];
     // Season 0 is the specials; they go last.
     return [...all.filter((s) => s > 0), ...all.filter((s) => s === 0)];
   }, [episodes]);
-  const [season, setSeason] = useState(seasons[0]!);
+  const [season, setSeason] = useState(first ?? seasons[0]!);
   return (
     <section className="episodes" aria-labelledby="episodes-title">
       <div className="episodes-head">

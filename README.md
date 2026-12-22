@@ -41,7 +41,7 @@ open to other programs). The window reaches the app only through `window.backrow
   hardware H.264 encoder re-encodes it). A seek outside what's loaded restarts FFmpeg there.
   FFmpeg reads the torrent through a loopback server on a random port with a random token.
 - **Keep or delete.** When a party ends, each person keeps or deletes their copy (closing screen,
-  or Downloads on the home screen). Unanswered downloads are deleted after 7 days unless "Always
+  or under Downloads and settings). Unanswered downloads are deleted after 7 days unless "Always
   keep" is on. Data lives in `%APPDATA%\BackRow`.
 - **Subtitles** are each person's own, drawn by the player over the picture (size and timing
   offset adjustable). Text tracks inside a torrent file are read by one FFmpeg pass into
@@ -49,7 +49,7 @@ open to other programs). The window reaches the app only through `window.backrow
   to the OpenSubtitles API from the main process; its key comes from `desktop/.env`
   (`BACKROW_OPENSUBTITLES_KEY`, see `.env.example`) and is built into the app. Without a login each
   person gets 5 downloads a day; downloads are kept in `%APPDATA%\BackRow\subtitles`.
-- **Browsing.** `/browse` shows lists, search and title pages from addons that speak the
+- **Browsing.** The app opens on lists, search and title pages from addons that speak the
   [Stremio addon protocol](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/protocol.md).
   Cinemeta comes with the app; others are added by link. The main process does all the talking
   (`addons.ts`), only over https to public hosts unless the addon you added is itself on your own

@@ -263,8 +263,8 @@ async function main(): Promise<void> {
     return addons.setEnabled(shortText(id), enabled);
   });
   handle("catalogs", () => addons.catalogs());
-  handle("catalogPage", (addonId: unknown, type: unknown, id: unknown, skip: unknown) =>
-    addons.catalogPage(shortText(addonId), shortText(type), shortText(id), fileIndex(skip)),
+  handle("catalogPage", (addonId: unknown, type: unknown, id: unknown, skip: unknown, genre: unknown) =>
+    addons.catalogPage(shortText(addonId), shortText(type), shortText(id), fileIndex(skip), genre === null ? null : shortText(genre)),
   );
   handle("searchTitles", (query: unknown) => addons.search(shortText(query)));
   handle("streamAddons", (type: unknown, id: unknown) => addons.streamAddons(shortText(type), shortText(id)));

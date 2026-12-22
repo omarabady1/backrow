@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { PlaybackSource, StreamAddon, TitleStream, TitleStreams } from "@backrow/shared";
 import { useBackButton } from "./backButton";
+import { saveLastEpisode } from "./catalog";
 import { api } from "./desktop";
+import { useScrollLock } from "./scrollLock";
 import { startAgain } from "./sessions";
 import { message } from "./subtitles";
 import { chooseFile } from "./torrentFiles";
@@ -12,6 +14,8 @@ export interface Watch {
   type: string;
   id: string;
   title: string;
+  /** The show an episode belongs to. */
+  showId?: string;
 }
 
 type Answer = TitleStreams | { error: string };
@@ -28,6 +32,7 @@ export function SourceSheet({ watch, onClose }: { watch: Watch; onClose: () => v
   const open = useRef(true);
   useEffect(() => dialog.current?.showModal(), []);
   useBackButton(onClose);
+  useScrollLock();
 
   useEffect(() => {
     let live = true;
@@ -62,6 +67,7 @@ export function SourceSheet({ watch, onClose }: { watch: Watch; onClose: () => v
       const source = await roomSource(stream, watch.title);
       // Closed while a torrent's file list was on its way: let it go again.
       if (!open.current) return void (source.kind === "torrent" && api().release(source.infoHash).catch(() => undefined));
+      if (watch.showId) saveLastEpisode(watch.showId, watch.id);
       await startAgain({ source, positionSec: 0 });
     } catch (e) {
       setError(message(e));

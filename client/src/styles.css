@@ -366,8 +366,8 @@ dialog.sheet .helper-steps { margin-top: 16px; }
 .recap li { display: grid; gap: 2px; }
 .recap b { font-size: 24px; line-height: 30px; font-weight: 600; }
 .recap span { color: var(--faint); font-size: 13px; }
-.panel .settings { display: grid; gap: 20px; max-width: 440px; padding-top: 22px; box-shadow: inset 0 1px 0 var(--active); } /* taste-skill-ignore: app control outline or a floating dialog */
-.panel .settings .field { gap: 8px; }
+.settings { padding-top: 30px; box-shadow: inset 0 1px 0 var(--active); } /* taste-skill-ignore: app control outline or a floating dialog */
+.settings .field { gap: 8px; }
 .subs-look { display: grid; gap: 12px; }
 .subs-look p { color: var(--muted); }
 .subs-look .subs-setting { color: var(--muted); }
@@ -385,7 +385,7 @@ dialog.leave-sheet { width: min(440px, calc(100% - 32px)); display: none; gap: 1
 dialog.leave-sheet[open] { display: grid; }
 .leave-sheet .lede { color: var(--muted); }
 .leave-sheet .actions { display: flex; gap: 10px; margin-top: 4px; }
-.panel .sessions { display: grid; gap: 10px; max-width: 440px; }
+.sessions { display: grid; gap: 10px; }
 .sessions h2 { font-size: var(--fs-section); font-weight: 600; }
 .sessions ul { list-style: none; padding: 0; display: grid; gap: 6px; }
 .sessions li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 10px 6px 10px 14px; border-radius: var(--radius-inner); background: var(--raised); }
@@ -405,7 +405,11 @@ dialog.leave-sheet[open] { display: grid; }
 /* ---------- browse: rows of posters from the addons, search, and a title over it all ---------- */
 .browse { padding-bottom: 48px; }
 .browse-bar { position: sticky; top: 0; z-index: 3; background: linear-gradient(to bottom, rgba(0, 0, 0, 0.88), rgba(0, 0, 0, 0.62) 60%, transparent); height: 72px; }
-.browse-search { position: relative; width: min(440px, 100%); margin: 0 auto; display: flex; align-items: center; }
+.browse-nav { display: flex; gap: 2px; }
+.browse-nav button { height: 36px; padding: 0 12px; border-radius: 999px; color: var(--muted); font-weight: 500; transition: color 0.15s, background 0.15s; }
+.browse-nav button:hover { color: var(--text); }
+.browse-nav [aria-current], .browse-bar .icon-btn[aria-current] { color: var(--text); background: rgba(255, 255, 255, 0.14); }
+.browse-search { position: relative; flex: 0 1 380px; min-width: 120px; margin: 0 auto; display: flex; align-items: center; }
 .browse-search > svg { position: absolute; left: 15px; color: var(--faint); pointer-events: none; }
 .browse-search .input { height: 40px; padding: 0 44px; }
 .browse-search .icon-btn { position: absolute; right: 2px; }
@@ -413,6 +417,17 @@ dialog.leave-sheet[open] { display: grid; }
 .browse-note { display: grid; justify-items: center; gap: 14px; padding: 64px var(--pad); color: var(--muted); text-align: center; }
 .browse-note.alert { color: var(--negative); }
 .browse-note.fine { padding: 24px var(--pad); color: var(--faint); font-size: 13px; }
+
+.library { width: min(680px, 100%); margin: 0 auto; padding: 24px var(--pad) 0; display: grid; gap: 34px; }
+.library > section { display: grid; gap: 20px; }
+.library h1 { font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.01em; }
+.library .lede { color: var(--muted); max-width: 62ch; }
+.library h1 + .lede { margin-top: -12px; }
+.library .lede.fine { margin-top: 0; }
+.library .lede a { color: inherit; text-underline-offset: 3px; }
+.library .keep { max-width: none; background: var(--surface); }
+.library .keep .lede { margin-top: 0; }
+.library .actions { display: flex; flex-wrap: wrap; gap: 10px; }
 
 .featured { position: relative; height: min(56vh, 520px); margin-top: -72px; display: flex; align-items: flex-end; isolation: isolate; overflow: hidden; }
 .backdrop { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; object-position: center 20%; -webkit-mask-image: linear-gradient(to bottom, #000 35%, transparent); mask-image: linear-gradient(to bottom, #000 35%, transparent); opacity: 0.75; animation: appear 0.5s var(--ease); }
@@ -480,6 +495,10 @@ dialog.title-page .backdrop { position: absolute; height: min(62vh, 600px); z-in
 .source-sheet .lede { padding-right: 24px; }
 .sources .note { color: var(--muted); font-size: 13px; }
 
+.party-sheet { max-height: calc(100vh - 48px); overflow-y: auto; }
+.party-sheet .sessions h2 { font-size: var(--fs-body); font-weight: 500; }
+.party-sheet .alert { margin-top: 12px; }
+
 .addon-list { list-style: none; padding: 0; display: grid; gap: 18px; }
 .addon-list li { display: flex; align-items: flex-start; gap: 12px; }
 .addon-logo { flex: none; width: 40px; height: 40px; border-radius: 10px; overflow: hidden; display: grid; place-items: center; background: var(--raised); color: var(--muted); font-weight: 600; }
@@ -492,8 +511,12 @@ dialog.title-page .backdrop { position: absolute; height: min(62vh, 600px); z-in
 .addon-list .btn-text { height: 24px; font-size: 13px; }
 .addon-list .switch { margin-top: 2px; }
 
-@media (max-width: 640px) {
+@media (max-width: 900px) {
   .browse-bar .mark-name { display: none; }
+  .browse-nav button { padding: 0 9px; }
+  .browse-search { min-width: 100px; }
+}
+@media (max-width: 640px) {
   .poster-strip > li { flex-basis: 124px; }
   .poster-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
   .title-body { padding-left: var(--pad); }

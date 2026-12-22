@@ -12,6 +12,7 @@ export interface ManifestCatalog {
   canSkip: boolean;
   /** What must be asked for with this list, with the value BackRow uses: "New" needs a year, say. */
   required: Record<string, string>;
+  genres: string[];
   /** It needs something BackRow can't fill in (a search, or ids of shows), so it isn't a row. */
   browsable: boolean;
 }
@@ -143,6 +144,8 @@ function parseCatalog(c: unknown): ManifestCatalog | null {
     canSearch: supported.has("search") && [...needed].every((n) => n === "search"),
     canSkip: supported.has("skip"),
     required,
+    // "New" lists use the genre for years, and some lists start theirs with "None" or "All".
+    genres: names(extras.find((e) => e.name === "genre")?.options, 60).filter((g) => !/^(\d.*|none|all)$/i.test(g)),
     browsable,
   };
 }

@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MAX_SEARCH_LENGTH, imageUrl, type CatalogRow, type SearchResults, type TitleCard } from "@backrow/shared";
 import { AddonsSheet } from "./AddonsSheet";
 import { useBackButton } from "./backButton";
-import { kindName, rowTitle } from "./catalog";
+import { categoryRows, kindName, rowTitle, type Category } from "./catalog";
 import { api } from "./desktop";
+import { LibraryView } from "./LibraryView";
+import { PartySheet } from "./PartySheet";
 import { message } from "./subtitles";
 import { TitlePage } from "./TitlePage";
 import { Icon, Mark } from "./ui";
@@ -13,8 +15,15 @@ const SEARCH_WAIT_MS = 350;
 /** The big picture on top is one of this many titles from the first list. */
 const FEATURED_FROM = 10;
 
+const CATEGORIES: { id: Category; name: string; none: string }[] = [
+  { id: "home", name: "Home", none: "There's nothing to browse yet. Turn on Cinemeta or add another addon." },
+  { id: "movies", name: "Movies", none: "None of your addons has movie lists." },
+  { id: "shows", name: "Shows", none: "None of your addons has show lists." },
+  { id: "anime", name: "Anime", none: "None of your addons has anime lists." },
+];
+
 /**
- * Finding a movie or show: rows of posters from the installed addons, and search. A title opens
+ * The app's main screen. Finding a movie or show: rows of posters from the installed addons, and search. A title opens
  * over this page, so closing it comes back to the same spot.
  */
 export function BrowsePage() {
@@ -22,6 +31,8 @@ export function BrowsePage() {
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<TitleCard | null>(null);
   const [managing, setManaging] = useState(false);
+  const [joining, setJoining] = useState(false);
+  const [view, setView] = useState<Category | "library">("home");
   const [input, setInput] = useState("");
   const { query, results, searchError } = useSearch(input);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -39,16 +50,33 @@ export function BrowsePage() {
   }, []);
   useEffect(load, [load]);
 
-  // Back closes what's open first (the title and addon sheets handle their own), then the search.
-  useBackButton(() => (input ? setInput("") : location.assign("/")));
+  const show = (next: Category | "library") => {
+    setInput("");
+    setView(next);
+    window.scrollTo(0, 0);
+  };
 
-  const rows = lists?.rows ?? [];
+  // Back closes what's open first (titles and sheets handle their own), then the search, then goes to Home.
+  useBackButton(() => {
+    if (input) setInput("");
+    else if (view !== "home") show("home");
+  });
+
+  const category = view === "library" ? null : CATEGORIES.find((c) => c.id === view)!;
+  const rows = useMemo(() => (view === "library" ? [] : categoryRows(lists?.rows ?? [], view)), [lists, view]);
   const severalAddons = new Set(rows.map((r) => r.addonId)).size > 1;
 
   return (
     <div className="browse">
       <header className="bar browse-bar">
         <Mark />
+        <nav className="browse-nav" aria-label="Browse">
+          {CATEGORIES.map(({ id, name }) => (
+            <button key={id} aria-current={view === id && !input.trim() ? "page" : undefined} onClick={() => show(id)}>
+              {name}
+            </button>
+          ))}
+        </nav>
         <div className="browse-search" role="search">
           {Icon.search}
           <input
@@ -76,8 +104,20 @@ export function BrowsePage() {
           )}
         </div>
         <div className="end">
+          <button className="btn btn-pri" onClick={() => setJoining(true)}>
+            Join party
+          </button>
           <button className="btn btn-out" onClick={() => setManaging(true)}>
             Addons
+          </button>
+          <button
+            className="icon-btn"
+            aria-label="Downloads and settings"
+            title="Downloads and settings"
+            aria-current={view === "library" ? "page" : undefined}
+            onClick={() => show("library")}
+          >
+            {Icon.settings}
           </button>
         </div>
       </header>
@@ -85,6 +125,8 @@ export function BrowsePage() {
       <main>
         {input.trim() ? (
           <SearchView query={query} results={results} error={searchError} onOpen={setOpen} />
+        ) : !category ? (
+          <LibraryView />
         ) : (
           <>
             {rows[0] && <Featured key={rowKey(rows[0])} row={rows[0]} onOpen={setOpen} />}
@@ -101,7 +143,7 @@ export function BrowsePage() {
             )}
             {lists && rows.length === 0 && lists.failed.length === 0 && (
               <div className="browse-note">
-                <p>There's nothing to browse yet. Turn on Cinemeta or add another addon.</p>
+                <p>{category.none}</p>
                 <button className="btn btn-pri" onClick={() => setManaging(true)}>
                   Open addons
                 </button>
@@ -121,11 +163,12 @@ export function BrowsePage() {
 
       {open && <TitlePage key={`${open.type}|${open.id}`} card={open} onClose={() => setOpen(null)} />}
       {managing && <AddonsSheet onChange={load} onClose={() => setManaging(false)} />}
+      {joining && <PartySheet onClose={() => setJoining(false)} />}
     </div>
   );
 }
 
-const rowKey = (row: CatalogRow) => `${row.addonId}|${row.type}|${row.id}`;
+const rowKey = (row: CatalogRow) => `${row.addonId}|${row.type}|${row.id}|${row.genre ?? ""}`;
 
 function useSearch(input: string): { query: string; results: SearchResults | null; searchError: string | null } {
   const [found, setFound] = useState<{ query: string; results: SearchResults | null; error: string | null }>({

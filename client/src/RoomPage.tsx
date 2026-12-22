@@ -88,7 +88,7 @@ export function RoomPage({ code, tokenFromLink }: { code: string; tokenFromLink:
         </div>
         <div className="actions">
           <a className="btn btn-out btn-lg" href="/">
-            Back to home
+            Back to browsing
           </a>
         </div>
       </Lobby>
@@ -492,7 +492,7 @@ function Room({
   return (
     <>
       <header className="bar">
-        <Mark onClick={() => leaveSheet.current?.showModal()} />
+        <Mark />
         <div className="crumb">
           <span className="slash" aria-hidden="true">
             /
@@ -1369,7 +1369,7 @@ function KeepOrDelete({ infoHash, name, size }: { infoHash: string; name: string
     try {
       await backrow!.release(infoHash).catch(() => undefined);
       await backrow!.decide(infoHash, keep);
-      setDone(keep ? "Kept. You'll find it under Downloads on the home screen." : "Deleted from this PC.");
+      setDone(keep ? "Kept. You'll find it under Downloads and settings." : "Deleted from this PC.");
     } catch (e) {
       setDone(e instanceof Error ? e.message : String(e));
     }

@@ -84,6 +84,18 @@ describe("Addons", () => {
     expect(await addons.catalogPage(rows[0]!.addonId, "movie", "top", 2)).toEqual({ titles: [], next: null });
   });
 
+  it("narrows a list to one genre", async () => {
+    const top = { type: "movie", id: "top", name: "Popular", extra: [{ name: "genre", options: ["None", "Drama"] }, { name: "skip" }] };
+    const year = { type: "movie", id: "year", name: "New", extra: [{ name: "genre", options: ["2026", "2025"], isRequired: true }] };
+    web[CINEMETA_URL] = { ...CINEMETA, catalogs: [top, year] };
+    web["https://v3-cinemeta.strem.io/catalog/movie/top/genre=Drama&skip=1.json"] = { metas: [film("tt2", "Two", "2002")] };
+    const addons = await open();
+    const { rows } = await addons.catalogs();
+    expect(rows.map((r) => r.genres)).toEqual([["Drama", "Anime"], []]);
+    const page = await addons.catalogPage(rows[0]!.addonId, "movie", "top", 1, "Drama");
+    expect(page).toMatchObject({ titles: [{ name: "Two" }], next: 2 });
+  });
+
   it("answers again from disk, also when the addon is down", async () => {
     await (await open()).catalogs();
     const before = asked.length;

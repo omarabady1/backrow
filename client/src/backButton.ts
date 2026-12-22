@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 
 // The mouse's back button (and Alt+Left, or a keyboard's Back key) means "step back" on the
 // screen that's open: in a room it closes what's open and then asks before leaving; elsewhere it
-// goes home. Forward does nothing. The app keeps no browser history at all (see desktop main.ts),
+// goes to browsing. Forward does nothing. The app keeps no browser history at all (see desktop main.ts),
 // so the browser's own back and forward can never drop someone out of a room, or back into one.
 
 type Handler = () => void;

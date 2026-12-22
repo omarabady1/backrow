@@ -278,7 +278,7 @@ export interface BackRowApi {
   /** The lists to browse; failed names addons that couldn't be reached. */
   catalogs(): Promise<{ rows: CatalogRow[]; failed: string[] }>;
   /** One list's titles, from number skip on. */
-  catalogPage(row: Pick<CatalogRow, "addonId" | "type" | "id">, skip: number): Promise<CatalogPage>;
+  catalogPage(row: Pick<CatalogRow, "addonId" | "type" | "id" | "genre">, skip: number): Promise<CatalogPage>;
   searchTitles(query: string): Promise<SearchResults>;
   titleDetails(type: string, id: string): Promise<TitleDetails>;
   /** The addons that may have video for a movie or episode. */

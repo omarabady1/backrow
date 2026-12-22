@@ -2,21 +2,9 @@ import type { ReactNode } from "react";
 import { lobbyStill } from "./stills";
 
 /** The BackRow mark: the screen in red, a front row in grey, and the back row lit. */
-/** The logo, which goes home; onClick takes its place where leaving needs asking first. */
-export function Mark({ onClick }: { onClick?: () => void } = {}) {
+export function Mark() {
   return (
-    <a
-      className="mark"
-      href="/"
-      aria-label="BackRow, home"
-      onClick={
-        onClick &&
-        ((e) => {
-          e.preventDefault();
-          onClick();
-        })
-      }
-    >
+    <span className="mark">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <rect x="2" y="2" width="20" height="7" rx="2" fill="var(--accent)" />
         <rect x="3" y="12" width="5" height="4" rx="1.5" fill="#555" />
@@ -27,7 +15,7 @@ export function Mark({ onClick }: { onClick?: () => void } = {}) {
         <rect x="16" y="18" width="5" height="4" rx="1.5" fill="#fff" />
       </svg>
       <span className="mark-name">BackRow</span>
-    </a>
+    </span>
   );
 }
 
@@ -151,6 +139,13 @@ export const Icon = {
   check: (
     <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M5 12.5l4.5 4.5L19 7.5" />
+    </svg>
+  ),
+  settings: (
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
+      <circle cx="16" cy="7" r="2.5" />
+      <circle cx="8" cy="17" r="2.5" />
     </svg>
   ),
   search: (

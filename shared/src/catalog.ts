@@ -31,6 +31,10 @@ export interface CatalogRow {
   type: string;
   id: string;
   name: string;
+  /** Genres the list can be narrowed to, such as Comedy. */
+  genres: string[];
+  /** Set on a list narrowed to one of them. */
+  genre?: string;
 }
 
 /** A movie or show in a list. */
