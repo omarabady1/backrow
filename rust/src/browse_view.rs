@@ -302,10 +302,16 @@ fn backdrop(browse: &Browse, address: Option<&str>, width: f32, height: f32) -> 
         .absolute(0.0, 0.0)
         .size(width, height)
         .clip_y()
-        .mask_fade_y(0.0, 0.65)
         .child(
             picture(browse, address, Size::Backdrop, el)
                 .surface_anchor(Align::Center, Align::Start),
+        )
+        // Not a mask: Rune leaves those out on a PC without a graphics card.
+        .child(
+            el().key("fade")
+                .absolute(0.0, height * 0.35)
+                .size(width, height * 0.65)
+                .gradient(ink::clear(), Color::srgb(0x000000)),
         )
 }
 
