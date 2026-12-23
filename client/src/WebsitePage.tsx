@@ -3,6 +3,7 @@ import "@fontsource-variable/schibsted-grotesk/wght.css";
 import "./website.css";
 import { memo, useState, type FormEvent } from "react";
 import { DOWNLOAD_URL } from "@backrow/shared";
+import { barcode } from "./barcode";
 import { INVITE_CODE_LENGTH, appLink, findParty, groupDigits, inviteDigits, type InviteLookup } from "./inviteCode";
 import { FIRST_SECOND, Film } from "./websiteFilm";
 import { HOMES, SEATS, type Home } from "./websitePeople";
@@ -209,11 +210,22 @@ const PROBLEMS = {
   offline: "BackRow couldn’t look that code up. Check your internet and try again.",
 };
 
-/** The ticket: type the code a friend sent, and the party opens in the app. */
+/** What's printed on the ticket. */
+const TICKET_DETAILS = [
+  ["Screen", "Yours"],
+  ["Row", "Back"],
+  ["Seat", "Comfiest"],
+  ["Price", "Free"],
+] as const;
+
+/** The ticket: type the code a friend sent, and the party opens in the app. Its number and barcode are that code. */
 function CodeTicket() {
   const [digits, setDigits] = useState("");
   const [looking, setLooking] = useState(false);
   const [answer, setAnswer] = useState<InviteLookup | "short" | null>(null);
+
+  const padded = digits.padEnd(INVITE_CODE_LENGTH, "0");
+  const number = groupDigits(padded);
 
   const join = async (event: FormEvent) => {
     event.preventDefault();
@@ -229,8 +241,28 @@ function CodeTicket() {
   return (
     <section id="code" className="site-ticket" aria-labelledby="ticket-title">
       <div>
-        <div>
-          <h2 id="ticket-title">Someone sent you a code?</h2>
+        <div className="site-ticket-main">
+          <p className="site-ticket-edge" aria-hidden="true">
+            Admit one
+          </p>
+          <div>
+            <p className="site-ticket-top" aria-hidden="true">
+              <span>
+                <Mark screen="#c81e27" back="#7d0f17" front="#2a070b" />
+                BackRow
+              </span>
+              <span className="site-ticket-number">No. {number}</span>
+            </p>
+            <h2 id="ticket-title">Someone sent you a code?</h2>
+            <dl aria-hidden="true">
+              {TICKET_DETAILS.map(([name, value]) => (
+                <div key={name}>
+                  <dt>{name}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
         </div>
         <form onSubmit={(event) => void join(event)}>
           <div>
@@ -266,9 +298,21 @@ function CodeTicket() {
               PROBLEMS[answer.problem]
             )}
           </p>
+          <Barcode digits={padded} />
         </form>
       </div>
     </section>
+  );
+}
+
+function Barcode({ digits }: { digits: string }) {
+  const { bars, width } = barcode(digits);
+  return (
+    <svg className="site-barcode" viewBox={`0 0 ${width} 10`} preserveAspectRatio="none" aria-hidden="true">
+      {bars.map((bar) => (
+        <rect key={bar.x} x={bar.x} width={bar.width} height="10" fill="#2a070b" />
+      ))}
+    </svg>
   );
 }
 
@@ -297,16 +341,16 @@ const SeatRow = memo(function SeatRow() {
   );
 });
 
-/** The BackRow mark in the website's colours: a screen and two rows of seats. */
-function Mark() {
+/** The BackRow mark, a screen and two rows of seats, in the website's colours. */
+function Mark({ screen = "#fff", back = "#f3a5a0", front = "#fff" }) {
   return (
     <svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="2" y="2" width="20" height="7" rx="2" fill="#fff" />
+      <rect x="2" y="2" width="20" height="7" rx="2" fill={screen} />
       {[3, 9.5, 16].map((x) => (
-        <rect key={x} x={x} y="12" width="5" height="4" rx="1.5" fill="#f3a5a0" />
+        <rect key={x} x={x} y="12" width="5" height="4" rx="1.5" fill={back} />
       ))}
       {[3, 9.5, 16].map((x) => (
-        <rect key={x} x={x} y="18" width="5" height="4" rx="1.5" fill="#fff" />
+        <rect key={x} x={x} y="18" width="5" height="4" rx="1.5" fill={front} />
       ))}
     </svg>
   );

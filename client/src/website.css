@@ -79,24 +79,60 @@ html, body { background: #c81e27; }
 .site-remote > div { min-width: 0; }
 .site-status { margin-bottom: 8px; font-size: clamp(30px, 3.6vw, 56px); line-height: 1.06; }
 
-/* The ticket: two stubs that meet at the tear. */
+/* The ticket: a main part and the stub you'd tear off, with punched ends and a notch at each end
+   of the tear. The holes are cut out of the paper, so the red shows through them. */
 .site-ticket { padding: clamp(44px, 4vw, 64px) var(--side); }
 .site-ticket > div {
-  display: flex; flex-wrap: wrap; max-width: 1000px; margin: 0 auto;
-  transform: rotate(-1deg); filter: drop-shadow(0 14px 0 rgb(80 6 12 / 0.35)); color: var(--ink);
+  --notch: 16px;
+  display: flex; max-width: 1080px; margin: 0 auto;
+  transform: rotate(-1deg); filter: drop-shadow(0 12px 0 rgb(80 6 12 / 0.35)); color: var(--ink);
 }
-.site-ticket > div > * { flex: 1 1 340px; min-width: 0; padding: clamp(24px, 2.4vw, 34px); border-radius: 18px; background: var(--pink); }
-.site-ticket > div > :first-child { flex-grow: 1.3; }
-.site-ticket h2 { font-size: clamp(38px, 3.6vw, 52px); line-height: 1.04; }
-.site-ticket form > div { display: flex; flex-wrap: wrap; gap: 12px; }
+.site-ticket-main, .site-ticket form { min-width: 0; background: var(--pink); mask-composite: intersect; }
+.site-ticket-main {
+  flex: 1.45 1 0; display: flex; gap: clamp(18px, 2vw, 28px); padding: 26px clamp(22px, 2.4vw, 34px) 26px 26px;
+  mask-image:
+    radial-gradient(circle at 0 50%, transparent 6px, #000 6.5px),
+    radial-gradient(circle at 100% 0, transparent var(--notch), #000 calc(var(--notch) + 0.5px)),
+    radial-gradient(circle at 100% 100%, transparent var(--notch), #000 calc(var(--notch) + 0.5px));
+  mask-size: 100% 22px, auto, auto; mask-repeat: round, no-repeat, no-repeat;
+}
+.site-ticket-main > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.site-ticket form {
+  position: relative; flex: 1 1 0; display: flex; flex-direction: column; padding: 26px 34px 26px clamp(22px, 2.4vw, 34px);
+  mask-image:
+    radial-gradient(circle at 100% 50%, transparent 6px, #000 6.5px),
+    radial-gradient(circle at 0 0, transparent var(--notch), #000 calc(var(--notch) + 0.5px)),
+    radial-gradient(circle at 0 100%, transparent var(--notch), #000 calc(var(--notch) + 0.5px));
+  mask-size: 100% 22px, auto, auto; mask-repeat: round, no-repeat, no-repeat;
+}
+/* the tear */
+.site-ticket form::before { content: ""; position: absolute; inset: 24px auto 24px -1px; border-left: 3px dashed var(--ink); }
+/* "Admit one" up the side: turned around to read upwards, so its left border faces the ticket */
+.site-ticket-edge {
+  flex: none; padding-left: 14px; border-left: 2px solid var(--ink);
+  writing-mode: vertical-rl; rotate: 180deg; text-align: center;
+  font: 400 27px / 1 var(--poster); letter-spacing: 0.06em; text-transform: uppercase; color: var(--red);
+}
+.site-ticket-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 700; }
+.site-ticket-top span:first-child { display: inline-flex; align-items: center; gap: 10px; }
+.site-ticket-number { color: #a8151e; white-space: nowrap; }
+.site-ticket h2 { margin: 18px 0 22px; font-size: clamp(38px, 3.8vw, 56px); line-height: 1.04; }
+.site-ticket dl { display: flex; margin-top: auto; border-block: 2px solid var(--ink); }
+.site-ticket dl > div { flex: 1 1 auto; padding: 8px 12px 9px; }
+.site-ticket dl > div:first-child { padding-left: 0; }
+.site-ticket dl > div + div { border-left: 2px solid var(--ink); }
+.site-ticket dt { font-size: 13px; line-height: 1.3; }
+.site-ticket dd { font: 400 22px / 1.25 var(--poster); text-transform: uppercase; }
+.site-ticket form > div { display: flex; flex-wrap: wrap; gap: 10px; }
 .site-ticket input {
-  flex: 1 1 200px; min-width: 0; height: 58px; padding: 0 12px;
+  flex: 1 1 180px; min-width: 0; height: 58px; padding: 0 12px;
   border: 3px solid var(--ink); border-radius: 8px; background: #fff; color: var(--ink);
   font-weight: 700; font-size: 25px; letter-spacing: 0.04em; text-align: center;
 }
 .site-ticket input::placeholder { color: #a4555a; opacity: 1; }
-.site-ticket .site-btn { flex: 1 0 120px; min-height: 58px; }
-.site-ticket form p { min-height: 52px; margin-top: 14px; font-size: 16px; }
+.site-ticket .site-btn { flex: 1 0 auto; min-height: 58px; }
+.site-ticket form p { min-height: 72px; margin: 12px 0; font-size: 16px; }
+.site-barcode { display: block; width: 100%; height: 68px; margin-top: auto; }
 
 .site-features {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -147,11 +183,34 @@ html, body { background: #c81e27; }
   .site-headline { grid-row: auto; }
   .site-room { aspect-ratio: 4 / 3; }
   .site-features { grid-template-columns: minmax(0, 1fr); }
+  /* On a phone the stub hangs below, so the tear runs across and the punched ends are top and bottom. */
+  .site-ticket > div { flex-direction: column; max-width: 520px; }
+  .site-ticket-main, .site-ticket form { flex: none; }
+  .site-ticket-main {
+    padding: 30px 20px 26px;
+    mask-image:
+      radial-gradient(circle at 50% 0, transparent 6px, #000 6.5px),
+      radial-gradient(circle at 0 100%, transparent var(--notch), #000 calc(var(--notch) + 0.5px)),
+      radial-gradient(circle at 100% 100%, transparent var(--notch), #000 calc(var(--notch) + 0.5px));
+    mask-size: 22px 100%, auto, auto;
+  }
+  .site-ticket form {
+    padding: 28px 20px 34px;
+    mask-image:
+      radial-gradient(circle at 50% 100%, transparent 6px, #000 6.5px),
+      radial-gradient(circle at 0 0, transparent var(--notch), #000 calc(var(--notch) + 0.5px)),
+      radial-gradient(circle at 100% 0, transparent var(--notch), #000 calc(var(--notch) + 0.5px));
+    mask-size: 22px 100%, auto, auto;
+  }
+  .site-ticket form::before { inset: -1px 24px auto; border-left: 0; border-top: 3px dashed var(--ink); }
+  .site-ticket-edge { display: none; }
   .site-actions .site-btn + .site-btn { margin-left: 0; }
 }
 @media (max-width: 380px) {
   .site-headline h1 { font-size: 54px; }
   .site-btn { padding: 0 20px; }
+  .site-ticket dl > div { padding-inline: 8px; }
+  .site-ticket dd { font-size: 19px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .site-seats button { transition: none; }
