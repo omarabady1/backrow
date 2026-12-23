@@ -1,0 +1,185 @@
+# Opens the built player on the test clip and takes pictures of the screen, for the GitHub check.
+param([string]$Player, [string]$Pictures, [string]$Share)
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+New-Item -ItemType Directory -Force $Pictures | Out-Null
+
+Add-Type -Name Window -Namespace Check -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr w, int x, int y, int width, int height, bool repaint);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
+public struct Point { public int X, Y; }
+[DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, int[] sides);
+[DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr w, ref Point p);
+'@
+
+function Picture($name) {
+  $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+  $bitmap = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+  $graphics.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+  $bitmap.Save("$Pictures\$name.png")
+  # The log gets a small copy, so the result can be seen without downloading anything.
+  $small = New-Object System.Drawing.Bitmap $bitmap, 960, ([int](960 * $screen.Height / $screen.Width))
+  $bytes = New-Object System.IO.MemoryStream
+  $small.Save($bytes, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+  Write-Host "picture $name $([Convert]::ToBase64String($bytes.ToArray()))"
+  $graphics.Dispose(); $bitmap.Dispose(); $small.Dispose()
+}
+
+function Try-Player($name, $video, $movie = "clip.mkv") {
+  $env:BACKROW_MPV = "ao=null"
+  $env:BACKROW_LOG = "1"
+  $env:BACKROW_VIDEO = $video
+  $clip = Resolve-Path "$PSScriptRoot\..\testdata\$movie"
+  $app = Start-Process $Player -ArgumentList "`"$clip`"" -PassThru -RedirectStandardError "$Pictures\$name.log" -RedirectStandardOutput "$Pictures\$name.out"
+  Start-Sleep 4
+  # The whole window has to fit on the machine's small screen. It also tries a resize.
+  $app.Refresh()
+  [Check.Window]::MoveWindow($app.MainWindowHandle, 0, 0, 1000, 700, $true) | Out-Null
+  Start-Sleep 6
+  Picture "$name-playing"
+  (New-Object -ComObject WScript.Shell).AppActivate($app.Id) | Out-Null
+  Start-Sleep 1
+  [System.Windows.Forms.SendKeys]::SendWait(" ")
+  Start-Sleep 2
+  Picture "$name-paused"
+  if ($app.HasExited) { throw "The player closed by itself ($name), code $($app.ExitCode)" }
+  $app.CloseMainWindow() | Out-Null
+  if (-not $app.WaitForExit(8000)) { $app.Kill(); throw "The player didn't close ($name)" }
+  Get-Content "$Pictures\$name.log" | Select-String 'rune|adapter|error|Couldn|reconfig|backrow|vo/libmpv|Set property|first video|seek|VO:' | Select-Object -Last 90 | ForEach-Object { Write-Host "$name $_" }
+}
+
+# Clicks this far from the middle of the window.
+function Click($app, $right, $down) {
+  $sides = New-Object int[] 4
+  [Check.Window]::GetClientRect($app.MainWindowHandle, $sides) | Out-Null
+  $corner = New-Object Check.Window+Point
+  [Check.Window]::ClientToScreen($app.MainWindowHandle, [ref]$corner) | Out-Null
+  [Check.Window]::SetCursorPos($corner.X + $sides[2] / 2 + $right, $corner.Y + $sides[3] / 2 + $down) | Out-Null
+  # The player's buttons come up when the mouse moves, which takes a while with no graphics card.
+  Start-Sleep -Milliseconds 1500
+  [Check.Window]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+  [Check.Window]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 400
+}
+
+# Opens the browsing screens, and the page of the title on top.
+function Try-Browsing($name, $video) {
+  $env:BACKROW_LOG = "1"
+  $env:BACKROW_VIDEO = $video
+  $env:BACKROW_FOLDER = Join-Path $env:TEMP "backrow-$name"
+  $app = Start-Process $Player -PassThru -RedirectStandardError "$Pictures\$name.log" -RedirectStandardOutput "$Pictures\$name.out"
+  Start-Sleep 5
+  $app.Refresh()
+  [Check.Window]::MoveWindow($app.MainWindowHandle, 0, 0, 1000, 700, $true) | Out-Null
+  Start-Sleep 7
+  Picture "$name-home"
+  Click $app -425 -6
+  Start-Sleep 4
+  Picture "$name-title"
+  # The page's cross, and the settings button that's under it.
+  Click $app 452 -294
+  Start-Sleep 1
+  Click $app 452 -294
+  Start-Sleep 2
+  Picture "$name-settings"
+  if ($app.HasExited) { throw "The app closed by itself ($name), code $($app.ExitCode)" }
+  $app.CloseMainWindow() | Out-Null
+  if (-not $app.WaitForExit(8000)) { $app.Kill(); throw "The app didn't close ($name)" }
+  Get-Content "$Pictures\$name.log" | Select-String 'error|panicked|backrow: [^ ]' | Select-Object -Last 30 | ForEach-Object { Write-Host "$name $_" }
+  Remove-Item Env:BACKROW_FOLDER
+}
+
+# Plays the clip with Arabic subtitles that lie beside it, in a box, and opens the subtitle menu.
+# The name is a real movie's, so the menu has something to find online.
+function Try-Subtitles($name, $video) {
+  $env:BACKROW_MPV = "ao=null"
+  $env:BACKROW_LOG = "1"
+  $env:BACKROW_VIDEO = $video
+  $env:BACKROW_FOLDER = Join-Path $env:TEMP "backrow-$name"
+  New-Item -ItemType Directory -Force "$env:BACKROW_FOLDER\.data" | Out-Null
+  $look = '{"look":{"size":"large","position":"high","background":"box"},"movies":[]}'
+  [System.IO.File]::WriteAllText("$env:BACKROW_FOLDER\.data\subtitles.json", $look)
+  $movie = "$env:BACKROW_FOLDER\Charade (1963).mkv"
+  Copy-Item "$PSScriptRoot\..\testdata\clip.mkv" $movie
+  Copy-Item "$PSScriptRoot\..\testdata\arabic.srt" "$env:BACKROW_FOLDER\Charade (1963).ar.srt"
+  $app = Start-Process $Player -ArgumentList "`"$movie`"" -PassThru -RedirectStandardError "$Pictures\$name.log" -RedirectStandardOutput "$Pictures\$name.out"
+  Start-Sleep 5
+  $app.Refresh()
+  [Check.Window]::MoveWindow($app.MainWindowHandle, 0, 0, 1000, 700, $true) | Out-Null
+  Start-Sleep 6
+  Picture "$name-box"
+  Click $app 410 292
+  Start-Sleep 6
+  Picture "$name-menu"
+  if ($app.HasExited) { throw "The player closed by itself ($name), code $($app.ExitCode)" }
+  $app.CloseMainWindow() | Out-Null
+  if (-not $app.WaitForExit(8000)) { $app.Kill(); throw "The player didn't close ($name)" }
+  Get-Content "$Pictures\$name.log" | Select-String 'error|Couldn|panicked|Set property: sub|backrow: [^ ]' | Select-Object -Last 40 | ForEach-Object { Write-Host "$name $_" }
+  Remove-Item Env:BACKROW_FOLDER
+}
+
+# Plays the clip as a torrent that this machine shares with itself, slowly.
+function Try-Torrent($name, $video) {
+  $env:BACKROW_MPV = "ao=null"
+  $env:BACKROW_LOG = "1"
+  $env:BACKROW_VIDEO = $video
+  $env:BACKROW_FOLDER = Join-Path $env:TEMP "backrow-$name"
+  $clip = Resolve-Path "$PSScriptRoot\..\testdata\clip.mkv"
+  $sharing = Start-Process $Share -ArgumentList "`"$clip`"", 60 -PassThru -NoNewWindow -RedirectStandardOutput "$Pictures\share.out" -RedirectStandardError "$Pictures\share.log"
+  try {
+    Start-Sleep 5
+    $magnet = Get-Content "$Pictures\share.out" -TotalCount 1
+    Write-Host "sharing $magnet"
+    if (-not $magnet) { Get-Content "$Pictures\share.log"; throw "Nothing is shared" }
+    $app = Start-Process $Player -ArgumentList "`"$magnet`"" -PassThru -RedirectStandardError "$Pictures\$name.log" -RedirectStandardOutput "$Pictures\$name.out"
+    Start-Sleep 5
+    $app.Refresh()
+    [Check.Window]::MoveWindow($app.MainWindowHandle, 0, 0, 1000, 700, $true) | Out-Null
+    (New-Object -ComObject WScript.Shell).AppActivate($app.Id) | Out-Null
+    Start-Sleep 1
+    Picture "$name-pick"
+    Click $app -242 83
+    Click $app -222 129
+    Start-Sleep 5
+    Picture "$name-playing"
+    Start-Sleep 20
+    Picture "$name-later"
+    Get-ChildItem -Recurse -File $env:BACKROW_FOLDER | ForEach-Object { Write-Host "$name $($_.FullName) $($_.Length)" }
+    if ($app.HasExited) { throw "The player closed by itself ($name), code $($app.ExitCode)" }
+    $app.CloseMainWindow() | Out-Null
+    if (-not $app.WaitForExit(8000)) { $app.Kill(); throw "The player didn't close ($name)" }
+    $log = Get-Content "$Pictures\$name.log"
+    $log | Select-String 'error|Couldn|panicked|VO:|first video|seek|property: (vo|pause)|backrow: [^ ]' | Select-Object -Last 60 | ForEach-Object { Write-Host "$name $_" }
+    if (-not ($log | Select-String 'first video frame')) { throw "The torrent didn't play" }
+    $list = Get-Content -Raw (Join-Path $env:BACKROW_FOLDER ".data\backrow.json") | ConvertFrom-Json
+    $list.downloads | ForEach-Object { Write-Host "$name $($_.name): $($_.state), $($_.sizeBytes) bytes, $($_.progress)" }
+    if ($list.downloads[0].state -ne "pending") { throw "The download isn't waiting for an answer" }
+  } finally {
+    $sharing.Kill()
+  }
+}
+
+# The check opens no rooms on the real server: with none to reach, the movie plays without one.
+$env:BACKROW_SERVER = "http://127.0.0.1:9"
+
+# GitHub's machines have no graphics card. "no-card" is what such a PC gets; "layer" makes Rune
+# and mpv use Windows' stand-in for one, so that what other PCs get is tried too.
+Try-Browsing "browse" ""
+Try-Player "no-card" ""
+Try-Player "no-card-mp4" "" "clip.mp4"
+Try-Subtitles "subtitles" ""
+Try-Torrent "torrent" ""
+$env:WGPU_ADAPTER_NAME = "Microsoft Basic Render Driver"
+$env:WGPU_DX12_PRESENTATION_SYSTEM = "visual"
+$env:RUNE_CPU_FIRST = "off"
+$env:RUNE_RESIZE_SYNC = "on"
+$env:RUNE_GPU_LOG = "1"
+Try-Browsing "layer-browse" "layer"
+Try-Player "layer" "layer"
+Try-Player "layer-mp4" "layer" "clip.mp4"
+Try-Subtitles "layer-subtitles" "layer"
+Try-Torrent "layer-torrent" "layer"
+Remove-Item Env:RUNE_CPU_FIRST, Env:RUNE_RESIZE_SYNC, Env:RUNE_GPU_LOG, Env:WGPU_ADAPTER_NAME, Env:WGPU_DX12_PRESENTATION_SYSTEM
+Try-Player "software" "software"

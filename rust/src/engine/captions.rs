@@ -1,0 +1,724 @@
+//! Subtitles for the movie that's open: which ones this person chose, getting them, showing them
+//! in mpv, and keeping up with the host's.
+
+use super::{Input, Track, Worker};
+use crate::mpv::ByteStream;
+use crate::protocol::{
+    ClientMessage, HostPick, HostShift, MAX_SUBTITLE_CHARS, SharedSubtitle, Source, SubtitlePick,
+};
+use crate::subtitle_search::{Fingerprint, Found, SubtitleSearch, fingerprint};
+use crate::subtitles::{
+    self, Background, Choice, ForMovie, Language, Look, Position, Remembered, Size, offset_name,
+    tidy_offset,
+};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::channel;
+use std::time::{Duration, Instant};
+
+/// How long the room gets to send subtitles before this PC downloads them itself.
+const ROOM_ANSWERS: Duration = Duration::from_secs(10);
+/// Fingerprinting a movie that's still arriving may wait for its last part. The search does
+/// without it after this long.
+const FINGERPRINT_TAKES: Duration = Duration::from_secs(15);
+/// Files next to a movie to read at most.
+const MOST_BESIDE: usize = 8;
+
+/// The subtitles, as the menu shows them.
+#[derive(Clone, Debug, Default)]
+pub struct SubtitleView {
+    pub movie: ForMovie,
+    pub look: Look,
+    pub showing: Showing,
+    pub search: Search,
+    /// Files that someone in the room has for this movie.
+    pub shared: Vec<SharedSubtitle>,
+    /// Files next to the movie on this PC, and ones the person added.
+    pub here: Vec<Choice>,
+    /// Why the file the person added can't be used.
+    pub not_added: Option<String>,
+}
+
+/// How showing the chosen ones is going.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Showing {
+    #[default]
+    Off,
+    Loading,
+    Ready,
+    Failed(String),
+}
+
+#[derive(Clone, Debug, Default)]
+pub enum Search {
+    #[default]
+    Idle,
+    Searching,
+    Done(Vec<Found>),
+    Failed(String),
+}
+
+/// A line that shows for a moment: whose name it starts with, if anyone's, and the rest.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Flash {
+    pub name: String,
+    pub rest: String,
+}
+
+impl Flash {
+    pub fn new(line: impl Into<String>) -> Flash {
+        Flash {
+            name: String::new(),
+            rest: line.into(),
+        }
+    }
+}
+
+pub struct Captions {
+    pub search: Arc<SubtitleSearch>,
+    remembered: Remembered,
+    /// The movie `view.subtitles` is about, by its source's key.
+    movie: Option<String>,
+    /// Nothing was ever chosen for it, so BackRow picks.
+    automatic: bool,
+    /// Goes up with every choice, so what an earlier one downloaded is told apart.
+    choices: u32,
+    /// The same for movies and searches.
+    searches: u32,
+    /// mpv's number of the track made from a file here.
+    track: Option<String>,
+    /// The text that's showing, to share.
+    text: Option<String>,
+    /// The room was asked for these, then.
+    asked: Option<(String, Instant)>,
+    /// What this PC gave the room for this movie already.
+    given: Option<String>,
+    host_pick: Option<HostPick>,
+    host_shift: Option<HostShift>,
+    /// The last of each that was followed.
+    followed_pick: Option<u64>,
+    followed_shift: Option<u64>,
+    /// How far up the controls push lines, as a part of the picture's height.
+    lift: f64,
+}
+
+impl Captions {
+    pub fn new(search: Arc<SubtitleSearch>) -> Captions {
+        Captions {
+            search,
+            remembered: Remembered::open(),
+            movie: None,
+            automatic: false,
+            choices: 0,
+            searches: 0,
+            track: None,
+            text: None,
+            asked: None,
+            given: None,
+            host_pick: None,
+            host_shift: None,
+            followed_pick: None,
+            followed_shift: None,
+            lift: 0.0,
+        }
+    }
+
+    pub fn look(&self) -> Look {
+        self.remembered.look
+    }
+
+    /// What the room says on joining, to follow once its movie is known.
+    pub fn host_has(&mut self, pick: Option<HostPick>, shift: Option<HostShift>) {
+        (self.host_pick, self.host_shift) = (pick, shift);
+    }
+}
+
+/// What to call a choice.
+pub fn choice_name(choice: &Choice, tracks: &[Track]) -> String {
+    match choice {
+        Choice::Off => "Off".into(),
+        Choice::Online { release, .. } => release.clone(),
+        Choice::File { stream } => {
+            let track = tracks.iter().find(|track| track.is_stream(*stream));
+            track.map_or("the ones in the file".into(), Track::name)
+        }
+    }
+}
+
+/// Whether both show the same lines: a file's name may differ.
+pub fn is_same(a: &Choice, b: &Choice) -> bool {
+    match (a, b) {
+        (Choice::Online { id: a, .. }, Choice::Online { id: b, .. }) => a == b,
+        _ => a == b,
+    }
+}
+
+struct OwnFile(std::fs::File, u64);
+
+impl ByteStream for OwnFile {
+    fn read(&mut self, buffer: &mut [u8]) -> Option<usize> {
+        std::io::Read::read(&mut self.0, buffer).ok()
+    }
+    fn seek(&mut self, to: u64) -> bool {
+        std::io::Seek::seek(&mut self.0, std::io::SeekFrom::Start(to)).is_ok()
+    }
+    fn size(&self) -> u64 {
+        self.1
+    }
+}
+
+/// The fingerprint of a movie that may still be arriving, or None when it takes too long.
+fn fingerprint_in_time(open: impl FnOnce() -> Option<crate::mpv::Opened>) -> Option<Fingerprint> {
+    let (mut movie, cancel) = open()?;
+    let (done, result) = channel();
+    std::thread::spawn(move || done.send(fingerprint(&mut *movie)));
+    let print = result.recv_timeout(FINGERPRINT_TAKES).ok().flatten();
+    cancel();
+    print
+}
+
+impl Worker {
+    pub(super) fn flash(&mut self, flash: Flash) {
+        let number = self.view.flash.as_ref().map_or(0, |(number, _)| *number);
+        self.view.flash = Some((number + 1, flash));
+    }
+
+    /// A movie is on its way: what was chosen for it before counts again.
+    pub(super) fn subtitles_for_movie(&mut self) {
+        let media = &self.media;
+        let known = media.stands_for.as_ref().or(media.offer.as_ref());
+        let movie = known.or(media.source.as_ref());
+        let movie = movie.map(Source::key);
+        let captions = &mut self.captions;
+        captions.choices += 1;
+        // mpv drops a movie's extra tracks with the movie.
+        (captions.track, captions.text, captions.asked) = (None, None, None);
+        self.view.subtitles.showing = Showing::Off;
+        if captions.movie == movie {
+            return;
+        }
+        captions.searches += 1;
+        captions.given = None;
+        let known = movie.as_ref().and_then(|m| captions.remembered.of(m));
+        captions.automatic = known.is_none();
+        self.view.subtitles = SubtitleView {
+            movie: known.cloned().unwrap_or_default(),
+            look: captions.look(),
+            shared: std::mem::take(&mut self.view.subtitles.shared),
+            ..SubtitleView::default()
+        };
+        captions.movie = movie;
+    }
+
+    /// Whether the subtitles will likely be the movie's own, as far as can be told before it's open.
+    pub(super) fn has_subtitles_inside(&self) -> bool {
+        let beside = || {
+            let movie = self.media.own_file.as_deref();
+            movie.is_some_and(|movie| !subtitles::beside(movie).is_empty())
+        };
+        match self.view.subtitles.movie.choice {
+            Choice::File { .. } => true,
+            _ => self.captions.automatic && !beside(),
+        }
+    }
+
+    /// The movie is open, so its own tracks are known.
+    pub(super) fn start_subtitles(&mut self) {
+        let json = self.mpv.text("track-list").unwrap_or_default();
+        self.view.tracks = serde_json::from_str(&json).unwrap_or_default();
+        self.read_beside();
+        if self.captions.automatic {
+            self.view.subtitles.movie.choice = self.usual_choice();
+        }
+        self.follow_host();
+        self.show_subtitles();
+        self.apply_look();
+    }
+
+    /// Takes in the subtitle files next to a movie on this PC.
+    fn read_beside(&mut self) {
+        let Some(movie) = self.media.own_file.as_deref() else {
+            return;
+        };
+        for path in subtitles::beside(movie).iter().take(MOST_BESIDE) {
+            if let Ok((id, language, release)) = self.captions.search.add(path) {
+                self.add_here(Choice::Online {
+                    id,
+                    language,
+                    release,
+                });
+            }
+        }
+    }
+
+    fn add_here(&mut self, choice: Choice) {
+        let here = &mut self.view.subtitles.here;
+        if !here.iter().any(|known| is_same(known, &choice)) {
+            here.push(choice);
+        }
+    }
+
+    /// Arabic first, then English, from next to the movie or inside it.
+    fn usual_choice(&self) -> Choice {
+        let here = &self.view.subtitles.here;
+        let beside = |wanted: Language| {
+            let is_it =
+                |c: &&Choice| matches!(c, Choice::Online { language, .. } if *language == wanted);
+            here.iter().find(is_it).cloned()
+        };
+        let inside = |wanted: Language| {
+            let mut tracks = self.view.tracks.iter().filter(|t| t.is_in_file("sub"));
+            let track = tracks.find(|track| track.language() == Some(wanted.name()))?;
+            track.stream.map(|stream| Choice::File { stream })
+        };
+        let find = |wanted| beside(wanted).or_else(|| inside(wanted));
+        find(Language::Arabic)
+            .or_else(|| find(Language::English))
+            .unwrap_or_default()
+    }
+
+    /// The person's own choice. The host's goes to everyone.
+    pub(super) fn choose_subtitles(&mut self, choice: Choice) {
+        self.view.subtitles.not_added = None;
+        self.take_choice(choice);
+        self.remember_subtitles();
+        self.tell_host_pick();
+        self.show_subtitles();
+    }
+
+    fn take_choice(&mut self, choice: Choice) {
+        self.captions.automatic = false;
+        self.view.subtitles.movie.choose(choice);
+    }
+
+    fn remember_subtitles(&mut self) {
+        let captions = &mut self.captions;
+        if let Some(movie) = &captions.movie {
+            let subtitles = self.view.subtitles.movie.clone();
+            captions.remembered.set(movie, subtitles);
+            captions.remembered.save();
+        }
+    }
+
+    fn is_hosting(&self) -> bool {
+        self.view.room.as_ref().is_some_and(|room| room.is_host) && self.follows_room()
+    }
+
+    fn tell_host_pick(&self) {
+        if self.is_hosting() {
+            let pick = SubtitlePick::of(&self.view.subtitles.movie.choice);
+            self.send(ClientMessage::PickSubtitle { pick });
+        }
+    }
+
+    /// Off, or back to the last ones.
+    pub(super) fn toggle_subtitles(&mut self) {
+        let movie = &self.view.subtitles.movie;
+        let choice = match (&movie.choice, &movie.last) {
+            (Choice::Off, Some(last)) => last.clone(),
+            (Choice::Off, None) => return,
+            _ => Choice::Off,
+        };
+        let line = match &choice {
+            Choice::Off => "Subtitles off".into(),
+            shown => format!("Subtitles: {}", choice_name(shown, &self.view.tracks)),
+        };
+        self.choose_subtitles(choice);
+        self.flash(Flash::new(line));
+    }
+
+    pub(super) fn add_subtitles(&mut self, path: &Path) {
+        if self.captions.movie.is_none() {
+            return;
+        }
+        match self.captions.search.add(path) {
+            Ok((id, language, release)) => {
+                self.flash(Flash::new(format!("Subtitles: {release}")));
+                let choice = Choice::Online {
+                    id,
+                    language,
+                    release,
+                };
+                self.add_here(choice.clone());
+                self.choose_subtitles(choice);
+            }
+            Err(problem) => {
+                self.flash(Flash::new(problem.clone()));
+                self.view.subtitles.not_added = Some(problem);
+            }
+        }
+    }
+
+    /// Makes mpv show what's chosen.
+    fn show_subtitles(&mut self) {
+        let captions = &mut self.captions;
+        captions.choices += 1;
+        (captions.text, captions.asked) = (None, None);
+        if !self.media.loaded {
+            return;
+        }
+        self.apply_offset();
+        let captions = &mut self.captions;
+        if let Some(track) = captions.track.take() {
+            self.mpv.command(&["sub-remove", &track]).ok();
+        }
+        let mut sid = "no".to_string();
+        self.view.subtitles.showing = match self.view.subtitles.movie.choice.clone() {
+            Choice::Off => Showing::Off,
+            Choice::File { stream } => {
+                let mut tracks = self.view.tracks.iter();
+                match tracks.find(|track| track.is_stream(stream)) {
+                    Some(track) => {
+                        sid = track.id.to_string();
+                        Showing::Ready
+                    }
+                    None => Showing::Failed("This copy of the movie doesn't have them.".into()),
+                }
+            }
+            Choice::Online { id, .. } => {
+                self.mpv.set("sid", "no").ok();
+                self.view.subtitles.showing = Showing::Loading;
+                return self.get_subtitles(id);
+            }
+        };
+        self.mpv.set("sid", &sid).ok();
+    }
+
+    /// From this PC, or the room, or else the internet.
+    fn get_subtitles(&mut self, id: String) {
+        if let Some(text) = self.captions.search.kept(&id) {
+            return self.show_text(&text);
+        }
+        let shared = &self.view.subtitles.shared;
+        let online = self.view.room.as_ref().is_some_and(|room| room.online);
+        if online && shared.iter().any(|s| s.id == id) {
+            self.captions.asked = Some((id.clone(), Instant::now()));
+            return self.send(ClientMessage::GetSubtitle { id });
+        }
+        self.download_subtitles(id);
+    }
+
+    fn download_subtitles(&mut self, id: String) {
+        self.captions.asked = None;
+        let (number, input) = (self.captions.choices, self.input.clone());
+        let search = self.captions.search.clone();
+        std::thread::spawn(move || {
+            let text = search.download(&id);
+            input.send(Input::SubtitleText(number, text)).ok();
+        });
+    }
+
+    pub(super) fn subtitle_text(&mut self, number: u32, text: Result<String, String>) {
+        if number != self.captions.choices {
+            return;
+        }
+        match text {
+            Ok(text) => self.show_text(&text),
+            Err(problem) => self.view.subtitles.showing = Showing::Failed(problem),
+        }
+    }
+
+    /// The room's answer to `GetSubtitle`.
+    pub(super) fn subtitle_from_room(&mut self, id: String, text: Option<String>) {
+        if self.captions.asked.as_ref().map(|(asked, _)| asked) != Some(&id) {
+            return;
+        }
+        let text = text.filter(|text| !subtitles::parse(text).is_empty());
+        let Some(text) = text else {
+            return self.download_subtitles(id);
+        };
+        self.captions.asked = None;
+        // Best effort: without it, the room is asked again the next time.
+        self.captions.search.keep(&id, &text).ok();
+        self.show_text(&text);
+    }
+
+    fn show_text(&mut self, text: &str) {
+        let lines = subtitles::write_for_player(&subtitles::parse(text));
+        let file = self.captions.search.file_for_player();
+        let shown = crate::addons::write_whole(&file, lines.as_bytes())
+            .map_err(|e| e.to_string())
+            .and_then(|()| {
+                let file = file.to_string_lossy();
+                self.mpv.command(&["sub-add", &file, "select"])
+            });
+        self.view.subtitles.showing = match shown {
+            Ok(()) => {
+                self.captions.track = self.mpv.text("sid").filter(|sid| sid != "no");
+                self.captions.text = Some(text.into());
+                self.share_subtitles();
+                Showing::Ready
+            }
+            Err(e) => Showing::Failed(format!("Couldn't show those subtitles: {e}")),
+        };
+    }
+
+    /// Gives the room what's showing, so friends needn't download it.
+    fn share_subtitles(&mut self) {
+        let online = self.view.room.as_ref().is_some_and(|room| room.online);
+        let Choice::Online {
+            id,
+            language,
+            release,
+        } = &self.view.subtitles.movie.choice
+        else {
+            return;
+        };
+        let Some(text) = &self.captions.text else {
+            return;
+        };
+        let has_it = self.view.subtitles.shared.iter().any(|s| s.id == *id);
+        if !online
+            || !self.follows_room()
+            || has_it
+            || self.captions.given.as_ref() == Some(id)
+            || text.encode_utf16().count() > MAX_SUBTITLE_CHARS
+        {
+            return;
+        }
+        self.send(ClientMessage::ShareSubtitle {
+            id: id.clone(),
+            language: *language,
+            release: release.clone(),
+            text: text.clone(),
+        });
+        self.captions.given = Some(id.clone());
+    }
+
+    // ---- the host's ----
+
+    pub(super) fn forget_host_subtitles(&mut self) {
+        let captions = &mut self.captions;
+        (captions.host_pick, captions.host_shift) = (None, None);
+        (captions.followed_pick, captions.followed_shift) = (None, None);
+        captions.given = None;
+        self.view.subtitles.shared.clear();
+    }
+
+    pub(super) fn shared_subtitles(&mut self, shared: Vec<SharedSubtitle>) {
+        if shared.is_empty() {
+            // A new movie, or a room that started anew.
+            self.captions.given = None;
+        }
+        self.view.subtitles.shared = shared;
+        self.follow_host();
+    }
+
+    pub(super) fn host_picked(&mut self, pick: Option<HostPick>) {
+        self.captions.host_pick = pick;
+        self.follow_host();
+    }
+
+    pub(super) fn host_shifted(&mut self, shift: Option<HostShift>) {
+        self.captions.host_shift = shift;
+        self.follow_host();
+    }
+
+    /// What the host picks, everyone gets. Each friend can still change their own afterwards.
+    pub(super) fn follow_host(&mut self) {
+        let Some(room) = &self.view.room else { return };
+        if room.is_host || !self.follows_room() {
+            return;
+        }
+        let host = room.members.iter().find(|member| member.is_host);
+        let host = host.map_or("The host".to_string(), |host| host.name.clone());
+        if let Some(HostPick { pick, n }) = &self.captions.host_pick
+            && self.captions.followed_pick != Some(*n)
+            // A file waits until the host's copy of it reaches the room.
+            && let Some(choice) = pick.choice(&self.view.subtitles.shared)
+        {
+            self.captions.followed_pick = Some(*n);
+            if !is_same(&choice, &self.view.subtitles.movie.choice) {
+                let rest = match &choice {
+                    Choice::Off => " turned subtitles off".into(),
+                    shown => format!(" turned on {}", choice_name(shown, &self.view.tracks)),
+                };
+                self.take_choice(choice);
+                self.remember_subtitles();
+                self.show_subtitles();
+                self.flash(Flash {
+                    name: host.clone(),
+                    rest,
+                });
+            }
+        }
+        if let Some(HostShift { offset_sec, n }) = self.captions.host_shift
+            && self.captions.followed_shift != Some(n)
+        {
+            self.captions.followed_shift = Some(n);
+            if self.view.subtitles.movie.offset_sec != offset_sec {
+                self.take_offset(offset_sec);
+                let when = offset_name(offset_sec).to_lowercase();
+                self.flash(Flash {
+                    name: host,
+                    rest: format!(" set subtitles {when}"),
+                });
+            }
+        }
+    }
+
+    pub(super) fn tick_subtitles(&mut self) {
+        if let Some((id, at)) = &self.captions.asked
+            && at.elapsed() > ROOM_ANSWERS
+        {
+            self.download_subtitles(id.clone());
+        }
+        self.share_subtitles();
+    }
+
+    // ---- timing and look ----
+
+    /// `says` flashes the new timing, for when the menu that shows it is closed.
+    pub(super) fn shift_subtitles(&mut self, to: f64, says: bool) {
+        let to = tidy_offset(to);
+        self.take_offset(to);
+        if self.is_hosting() {
+            self.send(ClientMessage::ShiftSubtitles { offset_sec: to });
+        }
+        if says {
+            let when = offset_name(to).to_lowercase();
+            self.flash(Flash::new(format!("Subtitles {when}")));
+        }
+    }
+
+    fn take_offset(&mut self, to: f64) {
+        self.view.subtitles.movie.offset_sec = to;
+        self.remember_subtitles();
+        self.apply_offset();
+    }
+
+    pub(super) fn apply_offset(&mut self) {
+        let subtitles = &self.view.subtitles.movie;
+        let offset = subtitles.offset_sec;
+        // Tracks in the file go by its own clock. Others go by the room's.
+        let timing = self.media.timing;
+        let (speed, delay) = if matches!(subtitles.choice, Choice::File { .. }) {
+            (1.0, offset * timing.scale)
+        } else {
+            (timing.scale, offset * timing.scale - timing.delay_sec)
+        };
+        self.mpv.set("sub-speed", &speed.to_string()).ok();
+        self.mpv.set("sub-delay", &format!("{delay:.3}")).ok();
+    }
+
+    pub(super) fn set_look(&mut self, look: Look) {
+        self.view.subtitles.look = look;
+        self.captions.remembered.look = look;
+        self.captions.remembered.save();
+        self.apply_look();
+    }
+
+    pub(super) fn lift_subtitles(&mut self, part: f64) {
+        self.captions.lift = part;
+        self.apply_look();
+    }
+
+    pub(super) fn apply_look(&self) {
+        let look = self.captions.look();
+        let scale = match look.size {
+            Size::Small => "0.78",
+            Size::Medium => "1",
+            Size::Large => "1.32",
+        };
+        let place: f64 = if look.position == Position::High {
+            88.0
+        } else {
+            100.0
+        };
+        let place = place.min(100.0 - self.captions.lift * 100.0);
+        let margins = if look.position == Position::Bottom {
+            "yes"
+        } else {
+            "no"
+        };
+        let (behind, style, room) = match look.background {
+            Background::None => ("#00000000", "outline-and-shadow", "0"),
+            Background::Box => ("#99000000", "background-box", "4"),
+        };
+        for (name, value) in [
+            ("sub-scale", scale),
+            ("sub-pos", &format!("{place:.1}")),
+            ("sub-use-margins", margins),
+            ("sub-back-color", behind),
+            // Older versions of mpv draw the box without being told.
+            ("sub-border-style", style),
+            ("sub-shadow-offset", room),
+        ] {
+            self.mpv.send(&["set", name, value]);
+        }
+    }
+
+    // ---- finding them online ----
+
+    /// The menu has opened. A movie is searched for once, unless it failed.
+    pub(super) fn find_subtitles(&mut self) {
+        let is_new = matches!(self.view.subtitles.search, Search::Idle | Search::Failed(_));
+        let Some(source) = self.media.source.clone().filter(|_| is_new) else {
+            return;
+        };
+        self.view.subtitles.search = Search::Searching;
+        self.captions.searches += 1;
+        let own_file = self.media.own_file.clone();
+        let (name, about) = (self.movie_file_name(own_file.as_deref()), source.about());
+        let room_name = self.media.stands_for.as_ref().unwrap_or(&source);
+        let room_name = own_file.is_some().then(|| room_name.title().to_string());
+        let about = about
+            .or(self.media.stands_for.as_ref().and_then(Source::about))
+            .cloned();
+        let open = self.open_again(own_file);
+        let (number, input) = (self.captions.searches, self.input.clone());
+        let search = self.captions.search.clone();
+        std::thread::spawn(move || {
+            let print = || fingerprint_in_time(open);
+            let found = search.search(&name, room_name.as_deref(), about.as_ref(), print);
+            input.send(Input::SubtitlesFound(number, found)).ok();
+        });
+    }
+
+    /// The name that says most about the open movie.
+    fn movie_file_name(&self, own_file: Option<&Path>) -> String {
+        let own = own_file.and_then(Path::file_name);
+        if let Some(own) = own {
+            return own.to_string_lossy().into_owned();
+        }
+        let link = self.link.lock().unwrap();
+        let link = link.as_ref().and_then(|link| link.name.clone());
+        let source = self.media.source.as_ref();
+        match source {
+            Some(Source::Url { .. }) if link.is_some() => link.unwrap_or_default(),
+            _ => source.map(Source::title).unwrap_or_default().to_string(),
+        }
+    }
+
+    /// Reads the open movie beside mpv.
+    fn open_again(
+        &self,
+        own_file: Option<PathBuf>,
+    ) -> Box<dyn FnOnce() -> Option<crate::mpv::Opened> + Send> {
+        if let Some(path) = own_file {
+            return Box::new(move || {
+                let file = std::fs::File::open(path).ok()?;
+                let size = file.metadata().ok()?.len();
+                let stream: Box<dyn ByteStream> = Box::new(OwnFile(file, size));
+                Some((stream, Box::new(|| ())))
+            });
+        }
+        match (&self.media.source, &self.torrents) {
+            (Some(Source::Torrent { .. }), Some(torrents)) => Box::new(torrents.opener()),
+            (Some(Source::Url { .. }), _) => {
+                let link = self.link.lock().unwrap().clone();
+                Box::new(move || Some(link?.stream()))
+            }
+            _ => Box::new(|| None),
+        }
+    }
+
+    pub(super) fn subtitles_found(&mut self, number: u32, found: Result<Vec<Found>, String>) {
+        if number == self.captions.searches {
+            self.view.subtitles.search = match found {
+                Ok(found) => Search::Done(found),
+                Err(problem) => Search::Failed(problem),
+            };
+        }
+    }
+}

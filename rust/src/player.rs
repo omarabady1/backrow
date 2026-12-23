@@ -1,0 +1,744 @@
+//! What's over the movie: its title and room, the controls, tracks and chat.
+
+use crate::engine::{Command, RoomView};
+use crate::people_view::{SIDE_WIDTH, avatar, faces};
+use crate::protocol::{Status, spaced};
+use crate::sync::format_time;
+use crate::torrents::Progress;
+use crate::ui::{JUMP_SEC, Ui};
+use crate::video::Video;
+use crate::widgets::*;
+use rune::{Color, Cursor, El, Phase, ScrollSpec, Transition, Tx, col, el, row, text};
+use std::time::{Duration, Instant};
+
+/// With the chat closed, a new message shows over the movie this long.
+pub const MESSAGE_SHOWS: Duration = Duration::from_secs(7);
+pub const BAR_HEIGHT: f32 = 112.0;
+/// How long finding people for a torrent is nothing unusual.
+const STILL_LOOKING: Duration = Duration::from_secs(90);
+
+/// What the person should know or do, in the middle of the picture.
+pub fn middle(ui: &Ui) -> Option<El> {
+    let s = &ui.s;
+    if let Some(file) = &s.needs_file {
+        return Some(notice(
+            "Open your copy of the movie",
+            &format!("The room is watching {file}. Pick the same file on this PC."),
+            Some(pill("Open my copy", true, |ui: &mut Ui, tx: &mut Tx| {
+                ui.pick_copy(tx)
+            })),
+        ));
+    }
+    if let Some(since) = s.fetching {
+        let (title, body) = match &s.download {
+            Some(download) if download.checking => (
+                "Checking what's already here".to_string(),
+                "It carries on from what this PC downloaded before.".to_string(),
+            ),
+            Some(download) if download.people > 0 => (
+                "Getting the start of the movie".to_string(),
+                speed(download),
+            ),
+            _ => (
+                looking(since).to_string(),
+                "On a torrent with few people sharing it, this can take a few minutes.".to_string(),
+            ),
+        };
+        return Some(notice(
+            &title,
+            &body,
+            Some(pill(
+                "Use a copy on my PC",
+                false,
+                |ui: &mut Ui, tx: &mut Tx| ui.pick_copy(tx),
+            )),
+        ));
+    }
+    if s.title.is_none() {
+        let host = s.room.as_ref().is_some_and(|r| r.is_host);
+        return Some(if host {
+            notice(
+                "Pick a movie for the room",
+                "Drop a movie or a .torrent file here, choose one, or paste a magnet link or a direct \
+                 link to a video.",
+                Some(
+                    row()
+                        .gap(8.0)
+                        .center_y()
+                        .child(
+                            row()
+                                .w(260.0)
+                                .h(36.0)
+                                .px(16.0)
+                                .center_y()
+                                .radius(18.0)
+                                .fill(ink::raised())
+                                .child(address_field(ui).grow(1.0)),
+                        )
+                        .child(pill("Open a movie", true, |ui: &mut Ui, tx: &mut Tx| {
+                            ui.open_file(tx)
+                        })),
+                ),
+            )
+        } else {
+            // The room's own line at the top says it's connecting.
+            if !s.room.as_ref().is_some_and(|room| room.online) {
+                return None;
+            }
+            notice(
+                "Waiting for the host",
+                "The host hasn't picked a movie yet.",
+                None,
+            )
+        });
+    }
+    if s.failed {
+        let another = ui.playing_title().is_some_and(|title| title.id.is_some());
+        return Some(notice(
+            "The movie didn't start",
+            s.notice.as_deref().unwrap_or("This PC couldn't open it."),
+            another.then(|| {
+                pill("Choose another source", true, |ui: &mut Ui| {
+                    ui.change_source();
+                })
+            }),
+        ));
+    }
+    let paused = s.download.as_ref().is_some_and(|download| download.paused);
+    if paused && (s.loading || s.buffering) {
+        return Some(notice(
+            "Your download is paused",
+            "This part of the movie isn't on this PC yet.",
+            Some(pill("Resume", true, |ui: &mut Ui| {
+                ui.send(Command::PauseDownload(false));
+            })),
+        ));
+    }
+    let room = s.room.as_ref();
+    let waiting = room
+        .filter(|r| {
+            r.playback
+                .as_ref()
+                .is_some_and(|p| p.status == Status::Waiting)
+        })
+        .map(|r| {
+            let names: Vec<&str> = r
+                .members
+                .iter()
+                .filter(|m| m.connected && m.buffering)
+                .map(|m| {
+                    if m.id == r.member_id {
+                        "you"
+                    } else {
+                        m.name.as_str()
+                    }
+                })
+                .collect();
+            format!(
+                "Waiting for {}",
+                if names.is_empty() {
+                    "everyone".into()
+                } else {
+                    names.join(", ")
+                }
+            )
+        });
+    if let Some(waiting) = waiting {
+        return Some(notice(
+            &waiting,
+            "The movie carries on by itself once everyone is ready.",
+            Some(pill("Carry on without them", false, |ui: &mut Ui| {
+                ui.send(Command::SkipWaiting)
+            })),
+        ));
+    }
+    (s.loading || s.buffering).then(|| {
+        let how = s.download.as_ref().filter(|download| download.part < 1.0);
+        text(how.map_or("Loading…".into(), |how| {
+            format!("Loading… {}", speed(how))
+        }))
+        .key("loading")
+        .font(style(14.0, 500.0))
+        .color(ink::text())
+        .px(16.0)
+        .py(8.0)
+        .radius(18.0)
+        .fill(ink::glass())
+        .enter_delay(0.4)
+    })
+}
+
+/// Where a magnet link or a link to a video is pasted. Enter opens it.
+pub fn address_field(ui: &Ui) -> El {
+    const WHAT: &str = "Magnet link or https:// link";
+    field(&ui.address, WHAT, |ui| &mut ui.address)
+        .key("address")
+        .label(WHAT)
+        .on_submit(|ui: &mut Ui, _: &mut Tx| ui.find_address())
+}
+
+pub fn looking(since: Instant) -> &'static str {
+    if since.elapsed() < STILL_LOOKING {
+        "Finding people sharing it"
+    } else {
+        "Still looking for people sharing it"
+    }
+}
+
+/// "9.6 Mbps from 5 people"
+fn speed(download: &Progress) -> String {
+    if download.paused {
+        return "paused".into();
+    }
+    let people = match download.people {
+        1 => "1 person".to_string(),
+        n => format!("{n} people"),
+    };
+    format!(
+        "{} from {people}",
+        crate::player_panels::speed(download.bytes_per_sec)
+    )
+}
+
+pub fn top_bar(ui: &Ui, width: f32) -> El {
+    let s = &ui.s;
+    let mut left = col().gap(2.0).min_w(0.0).shrink();
+    // This PC knows a better name than the file's for what it chose.
+    let title = ui
+        .playing_title()
+        .filter(|title| title.id.is_some())
+        .map(|title| title.title.clone())
+        .or_else(|| s.title.clone());
+    if let Some(title) = &title {
+        left = left.child(
+            text(title.clone())
+                .key("title")
+                .font(style(15.0, 600.0))
+                .color(ink::text())
+                .dir_by_paragraph()
+                .truncate(),
+        );
+    }
+    let mut bar = row()
+        .key("top")
+        .absolute(0.0, 0.0)
+        .size(width, 84.0)
+        .px(22.0)
+        .pt(16.0)
+        .gap(12.0)
+        .items_start()
+        .gradient(Color::srgb(0x000000).alpha(0.7), ink::clear())
+        .transition(Transition::opacity());
+    let company = ui.has_company();
+    let back = || {
+        icon_button(icon::LEFT, "Back to browsing", false, |ui: &mut Ui| {
+            ui.leave();
+        })
+    };
+    if let Some(room) = &s.room {
+        let sync = match (
+            room.online,
+            s.drift,
+            room.playback.as_ref().map(|p| p.status),
+        ) {
+            (false, _, _) if room.playback.is_some() => "Reconnecting…".to_string(),
+            (false, _, _) => "Connecting…".to_string(),
+            (true, Some(drift), Some(Status::Playing)) => {
+                let ms = (drift * 1000.0).round();
+                format!(
+                    "{} · {ms:+.0} ms",
+                    if drift.abs() < 0.3 {
+                        "In sync"
+                    } else {
+                        "Catching up"
+                    }
+                )
+            }
+            _ => "Connected".to_string(),
+        };
+        // On their own, a room is nothing they need to know about.
+        let line = (company || !room.online).then(|| {
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(el().size(7.0, 7.0).radius(3.5).fill(if room.online {
+                    ink::accent()
+                } else {
+                    ink::faint()
+                }))
+                .child(
+                    text(format!("Room {} · {sync}", room.code))
+                        .key("sync")
+                        .font(style(13.0, 400.0))
+                        .color(ink::muted()),
+                )
+        });
+        left = left.children(line);
+        let label = match (&room.invite_code, ui.just_copied()) {
+            (_, Some(_)) => "Copied".to_string(),
+            (Some(code), None) => format!("Invite {}", spaced(code)),
+            (None, None) => "Copy invite".into(),
+        };
+        let alone = !company;
+        bar = bar
+            .children(alone.then(back))
+            .child(left.pt(if alone { 6.0 } else { 0.0 }))
+            .child(el().grow(1.0))
+            .child(faces(ui, room))
+            .children(
+                (room.is_host && company)
+                    .then(|| pill("Host tools", false, |ui: &mut Ui| ui.host_tools = true)),
+            )
+            .child(
+                pill(&label, false, |ui: &mut Ui, tx: &mut Tx| ui.copy_invite(tx))
+                    .key("copy-invite")
+                    .help("Copy the invite for your friends"),
+            )
+            .children(company.then(|| pill("Leave", false, |ui: &mut Ui| ui.leave())));
+    } else {
+        bar = bar
+            .child(back())
+            .child(left.pt(6.0))
+            .child(el().grow(1.0))
+            .child(pill(
+                if s.opening_room {
+                    "Opening a room…"
+                } else {
+                    "Watch with friends"
+                },
+                false,
+                |ui: &mut Ui| {
+                    ui.start_room();
+                },
+            ));
+    }
+    match &s.notice {
+        Some(notice) => el()
+            .key("top-with-notice")
+            .absolute(0.0, 0.0)
+            .size(width, 130.0)
+            .child(bar)
+            .child(
+                text(notice.clone())
+                    .key("notice-line")
+                    .absolute(22.0, 84.0)
+                    .font(style(13.0, 500.0))
+                    .color(ink::warning())
+                    .px(14.0)
+                    .py(7.0)
+                    .radius(17.0)
+                    .fill(ink::glass()),
+            ),
+        None => bar,
+    }
+}
+
+pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
+    let s = &ui.s;
+    let shown = ui.scrub.unwrap_or(s.time);
+    let playing = s.playing;
+    let play = el()
+        .key("play")
+        .size(44.0, 44.0)
+        .center()
+        .radius(22.0)
+        .fill(ink::text())
+        .hover_fill(Color::srgb(0xe2e2e2))
+        .label(if playing { "Pause" } else { "Play" })
+        .child(draw(
+            if playing { icon::PAUSE } else { icon::PLAY },
+            22.0,
+            true,
+            Color::srgb(0x000000),
+        ))
+        .on_press(|ui: &mut Ui| ui.send(Command::TogglePlay));
+    let clock = row()
+        .child(
+            text(format_time(shown))
+                .key("time")
+                .font(digits(14.0, 600.0))
+                .color(ink::text()),
+        )
+        .child(
+            text(format!(" / {}", format_time(s.duration)))
+                .font(digits(14.0, 400.0))
+                .color(ink::muted()),
+        );
+    let volume = if s.muted {
+        0.0
+    } else {
+        (s.volume / 100.0).clamp(0.0, 1.0) as f32
+    };
+    // The smallest window has room for the buttons only. The arrow keys still change the volume.
+    let tight = width < 900.0;
+    let title = ui.playing_title();
+    let line = |line: String| {
+        text(line)
+            .key("how")
+            .font(digits(12.0, 400.0))
+            .color(ink::faint())
+            .shrink()
+            .truncate()
+    };
+    // Opens the card about this PC's copy.
+    let your_copy = |label: &'static str, word: String| {
+        row()
+            .key("your-copy")
+            .h(30.0)
+            .px(10.0)
+            .shrink()
+            .min_w(0.0)
+            .center_y()
+            .radius(15.0)
+            .fill(if ui.download_open {
+                Color::srgb(0xffffff).alpha(0.14)
+            } else {
+                ink::clear()
+            })
+            .hover_fill(Color::srgb(0xffffff).alpha(0.2))
+            .label(label)
+            .help(label)
+            .child(line(word))
+            .on_press(|ui: &mut Ui| {
+                ui.download_open = !ui.download_open;
+                (ui.tracks_open, ui.browse.panel) = (false, None);
+            })
+    };
+    let how = match &s.download {
+        _ if s.copy.is_some() => your_copy("Your copy", "Your copy".into()),
+        Some(download) => {
+            let percent = (download.part * 100.0).floor();
+            your_copy(
+                "Your download",
+                if tight {
+                    format!("{percent:.0}%")
+                } else if download.part >= 1.0 {
+                    "Downloaded".into()
+                } else {
+                    format!("{percent:.0}% · {}", speed(download))
+                },
+            )
+        }
+        None if tight => el(),
+        None => line(format!(
+            "Decoded by {}, shown by {}",
+            s.decoder.as_deref().unwrap_or("processor"),
+            ui.video.as_ref().map_or("", Video::describe)
+        )),
+    };
+    let controls = row()
+        .gap(6.0)
+        .center_y()
+        .child(play)
+        .child(el().w(4.0))
+        .child(icon_button(
+            icon::BACK,
+            "Back 10 seconds",
+            false,
+            |ui: &mut Ui| {
+                ui.send(Command::Jump(-JUMP_SEC));
+            },
+        ))
+        .child(icon_button(
+            icon::FORWARD,
+            "Forward 10 seconds",
+            false,
+            |ui: &mut Ui| {
+                ui.send(Command::Jump(JUMP_SEC));
+            },
+        ))
+        .child(icon_button(
+            icon::STOP,
+            if s.room.is_some() {
+                "Stop for everyone"
+            } else {
+                "Stop"
+            },
+            false,
+            |ui: &mut Ui| ui.send(Command::Stop),
+        ))
+        .child(icon_button(
+            if s.muted { icon::MUTED } else { icon::LOUD },
+            "Mute",
+            false,
+            |ui: &mut Ui| ui.send(Command::ToggleMute),
+        ))
+        .children((!tight).then(|| {
+            slider("volume", "Volume", 84.0, volume, |ui, part, _| {
+                ui.send(Command::Volume(f64::from(part) * 100.0));
+            })
+        }))
+        .child(el().w(8.0))
+        .child(clock)
+        .child(el().grow(1.0))
+        .child(how)
+        .children(title.and_then(|title| title.id.as_ref()).map(|_| {
+            icon_button(icon::SWAP, "Change source", false, |ui: &mut Ui| {
+                ui.change_source();
+            })
+        }))
+        .children(title.and_then(|title| title.show.as_ref()).map(|_| {
+            let open = ui.browse.panel.is_some();
+            icon_button(icon::EPISODES, "Episodes", open, |ui: &mut Ui| {
+                ui.toggle_episodes();
+            })
+        }))
+        .child(icon_button(
+            icon::OPEN,
+            "Open a movie or subtitles",
+            false,
+            |ui: &mut Ui, tx: &mut Tx| {
+                ui.open_file(tx);
+            },
+        ))
+        .child(icon_button(
+            icon::TRACKS,
+            "Subtitles and sound",
+            ui.tracks_open,
+            |ui: &mut Ui| ui.toggle_tracks(),
+        ))
+        .children(s.room.is_some().then(|| {
+            let open = ui.chat_open && ui.browse.panel.is_none();
+            icon_button(icon::CHAT, "Chat", open, move |ui: &mut Ui, tx: &mut Tx| {
+                ui.show_chat(!open, tx);
+            })
+        }))
+        .child(icon_button(
+            icon::FULL,
+            "Full screen",
+            false,
+            |_: &mut Ui, tx: &mut Tx| {
+                tx.toggle_full_screen();
+            },
+        ));
+    let part = if s.duration > 0.0 {
+        (shown / s.duration).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    };
+    col()
+        .key("bottom")
+        .absolute(0.0, height - BAR_HEIGHT)
+        .size(width, BAR_HEIGHT)
+        .px(22.0)
+        .pt(26.0)
+        .gap(6.0)
+        .gradient(ink::clear(), Color::srgb(0x000000).alpha(0.85))
+        .transition(Transition::opacity())
+        // A near miss of a button isn't a press on the picture, which pauses for everyone.
+        .on_background_press(|_: &mut Ui| ())
+        .child(seek_marks(ui, width - 44.0).child(slider(
+            "seek",
+            "Playback position",
+            width - 44.0,
+            part,
+            |ui, part, phase| {
+                let to = f64::from(part) * ui.s.duration;
+                if phase == Phase::Up {
+                    ui.scrub = None;
+                    ui.s.time = to;
+                    ui.send(Command::Seek(to));
+                } else {
+                    ui.scrub = Some(to);
+                }
+            },
+        )))
+        .child(controls)
+}
+
+/// A tick over the seek bar for every moment someone wrote about.
+fn seek_marks(ui: &Ui, width: f32) -> El {
+    let length = ui.s.duration;
+    let chat = ui.s.room.as_ref().map_or(&[][..], |room| &room.chat);
+    let mut places: Vec<i32> = chat
+        .iter()
+        .filter(|m| length > 0.0 && m.movie_time_sec > 0.0 && m.movie_time_sec <= length)
+        .map(|m| ((m.movie_time_sec / length) as f32 * (width - 12.0) + 5.0) as i32)
+        .collect();
+    places.sort_unstable();
+    places.dedup();
+    el().key("seek-bar")
+        .size(width, 20.0)
+        .children(places.into_iter().map(|at| {
+            el().absolute(at as f32, 0.0)
+                .size(2.0, 5.0)
+                .radius(1.0)
+                .fill(ink::muted())
+                .a11y_hidden()
+        }))
+}
+
+/// Who paused or moved the movie, for a moment.
+pub fn done_by(ui: &Ui, width: f32) -> Option<El> {
+    let action =
+        ui.s.room
+            .as_ref()?
+            .playback
+            .as_ref()?
+            .last_action
+            .as_ref()?;
+    let who = action.name.as_deref().unwrap_or("Someone");
+    let at = format_time(action.position_sec);
+    let line = match action.kind.as_str() {
+        "play" => name_first(who, &format!(" pressed play at {at}")),
+        "pause" => name_first(who, &format!(" paused at {at}")),
+        "seek" => name_first(who, &format!(" skipped to {at}")),
+        "stop" => name_first(who, " stopped the movie"),
+        "source" => name_first(who, " loaded a new movie"),
+        "resume" => text("Everyone's caught up, playing"),
+        "empty" => text(format!("Paused at {at} when everyone left")),
+        // The room says itself who it waits for.
+        _ => return None,
+    };
+    Some(
+        el().key("done")
+            .absolute(0.0, 76.0)
+            .w(width)
+            .center()
+            .child(
+                line.font(digits(13.0, 500.0))
+                    .color(ink::text())
+                    .px(16.0)
+                    .py(7.0)
+                    .radius(17.0)
+                    .fill(ink::glass()),
+            ),
+    )
+}
+
+/// `jumps`: pressing its time takes everyone there.
+pub fn message(m: &crate::protocol::ChatMessage, jumps: bool) -> El {
+    let to = m.movie_time_sec;
+    let at = text(format_time(to)).key("at").font(digits(12.0, 500.0));
+    let said = col()
+        .gap(2.0)
+        .grow(1.0)
+        .min_w(0.0)
+        .child(
+            row()
+                .gap(8.0)
+                .items_baseline()
+                .child(
+                    text(m.name.clone())
+                        .font(style(13.0, 600.0))
+                        .color(name_color(&m.member_id)),
+                )
+                .child(if jumps {
+                    at.color(ink::accent_text())
+                        .cursor(Cursor::Pointer)
+                        .on_press(move |ui: &mut Ui| ui.send(Command::Seek(to)))
+                } else {
+                    at.color(ink::faint())
+                }),
+        )
+        .child(
+            text(m.text.clone())
+                .font(style(14.0, 400.0))
+                .color(ink::text())
+                .dir_by_paragraph()
+                .wrap(),
+        );
+    row()
+        .key(format!("m{}", m.id))
+        .gap(10.0)
+        .items_start()
+        .child(avatar(&m.member_id, &m.name, 28.0))
+        .child(said)
+}
+
+/// The chat, in what's left of the column at the side.
+pub fn chat_panel(ui: &Ui, room: &RoomView) -> El {
+    let send = |ui: &mut Ui, _: &mut Tx| {
+        ui.send(Command::Chat(ui.draft.text.clone()));
+        ui.draft.replace_text("");
+    };
+    col()
+        .key("chat")
+        .w(SIDE_WIDTH)
+        .grow(1.0)
+        .min_h(0.0)
+        .padding(16.0)
+        .gap(12.0)
+        .radius(20.0)
+        .fill(ink::glass())
+        .label("Chat")
+        // The movie under it isn't there to press.
+        .on_background_press(|_: &mut Ui| ())
+        .child(
+            row()
+                .center_y()
+                .child(
+                    text("Chat")
+                        .font(style(16.0, 600.0))
+                        .color(ink::text())
+                        .role("heading")
+                        .grow(1.0),
+                )
+                .child(icon_button(
+                    icon::CLOSE,
+                    "Close chat",
+                    false,
+                    |ui: &mut Ui, tx: &mut Tx| ui.show_chat(false, tx),
+                )),
+        )
+        .child(
+            col()
+                .key("messages")
+                .gap(12.0)
+                .children(room.chat.is_empty().then(|| {
+                    text(
+                        "No messages yet. Everything you send is stamped with the scene it's \
+                         about.",
+                    )
+                    .font(style(13.0, 400.0))
+                    .color(ink::faint())
+                    .wrap()
+                }))
+                .children(room.chat.iter().map(|m| message(m, true)))
+                .scroll(ScrollSpec::stick_bottom())
+                .grow(1.0)
+                .min_h(0.0),
+        )
+        .child(
+            row()
+                .h(40.0)
+                .center_y()
+                .radius(20.0)
+                .fill(ink::raised())
+                .child(
+                    field(
+                        &ui.draft,
+                        &format!("Message at {}", format_time(ui.s.time)),
+                        |ui| &mut ui.draft,
+                    )
+                    .key("draft")
+                    .label("Message")
+                    .dir_by_paragraph()
+                    .on_submit(send)
+                    // Its own padding, so a click anywhere in the pill lands in the field.
+                    .pl(16.0)
+                    .py(10.0)
+                    .grow(1.0),
+                )
+                .child(el().padding(3.0).child(pill("Send", true, send).h(34.0))),
+        )
+}
+
+/// With the chat closed, a new message shows for a moment.
+pub fn heard(ui: &Ui) -> Option<El> {
+    let (id, at) = ui.heard?;
+    if at.elapsed() > MESSAGE_SHOWS {
+        return None;
+    }
+    let found = ui.s.room.as_ref()?.chat.iter().rev().find(|m| m.id == id)?;
+    Some(
+        el().key("heard")
+            .max_w(SIDE_WIDTH)
+            .px(16.0)
+            .py(12.0)
+            .radius(16.0)
+            .fill(ink::glass())
+            .transition(Transition::opacity())
+            .child(message(found, true)),
+    )
+}

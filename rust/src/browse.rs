@@ -1,0 +1,712 @@
+//! What browsing shows and does: the addons' lists, search, a title's page, choosing a source and
+//! managing addons. `browse_view.rs` draws it. Addons are asked on other threads, and what they
+//! say is taken in by `Browse::take_in`.
+
+use crate::addon_parse::{Card, Day, Details, Episode, StreamSource, Streams};
+use crate::addons::{AddonInfo, Addons, Found, Row, Rows, write_whole};
+use crate::catalog::{Category, category_rows, episode_to_play, seasons};
+use crate::pictures::Pictures;
+use crate::playing::{PickedFrom, PlayingTitle, Show, Titles, Watch, info_hash, similar};
+use crate::protocol::Source;
+use rune::{TextEdit, Waker};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+/// Search runs once typing rests this long.
+pub const SEARCH_WAIT: Duration = Duration::from_millis(350);
+/// The big picture on top is one of this many titles from the first list.
+const FEATURED_FROM: usize = 10;
+/// A row brings more once this few titles are left to scroll to.
+const KEEP_AHEAD: usize = 8;
+
+type Update = Box<dyn FnOnce(&mut Browse) + Send>;
+
+pub struct Browse {
+    addons: Arc<Addons>,
+    updates: (Sender<Update>, Receiver<Update>),
+    waker: Option<Waker>,
+    pub pictures: Option<Pictures>,
+    /// Pixels per point of the window, which pictures are decoded for.
+    pub scale: f32,
+    pub category: Category,
+    /// How far down each screen, and the open title's page, is scrolled.
+    pub tops: HashMap<&'static str, f32>,
+    /// Every list the addons offer, once they've said.
+    pub lists: Option<Rows>,
+    /// The ones this screen shows.
+    pub rows: Vec<Arc<Row>>,
+    pub shelves: HashMap<String, Shelf>,
+    featured: HashMap<(Category, String), Option<Card>>,
+    pub search: TextEdit,
+    typed: Option<Instant>,
+    /// What was searched for last, and what came of it.
+    pub found: (String, Option<Found>),
+    pub open: Option<OpenTitle>,
+    pub sources: Option<Sources>,
+    /// The episodes of the show that's playing, over the player.
+    pub panel: Option<Panel>,
+    pub managing: Option<Managing>,
+    pub remembered: Remembered,
+}
+
+/// The titles of a row, as far as they've been asked for.
+pub struct Shelf {
+    pub titles: Vec<Card>,
+    /// Where the next page starts; None at the end of the list.
+    pub next: Option<usize>,
+    loading: bool,
+    pub failed: bool,
+    /// How far along it's scrolled, and up to which title it shows.
+    pub left: f32,
+    shows_to: usize,
+}
+
+pub struct OpenTitle {
+    pub card: Card,
+    /// None while they're on their way.
+    pub details: Option<Result<Details, String>>,
+    pub season: u32,
+}
+
+/// A show's episodes over the player, to switch without leaving.
+pub struct Panel {
+    pub kind: String,
+    pub show: Show,
+    /// The episode that's playing, when it's known.
+    pub current: Option<String>,
+    /// None while they're on their way.
+    pub episodes: Option<Result<Vec<Episode>, String>>,
+    pub season: u32,
+    /// The list has been moved to the current episode.
+    pub placed: bool,
+}
+
+/// Where a movie or episode can be watched, as the person's addons say.
+pub struct Sources {
+    pub watch: Watch,
+    /// None until it's known which addons to ask.
+    pub addons: Option<Vec<SourceAddon>>,
+    /// Which addon's which source.
+    pub chosen: Option<(usize, usize)>,
+    /// Where the episode before came from: a source like it is chosen to begin with.
+    like: Option<PickedFrom>,
+    /// What's playing now, when that's this movie or episode.
+    pub playing: Option<Source>,
+    pub rights: bool,
+    /// The try to play that's going on, by its number.
+    pub trying: Option<u32>,
+    pub problem: Option<String>,
+}
+
+pub struct SourceAddon {
+    id: String,
+    pub name: String,
+    /// None while it's thinking.
+    pub answer: Option<Result<Streams, String>>,
+}
+
+/// The addons, to turn on and off, remove or add.
+pub struct Managing {
+    pub link: TextEdit,
+    pub addons: Option<Vec<AddonInfo>>,
+    pub busy: bool,
+    pub problem: Option<String>,
+}
+
+/// What's kept between starts, in remembered.json.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Remembered {
+    pub name: String,
+    /// By show, the episode played last on this PC.
+    pub episodes: BTreeMap<String, String>,
+    pub titles: Titles,
+}
+
+fn remembered_file() -> PathBuf {
+    crate::folders::data().join("remembered.json")
+}
+
+pub fn row_key(row: &Row) -> String {
+    let genre = row.genre.as_deref().unwrap_or_default();
+    format!("{}|{}|{}|{genre}", row.addon_id, row.kind, row.id)
+}
+
+impl Browse {
+    pub fn new() -> Browse {
+        let folder = crate::folders::data();
+        let remembered = std::fs::read(remembered_file())
+            .ok()
+            .and_then(|json| serde_json::from_slice(&json).ok());
+        Browse {
+            addons: Arc::new(Addons::open(&folder, crate::web::fetcher())),
+            updates: channel(),
+            waker: None,
+            pictures: None,
+            scale: 1.0,
+            category: Category::Home,
+            tops: HashMap::new(),
+            lists: None,
+            rows: Vec::new(),
+            shelves: HashMap::new(),
+            featured: HashMap::new(),
+            search: TextEdit::new(""),
+            typed: None,
+            found: (String::new(), None),
+            open: None,
+            sources: None,
+            panel: None,
+            managing: None,
+            remembered: remembered.unwrap_or_default(),
+        }
+    }
+
+    /// For whatever else looks things up in them.
+    pub fn addons(&self) -> Arc<Addons> {
+        self.addons.clone()
+    }
+
+    pub fn start(&mut self, waker: Waker) {
+        self.waker = Some(waker.clone());
+        let (updates, wake) = (self.updates.0.clone(), waker.clone());
+        let arrived = move |arrived| {
+            let update: Update = Box::new(move |browse| {
+                if let Some(pictures) = &browse.pictures {
+                    pictures.arrived(arrived, browse.scale);
+                }
+            });
+            updates.send(update).ok();
+            wake();
+        };
+        self.pictures = Some(Pictures::new(&self.addons, waker, arrived));
+        let addons = self.addons.clone();
+        std::thread::spawn(move || addons.tidy());
+        self.load_lists();
+    }
+
+    /// Does something slow with the addons on another thread, then takes in what came of it.
+    fn ask<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Addons) -> T + Send + 'static,
+        then: impl FnOnce(&mut Browse, T) + Send + 'static,
+    ) {
+        let (addons, updates) = (self.addons.clone(), self.updates.0.clone());
+        let Some(waker) = self.waker.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let result = work(&addons);
+            let update: Update = Box::new(move |browse| then(browse, result));
+            updates.send(update).ok();
+            waker();
+        });
+    }
+
+    /// Takes in what other threads have finished. Whether there was anything.
+    pub fn take_in(&mut self) -> bool {
+        let updates: Vec<Update> = self.updates.1.try_iter().collect();
+        let any = !updates.is_empty();
+        for update in updates {
+            update(self);
+        }
+        any | self.pictures.as_ref().is_some_and(Pictures::any_new)
+    }
+
+    // ---- the lists ----
+
+    pub fn load_lists(&mut self) {
+        self.ask(Addons::rows, |browse, lists| {
+            browse.lists = Some(lists);
+            browse.lay_out();
+        });
+    }
+
+    fn lay_out(&mut self) {
+        let lists = self.lists.as_ref().map_or(&[][..], |lists| &lists.rows);
+        self.rows = category_rows(lists, self.category)
+            .into_iter()
+            .map(Arc::new)
+            .collect();
+        self.feature();
+    }
+
+    pub fn show(&mut self, category: Category) {
+        self.search.replace_text("");
+        self.category = category;
+        self.tops.insert(category.name(), 0.0);
+        self.lay_out();
+    }
+
+    /// The first page of a row, or its next one.
+    pub fn more(&mut self, row: &Arc<Row>) {
+        let key = row_key(row);
+        let shelf = self.shelves.entry(key.clone()).or_default();
+        let (false, Some(from)) = (shelf.loading, shelf.next) else {
+            return;
+        };
+        (shelf.loading, shelf.failed) = (true, false);
+        let (asked, row) = (row.clone(), row.clone());
+        self.ask(
+            move |addons| addons.page(&asked, from),
+            move |browse, page| {
+                let shelf = browse.shelves.entry(key).or_default();
+                shelf.loading = false;
+                let Ok(page) = page else {
+                    shelf.failed = true;
+                    return;
+                };
+                let before = shelf.titles.len();
+                for card in page.titles {
+                    let is_new = |t: &Card| t.id != card.id || t.kind != card.kind;
+                    if shelf.titles.iter().all(is_new) {
+                        shelf.titles.push(card);
+                    }
+                }
+                // An addon that ignores "from number N on" sends the same titles forever.
+                shelf.next = page.next.filter(|_| shelf.titles.len() > before);
+                if before == 0 {
+                    browse.feature();
+                } else {
+                    browse.keep_ahead(&row);
+                }
+            },
+        );
+    }
+
+    /// The row shows its titles up to this one.
+    pub fn row_shows(&mut self, row: &Arc<Row>, to: usize) {
+        if let Some(shelf) = self.shelves.get_mut(&row_key(row)) {
+            shelf.shows_to = to;
+        }
+        self.keep_ahead(row);
+    }
+
+    fn keep_ahead(&mut self, row: &Arc<Row>) {
+        let ends_soon = self.shelves.get(&row_key(row)).is_some_and(|shelf| {
+            !shelf.failed
+                && !shelf.titles.is_empty()
+                && shelf.shows_to + KEEP_AHEAD > shelf.titles.len()
+        });
+        if ends_soon {
+            self.more(row);
+        }
+    }
+
+    /// Chooses the big picture on top, once the first list is here.
+    fn feature(&mut self) {
+        let Some(key) = self.rows.first().map(|row| row_key(row)) else {
+            return;
+        };
+        let Some(shelf) = self.shelves.get(&key).filter(|s| !s.titles.is_empty()) else {
+            return;
+        };
+        self.featured
+            .entry((self.category, key))
+            .or_insert_with(|| {
+                let good: Vec<&Card> = shelf
+                    .titles
+                    .iter()
+                    .take(FEATURED_FROM)
+                    .filter(|card| card.background.is_some() && card.description.is_some())
+                    .collect();
+                let any = getrandom::u32().unwrap_or_default() as usize;
+                good.get(any % good.len().max(1))
+                    .map(|card| (*card).clone())
+            });
+    }
+
+    pub fn featured(&self) -> Option<&Card> {
+        let key = row_key(self.rows.first()?);
+        self.featured.get(&(self.category, key))?.as_ref()
+    }
+
+    // ---- search ----
+
+    pub fn query(&self) -> &str {
+        self.search.text.trim()
+    }
+
+    pub fn typed(&mut self) {
+        self.typed = Some(Instant::now());
+    }
+
+    /// Searches once typing has rested. Returns how long to wait until then.
+    pub fn search_when_rested(&mut self) -> Option<Duration> {
+        let since = self.typed?;
+        if let Some(left) = SEARCH_WAIT
+            .checked_sub(since.elapsed())
+            .filter(|left| !left.is_zero())
+        {
+            return Some(left);
+        }
+        self.typed = None;
+        let query = self.query().to_string();
+        if query.is_empty() || query == self.found.0 {
+            return None;
+        }
+        self.found = (query.clone(), None);
+        self.tops.insert(SEARCH, 0.0);
+        self.ask(
+            {
+                let query = query.clone();
+                move |addons| addons.search(&query)
+            },
+            move |browse, found| {
+                if browse.found.0 == query {
+                    browse.found.1 = Some(found);
+                }
+            },
+        );
+        None
+    }
+
+    // ---- a title's page ----
+
+    pub fn open_title(&mut self, card: Card) {
+        let (kind, id) = (card.kind.clone(), card.id.clone());
+        self.tops.insert(TITLE, 0.0);
+        self.open = Some(OpenTitle {
+            card,
+            details: None,
+            season: 1,
+        });
+        let asked = (kind.clone(), id.clone());
+        self.ask(
+            move |addons| addons.details(&asked.0, &asked.1),
+            move |browse, details| {
+                let last = browse.remembered.episodes.get(&id).cloned();
+                let Some(open) = &mut browse.open else { return };
+                if open.card.id != id || open.card.kind != kind {
+                    return;
+                }
+                if let Ok(details) = &details {
+                    let next = episode_to_play(&details.episodes, last.as_deref(), Day::today());
+                    let first = seasons(&details.episodes).first().copied();
+                    open.season = next.map(|e| e.season).or(first).unwrap_or(1);
+                }
+                open.details = Some(details);
+            },
+        );
+    }
+
+    /// What the open title's Play button plays, if it's a show.
+    pub fn next_episode(&self) -> Option<&Episode> {
+        let open = self.open.as_ref()?;
+        let details = open.details.as_ref()?.as_ref().ok()?;
+        let last = self.remembered.episodes.get(&open.card.id);
+        episode_to_play(&details.episodes, last.map(String::as_str), Day::today())
+    }
+
+    /// The open title, or an episode of it, as something to watch.
+    pub fn watch(&self, episode: Option<&Episode>) -> Option<Watch> {
+        let card = self.open.as_ref()?.shown();
+        Some(match episode {
+            Some(episode) => Watch {
+                kind: card.kind,
+                id: episode.id.clone(),
+                title: episode_title(&card.name, episode),
+                show: Some(Show {
+                    id: card.id,
+                    name: card.name,
+                }),
+            },
+            None => Watch {
+                kind: card.kind,
+                id: card.id,
+                title: match &card.year {
+                    Some(year) => {
+                        let first: String = year.chars().take(4).collect();
+                        format!("{} ({first})", card.name)
+                    }
+                    None => card.name,
+                },
+                show: None,
+            },
+        })
+    }
+
+    /// The open title, for a file of the person's own that they play from its page.
+    pub fn own_title(&self) -> Option<PlayingTitle> {
+        let watch = self.watch(None)?;
+        let details = self.open.as_ref()?.details.as_ref();
+        let is_show = matches!(details, Some(Ok(details)) if !details.episodes.is_empty());
+        let show = is_show.then(|| Show {
+            id: watch.id.clone(),
+            name: self
+                .open
+                .as_ref()
+                .map(|open| open.shown().name)
+                .unwrap_or_default(),
+        });
+        Some(PlayingTitle {
+            // It could be any of a show's episodes.
+            id: (!is_show).then_some(watch.id),
+            kind: watch.kind,
+            title: watch.title,
+            show,
+            from: None,
+        })
+    }
+
+    // ---- the episodes over the player ----
+
+    pub fn open_panel(&mut self, title: &PlayingTitle) {
+        let Some(show) = title.show.clone() else {
+            return;
+        };
+        let asked = (title.kind.clone(), show.id.clone());
+        let id = show.id.clone();
+        self.panel = Some(Panel {
+            kind: title.kind.clone(),
+            show,
+            current: title.id.clone(),
+            episodes: None,
+            season: 1,
+            placed: false,
+        });
+        self.ask(
+            move |addons| addons.details(&asked.0, &asked.1),
+            move |browse, details| {
+                let Some(panel) = browse.panel.as_mut().filter(|p| p.show.id == id) else {
+                    return;
+                };
+                let episodes = details.map(|details| details.episodes);
+                if let Ok(episodes) = &episodes {
+                    let playing = episodes
+                        .iter()
+                        .find(|e| Some(&e.id) == panel.current.as_ref());
+                    let first = seasons(episodes).first().copied();
+                    panel.season = playing.map(|e| e.season).or(first).unwrap_or(1);
+                }
+                panel.episodes = Some(episodes);
+            },
+        );
+    }
+
+    // ---- choosing a source ----
+
+    /// `like` is where the last one came from, and `playing` what's playing if it's the same title.
+    pub fn find_sources(
+        &mut self,
+        watch: Watch,
+        like: Option<PickedFrom>,
+        playing: Option<Source>,
+    ) {
+        self.sources = Some(Sources {
+            watch: watch.clone(),
+            addons: None,
+            chosen: None,
+            like,
+            playing,
+            rights: false,
+            trying: None,
+            problem: None,
+        });
+        let asked = watch.clone();
+        self.ask(
+            move |addons| addons.stream_addons(&asked.kind, &asked.id),
+            move |browse, addons| {
+                let Some(sources) = browse.sources.as_mut().filter(|s| s.watch == watch) else {
+                    return;
+                };
+                let addon = |(id, name)| SourceAddon {
+                    id,
+                    name,
+                    answer: None,
+                };
+                let addons: Vec<SourceAddon> = addons.into_iter().map(addon).collect();
+                let ids: Vec<String> = addons.iter().map(|addon| addon.id.clone()).collect();
+                sources.addons = Some(addons);
+                // Each addon's sources show as soon as it answers.
+                for id in ids {
+                    let (asked, watch) = (watch.clone(), watch.clone());
+                    let addon_id = id.clone();
+                    browse.ask(
+                        move |addons| addons.streams(&addon_id, &asked.kind, &asked.id),
+                        move |browse, answer| {
+                            let sources = browse.sources.as_mut().filter(|s| s.watch == watch);
+                            if let Some(sources) = sources {
+                                sources.answered(&id, answer);
+                            }
+                        },
+                    );
+                }
+            },
+        );
+    }
+
+    /// The chosen source is what's playing now.
+    pub fn plays(&mut self, source: &Source) {
+        let Some(sources) = self.sources.take() else {
+            return;
+        };
+        self.panel = None;
+        let from = sources.picked_from();
+        let watch = sources.watch;
+        if let Some(show) = &watch.show {
+            let episodes = &mut self.remembered.episodes;
+            episodes.insert(show.id.clone(), watch.id.clone());
+        }
+        let title = PlayingTitle {
+            kind: watch.kind,
+            id: Some(watch.id),
+            title: watch.title,
+            show: watch.show,
+            from,
+        };
+        self.remembered.titles.add(source, title);
+        self.remember();
+    }
+
+    pub fn remember(&self) {
+        let json = serde_json::to_vec_pretty(&self.remembered).expect("only text");
+        // Best effort: without it Play offers the first episode again.
+        write_whole(&remembered_file(), &json).ok();
+    }
+
+    // ---- managing addons ----
+
+    pub fn manage(&mut self) {
+        self.managing = Some(Managing {
+            link: TextEdit::new(""),
+            addons: None,
+            busy: false,
+            problem: None,
+        });
+        self.ask(Addons::list, |browse, addons| {
+            if let Some(managing) = &mut browse.managing {
+                managing.addons = Some(addons);
+            }
+        });
+    }
+
+    fn change_addons(
+        &mut self,
+        change: impl FnOnce(&Addons) -> Result<(), String> + Send + 'static,
+        then: impl FnOnce(&mut Managing) + Send + 'static,
+    ) {
+        let Some(managing) = self.managing.as_mut().filter(|m| !m.busy) else {
+            return;
+        };
+        (managing.busy, managing.problem) = (true, None);
+        self.ask(
+            |addons| (change(addons), addons.list()),
+            |browse, (changed, addons)| {
+                if let Some(managing) = &mut browse.managing {
+                    managing.busy = false;
+                    managing.addons = Some(addons);
+                    match &changed {
+                        Ok(()) => then(managing),
+                        Err(e) => managing.problem = Some(e.clone()),
+                    }
+                }
+                if changed.is_ok() {
+                    // What was found before may be missing the new addon, or have the old one's.
+                    browse.found = (String::new(), None);
+                    browse.typed = Some(Instant::now());
+                    browse.load_lists();
+                }
+            },
+        );
+    }
+
+    pub fn add_addon(&mut self) {
+        let Some(managing) = &self.managing else {
+            return;
+        };
+        let link = managing.link.text.clone();
+        self.change_addons(
+            move |addons| addons.add(&link),
+            |managing| managing.link.replace_text(""),
+        );
+    }
+
+    pub fn remove_addon(&mut self, id: String) {
+        self.change_addons(move |addons| addons.remove(&id), |_| ());
+    }
+
+    pub fn set_addon(&mut self, id: String, enabled: bool) {
+        self.change_addons(move |addons| addons.set_enabled(&id, enabled), |_| ());
+    }
+}
+
+/// The names of the scrolling pages that aren't a category's.
+pub const SEARCH: &str = "Search";
+pub const TITLE: &str = "Title";
+
+impl Default for Shelf {
+    fn default() -> Shelf {
+        Shelf {
+            titles: Vec::new(),
+            next: Some(0),
+            loading: false,
+            failed: false,
+            left: 0.0,
+            shows_to: 0,
+        }
+    }
+}
+
+impl Shelf {
+    /// A list with nothing in it isn't worth a row.
+    pub fn is_empty(&self) -> bool {
+        self.titles.is_empty() && self.next.is_none()
+    }
+}
+
+impl OpenTitle {
+    /// What the list already said shows at once; the details fill in the rest.
+    pub fn shown(&self) -> Card {
+        let mut card = self.card.clone();
+        if let Some(Ok(details)) = &self.details {
+            let more = details.card.clone();
+            card.background = more.background.or(card.background);
+            card.logo = more.logo.or(card.logo);
+            card.year = more.year.or(card.year);
+            card.description = more.description.or(card.description);
+        }
+        card
+    }
+}
+
+/// "Severance S01E02"
+pub fn episode_title(show: &str, episode: &Episode) -> String {
+    format!("{show} S{:02}E{:02}", episode.season, episode.episode)
+}
+
+impl Sources {
+    fn answered(&mut self, addon_id: &str, answer: Result<Streams, String>) {
+        let mut addons = self.addons.iter_mut().flatten().enumerate();
+        let Some((at, addon)) = addons.find(|(_, addon)| addon.id == addon_id) else {
+            return;
+        };
+        if let (None, Some(like), Ok(streams)) = (self.chosen, &self.like, &answer)
+            && like.addon_id == addon_id
+        {
+            self.chosen = similar(streams, like).map(|stream| (at, stream));
+        }
+        addon.answer = Some(answer);
+    }
+
+    fn picked_from(&self) -> Option<PickedFrom> {
+        let (addon, stream) = self.chosen?;
+        let addon = self.addons.as_ref()?.get(addon)?;
+        let stream = addon.answer.as_ref()?.as_ref().ok()?.streams.get(stream)?;
+        Some(PickedFrom {
+            addon_id: addon.id.clone(),
+            group: stream.group.clone(),
+            info_hash: info_hash(&stream.from),
+            name: stream.name.clone(),
+        })
+    }
+
+    pub fn chosen_source(&self) -> Option<&StreamSource> {
+        let (addon, stream) = self.chosen?;
+        let answer = self.addons.as_ref()?.get(addon)?.answer.as_ref()?;
+        Some(&answer.as_ref().ok()?.streams.get(stream)?.from)
+    }
+}

@@ -46,6 +46,25 @@ export interface CreateRoomResponse {
   hostKey: string;
 }
 
+/** Invite codes: what friends type instead of the link. Each one stands for a room and its token. */
+export const INVITE_CODE_LENGTH = 8;
+const INVITE_CODE_PATTERN = new RegExp(`^[0-9]{${INVITE_CODE_LENGTH}}$`);
+
+export function isInviteCode(value: string): boolean {
+  return INVITE_CODE_PATTERN.test(value);
+}
+
+/** What an invite code stands for: what's in the link. The body of POST /api/invites, and what GET /api/invites/<CODE> answers. */
+export interface Invite {
+  code: string;
+  inviteToken: string;
+}
+
+/** Response to POST /api/invites. */
+export interface InviteCodeResponse {
+  inviteCode: string;
+}
+
 export type ControlAction =
   | { type: "play"; positionSec: number; baseVersion: number }
   | { type: "pause"; positionSec: number; baseVersion: number }

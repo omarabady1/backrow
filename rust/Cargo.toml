@@ -1,0 +1,46 @@
+[package]
+name = "backrow-player"
+version = "0.0.1"
+edition = "2024"
+description = "Test player: BackRow's video, subtitles, chat and sync in Rust, with Rune drawing the window"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Rune has no releases, so this is pinned to one commit.
+rune = { git = "https://github.com/anomalyco/rune", rev = "be20cf71678a4cc1f1707ab4b9d2d27d3c920249", features = ["native-file-dialog"] }
+anyhow = "1"
+bytes = "1"
+dirs = "6"
+encoding_rs = "0.8"
+getrandom = "0.3"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+libloading = "0.8"
+librqbit = "9.1"
+percent-encoding = "2"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+sha2 = "0.10"
+tokio = { version = "1", features = ["io-util", "macros", "rt-multi-thread", "sync", "time"] }
+tokio-util = "0.7"
+# native-tls: Windows' own certificates and TLS, so nothing else has to be built or shipped.
+tungstenite = { version = "0.28", features = ["native-tls"] }
+ureq = { version = "3", default-features = false, features = ["gzip", "native-tls"] }
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.dev]
+opt-level = 1
+debug = 0
+
+# Rune checks its own paint reuse in debug builds, and that check stops the app now and then while a
+# sheet fades. A release build doesn't have the check.
+[profile.dev.package.rune-runtime-paint]
+debug-assertions = false
+
+[profile.release]
+strip = true

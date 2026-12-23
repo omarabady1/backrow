@@ -1,0 +1,68 @@
+# Moving BackRow to Rust
+
+BackRow's screens are being rebuilt here, a part at a time. The released app (Electron, in `desktop`
+and `client`) stays as it is until all of this is done, tried and released. This is the list of what
+it does, so nothing gets lost on the way: `[x]` is here, `[ ]` isn't yet.
+
+## 1. Browsing
+
+- [x] Home, Movies, Shows and Anime, as rows of posters from the addons; Movies and Shows have a row
+      per genre
+- [x] A big title on top, one of the first ten of the first list
+- [x] Rows load as they near the screen and bring more as they're scrolled; arrows move them along
+- [x] Search across every addon, by kind
+- [x] A title's page: backdrop, logo, facts, genres, story, people, seasons and episodes
+- [x] Play goes to the episode played last on this PC, else the first one that's out
+- [x] Addons: add by link, turn on and off, remove; Cinemeta comes with it
+- [x] Choosing a source: each addon's sources as it answers, torrents and direct links, and the
+      question about rights
+- [x] Answers and pictures kept on disk (60 MB and 300 MB), and used when an addon is down
+- [x] Playing a file from this PC from a title's page
+- [x] Leaving the movie comes back to the same spot
+- [x] The mouse's back button, Alt+Left and Escape step back
+
+## 2. Parties, downloads and settings
+
+- [x] Join by invite link, start a room, invite friends while watching
+- [x] New here: an 8-digit invite code instead of the link (needs the room server from this branch;
+      with an older one, or for friends on 0.2.0, there's the link)
+- [x] Who's in the room, with their faces and how they're doing, and a button for it at the top
+- [x] In step: play, pause, seek, waiting for someone who's loading, carrying on without them
+- [x] Chat with the movie's time, jump to a message's time, a pop-up while the chat is closed
+- [x] Every movie gets a room of its own, so inviting friends is one press; with no internet for the
+      room, it plays without one
+- [x] Starting an empty party
+- [x] Past parties: rejoin, start again, remove
+- [x] Ending a party for everyone, and stopping the movie for everyone
+- [x] Removing someone from the room; "wait for everyone" on or off
+- [x] Keep or delete a movie when the party ends; deleted after 7 days without an answer
+- [x] The downloads list: keep, show in folder, delete
+- [x] Settings: name, movies folder, always keep, download speed, upload limit
+- [x] Pausing the download from the player, and changing its speed there
+- [x] "Their BackRow is out of date", and how everyone's copy and connection is doing
+- [ ] Web seeds of torrents (librqbit has none)
+
+## 3. In the player
+
+- [x] Sound and subtitle tracks from the file, subtitle files from this PC
+- [x] Volume, mute, full screen, keys
+- [x] Finding subtitles online (Arabic and English), and sharing them with the room
+- [x] The host's subtitle choice and timing for everyone
+- [x] Subtitle timing, size, position and background; remembering the choice
+- [x] Your own copy of the movie instead of the download: remembered, checked, with its own timing
+- [x] The episode list in the player, and changing the source from the same spot
+- [x] The host's tools: load a movie, pick a file, a link or a torrent
+- [x] Direct links checked at every redirect, as the app does
+- [x] Chat opened and closed over the movie the way the app does it
+
+## 4. Becoming BackRow
+
+- [ ] One last Electron version saves what only it can read (name, member ids, host keys, subtitle
+      choices, last episodes) to a file
+- [ ] Settings, downloads, parties and addons carried over from the released app
+- [ ] `backrow://` invite links open the app, and a second start hands over to the first
+- [ ] Finding the room server by `server.json`
+- [ ] The installer, which must accept `--updated /S --force-run` from 0.2.0's updater
+- [ ] Updates
+
+Left out on purpose: the film stills of the old first screen, which is gone. The website keeps its own.

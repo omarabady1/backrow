@@ -1,0 +1,57 @@
+# Builds the Rust test player on Windows, opens it, and keeps the player and pictures of it.
+name: Rust player
+
+on:
+  push:
+    branches: [rust-rune-player]
+    paths: ["rust/**", ".github/workflows/rust-player.yml"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: rust
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-player-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+
+      - run: cargo test --release
+
+      - run: cargo build --release --bins --example share
+
+      - name: Put the player and libmpv in one folder
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item target/release/backrow-player.exe, README.md package
+          ./scripts/fetch-mpv.ps1 -To package
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backrow-player-test
+          path: rust/package
+
+      - name: Open it and take pictures
+        shell: pwsh
+        run: ./scripts/check-window.ps1 -Player package/backrow-player.exe -Pictures pictures -Share target/release/examples/share.exe
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: rust/pictures

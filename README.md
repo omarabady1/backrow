@@ -7,7 +7,8 @@ everyone else. The server only carries rooms, sync and chat; no video goes throu
 ## Layout
 
 - `shared/` message types, the app's bridge API (`desktop.ts`) and helpers used by every part
-- `server/` Cloudflare Worker: `POST /api/rooms`, the room WebSocket at `/ws/<CODE>`, `/healthz`,
+- `server/` Cloudflare Worker: `POST /api/rooms`, invite codes (`POST /api/invites` gives a room's,
+  `GET /api/invites/<8 digits>` looks one up), the room WebSocket at `/ws/<CODE>`, `/healthz`,
   and the website. Each room is a Durable Object (`room.ts`); its rules live in `room-core.ts`,
   which has no Cloudflare APIs so it's tested in plain Node.
 - `client/` React + Vite: the app's window, and, in a normal browser, the website (download page;
@@ -69,7 +70,9 @@ open to other programs). The window reaches the app only through `window.backrow
 - **Player shortcuts.** Space or K play/pause, ← → (J L) jump 10 s, for everyone. Just for you:
   ↑ ↓ volume, M mute, F fullscreen, C subtitles on/off, [ ] subtitles earlier/later.
 - **Invite links** are `https://<site>/r/CODE#t=TOKEN`. The site offers to open
-  `backrow://r/CODE#t=TOKEN`, which the app registers.
+  `backrow://r/CODE#t=TOKEN`, which the app registers. The Rust version also has **invite codes**:
+  8 digits that stand for a room and its token (`invite-core.ts`). Ten wrong ones from one network
+  within 10 minutes and it has to wait; a code nobody used for 30 days goes.
 - **Updates.** The installer (`BackRow-Setup.exe`, NSIS, per user) and `latest.yml` are published to
   the public `omarabady1/backrow` releases; the app checks them on start (electron-updater).
 
