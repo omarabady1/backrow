@@ -75,7 +75,7 @@ function Slide($app, $name, $right, $down) {
   $times = 0..15 | ForEach-Object {
     $graphics.CopyFromScreen($at.X - 200, $at.Y - 20, 0, ($size.Height * $_), $size)
     $since.ElapsedMilliseconds
-    Start-Sleep -Milliseconds 15
+    Start-Sleep -Milliseconds 5
   }
   $bytes = New-Object System.IO.MemoryStream
   $bitmap.Save($bytes, [System.Drawing.Imaging.ImageFormat]::Jpeg)
@@ -104,9 +104,14 @@ function Try-Browsing($name, $video) {
   Click $app 446 -294
   Start-Sleep 2
   Picture "$name-settings"
+  # This machine has Windows' animations off, so what slides here slides everywhere.
+  Slide $app "$name-keep" -155 104
   # Down to how subtitles look.
-  [Check.Window]::SetCursorPos(400, 400) | Out-Null
-  [Check.Window]::mouse_event(0x800, 0, 0, 4294962296, [UIntPtr]::Zero)
+  Click $app -480 0
+  1..40 | ForEach-Object {
+    [Check.Window]::mouse_event(0x800, 0, 0, 4294967176, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 30
+  }
   Start-Sleep 2
   Slide $app "$name-slide" 400 85
   Picture "$name-settings-end"

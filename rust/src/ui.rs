@@ -1066,6 +1066,9 @@ pub fn on_key(ui: &mut Ui, e: &KeyEvent, tx: &mut Tx) -> bool {
 pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let (width, height) = cx.window_size();
     cx.focus_ring(2.0, 2.0, ink::pink());
+    // Things move even where Windows' "Animation effects" is off. Rune would only fade them then,
+    // so a selector's highlight would jump instead of sliding.
+    cx.reduced_motion(false);
     let root = el()
         .key("root")
         .w_full()
