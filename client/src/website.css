@@ -1,6 +1,12 @@
-/* The website, "Split screen": a loud red poster cut into rooms that all play one film.
-   WebsitePage loads this file on its own, so none of it reaches the app's window. */
-html, body { background: #c81e27; }
+/* The website, "Split screen": a loud red poster cut into rooms that all play one film. */
+:root { color-scheme: dark; }
+* { box-sizing: border-box; margin: 0; }
+html, body { background: #c81e27; -webkit-font-smoothing: antialiased; }
+#root { min-height: 100vh; }
+button, input { font: inherit; color: inherit; }
+button { background: none; border: 0; cursor: pointer; }
+button:disabled { cursor: default; opacity: 0.6; }
+::selection { background: #e8333a; color: #fff; }
 
 .site {
   --red: #c81e27;
