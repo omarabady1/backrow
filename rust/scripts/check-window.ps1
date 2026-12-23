@@ -13,6 +13,52 @@ public struct Point { public int X, Y; }
 [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr w, ref Point p);
 '@
 
+# Fills the screen behind the player with bright green, to see where it shows through.
+$Behind = @'
+Add-Type -AssemblyName System.Windows.Forms
+$form = New-Object System.Windows.Forms.Form
+$form.FormBorderStyle = "None"; $form.WindowState = "Maximized"
+$form.BackColor = [System.Drawing.Color]::Lime
+[System.Windows.Forms.Application]::Run($form)
+'@
+
+# Takes the screen as fast as it can, and says how much of each moment is that green.
+Add-Type -Name Film -Namespace Check -MemberDefinition @'
+[DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr w);
+[DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr d);
+[DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr d, int[] info, uint use, out IntPtr bits, IntPtr s, uint o);
+[DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr d, IntPtr o);
+[DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr d, int x, int y, int w, int h, IntPtr s, int sx, int sy, uint op);
+[DllImport("user32.dll")] static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
+public static System.Collections.Generic.List<string> Said = new System.Collections.Generic.List<string>();
+// Double-clicks, and gives back the moment with the most green from after it.
+public static int[] DoubleClick(int w, int h, int ms) {
+  IntPtr screen = GetDC(IntPtr.Zero), dc = CreateCompatibleDC(screen), bits;
+  IntPtr map = CreateDIBSection(screen, new int[] { 40, w, -h, 1 | (32 << 16), 0, 0, 0, 0, 0, 0 }, 0, out bits, IntPtr.Zero, 0);
+  SelectObject(dc, map);
+  int[] now = new int[w * h], worst = new int[w * h];
+  double most = -1;
+  Said.Clear();
+  var since = System.Diagnostics.Stopwatch.StartNew();
+  int clicks = 0;
+  while (since.ElapsedMilliseconds < ms) {
+    if (clicks == 0 || (clicks == 1 && since.ElapsedMilliseconds > 80)) {
+      mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); clicks++;
+    }
+    long at = since.ElapsedMilliseconds;
+    BitBlt(dc, 0, 0, w, h, screen, 0, 0, 0x00CC0020);
+    Marshal.Copy(bits, now, 0, now.Length);
+    int green = 0;
+    foreach (int p in now) if ((p & 0xffffff) == 0x00ff00) green++;
+    double part = 100.0 * green / now.Length;
+    if (Said.Count == 0 || !Said[Said.Count - 1].EndsWith(" " + part.ToString("0.0") + "%")) Said.Add(at + ":" + " " + part.ToString("0.0") + "%");
+    if (part > most) { most = part; Array.Copy(now, worst, now.Length); }
+  }
+  return worst;
+}
+'@
+
 function Picture($name) {
   $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
   $bitmap = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
@@ -133,6 +179,55 @@ function Try-Browsing($name, $video) {
   Remove-Item Env:BACKROW_FOLDER
 }
 
+# Double-clicks the playing movie into full screen and back, with bright green behind the window.
+function Try-FullScreen($name, $video) {
+  $env:BACKROW_MPV = "ao=null"
+  $env:BACKROW_LOG = "1"
+  $env:BACKROW_VIDEO = $video
+  $env:BACKROW_FOLDER = Join-Path $env:TEMP "backrow-$name"
+  [System.IO.File]::WriteAllText("$Pictures\behind.ps1", $Behind)
+  $behind = Start-Process powershell -ArgumentList "-ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Pictures\behind.ps1`"" -PassThru
+  Start-Sleep 4
+  $clip = Resolve-Path "$PSScriptRoot\..\testdata\clip.mkv"
+  $app = Start-Process $Player -ArgumentList "`"$clip`"" -PassThru -RedirectStandardError "$Pictures\$name.log" -RedirectStandardOutput "$Pictures\$name.out"
+  try {
+    Start-Sleep 5
+    $app.Refresh()
+    [Check.Window]::MoveWindow($app.MainWindowHandle, 0, 0, 1000, 700, $true) | Out-Null
+    (New-Object -ComObject WScript.Shell).AppActivate($app.Id) | Out-Null
+    Start-Sleep 6
+    $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $steps = "in", "out", "maximized-in", "maximized-out"
+    foreach ($step in $steps) {
+      if ($step -eq "maximized-in") { [Check.Film]::ShowWindow($app.MainWindowHandle, 3) | Out-Null; Start-Sleep 3 }
+      [Check.Window]::SetCursorPos(400, 300) | Out-Null
+      Start-Sleep 1
+      $worst = [Check.Film]::DoubleClick($screen.Width, $screen.Height, 1500)
+      Write-Host "$name $step green: $([Check.Film]::Said -join ', ')"
+      $bitmap = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height, ([System.Drawing.Imaging.PixelFormat]::Format32bppRgb)
+      $all = New-Object System.Drawing.Rectangle 0, 0, $screen.Width, $screen.Height
+      $data = $bitmap.LockBits($all, "WriteOnly", $bitmap.PixelFormat)
+      [System.Runtime.InteropServices.Marshal]::Copy($worst, 0, $data.Scan0, $worst.Length)
+      $bitmap.UnlockBits($data)
+      $small = New-Object System.Drawing.Bitmap $bitmap, 640, ([int](640 * $screen.Height / $screen.Width))
+      $bytes = New-Object System.IO.MemoryStream
+      $small.Save($bytes, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+      Write-Host "picture $name-$step $([Convert]::ToBase64String($bytes.ToArray()))"
+      $bitmap.Dispose(); $small.Dispose()
+      Start-Sleep 2
+    }
+    Picture "$name-after"
+    if ($app.HasExited) { throw "The player closed by itself ($name), code $($app.ExitCode)" }
+    $app.CloseMainWindow() | Out-Null
+    if (-not $app.WaitForExit(8000)) { $app.Kill(); throw "The player didn't close ($name)" }
+    $log = Get-Content "$Pictures\$name.log"
+    $log | Select-String 'property: pause|error|panicked|backrow: [^ ]' | Select-Object -Last 40 | ForEach-Object { Write-Host "$name $_" }
+  } finally {
+    $behind.Kill()
+    Remove-Item Env:BACKROW_FOLDER
+  }
+}
+
 # Plays the clip with Arabic subtitles that lie beside it, in a box, and opens the subtitle menu.
 # The name is a real movie's, so the menu has something to find online.
 function Try-Subtitles($name, $video) {
@@ -208,6 +303,7 @@ $env:BACKROW_SERVER = "http://127.0.0.1:9"
 
 # GitHub's machines have no graphics card. "no-card" is what such a PC gets; "layer" makes Rune
 # and mpv use Windows' stand-in for one, so that what other PCs get is tried too.
+Try-FullScreen "full" ""
 Try-Browsing "browse" ""
 Try-Player "no-card" ""
 Try-Player "no-card-mp4" "" "clip.mp4"
@@ -218,6 +314,7 @@ $env:WGPU_DX12_PRESENTATION_SYSTEM = "visual"
 $env:RUNE_CPU_FIRST = "off"
 $env:RUNE_RESIZE_SYNC = "on"
 $env:RUNE_GPU_LOG = "1"
+Try-FullScreen "layer-full" "layer"
 Try-Browsing "layer-browse" "layer"
 Try-Player "layer" "layer"
 Try-Player "layer-mp4" "layer" "clip.mp4"
