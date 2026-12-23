@@ -1,0 +1,44 @@
+# How long a build takes to show its first picture, on a machine that hasn't seen it before.
+name: Rust start
+
+on:
+  push:
+    branches: [rust-rune-player]
+    paths: [.github/workflows/rust-start.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  start:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ["51390396262", "51396952968"]
+        time: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: backrow-player-test
+          path: player
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+      - shell: pwsh
+        run: |
+          $env:BACKROW_MPV = "ao=null"; $env:BACKROW_LOG = "1"; $env:BACKROW_SERVER = "http://127.0.0.1:9"
+          foreach ($go in 1, 2) {
+            $env:BACKROW_FOLDER = "$env:TEMP\start-$go"
+            $app = Start-Process player/backrow-player.exe -ArgumentList (Resolve-Path rust/testdata/clip.mkv) -PassThru -RedirectStandardError "log-$go.txt"
+            Start-Sleep 5
+            Add-Type -Name Window -Namespace Check -MemberDefinition '[DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr w, int x, int y, int width, int height, bool repaint);' -ErrorAction SilentlyContinue
+            $app.Refresh()
+            [Check.Window]::MoveWindow($app.MainWindowHandle, 0, 0, 1000, 700, $true) | Out-Null
+            Start-Sleep 20
+            $app.CloseMainWindow() | Out-Null
+            $app.WaitForExit(8000) | Out-Null
+            Get-Content "log-$go.txt" | Select-String "backrow:" | ForEach-Object { Write-Host "start $go $_" }
+          }
