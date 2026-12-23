@@ -47,6 +47,8 @@ pub struct Browse {
     pub found: (String, Option<Found>),
     pub open: Option<OpenTitle>,
     pub sources: Option<Sources>,
+    /// How many times sources were looked for. Each time gets a panel of its own.
+    pub sources_shown: u32,
     /// The episodes of the show that's playing, over the player.
     pub panel: Option<Panel>,
     pub managing: Option<Managing>,
@@ -238,6 +240,7 @@ impl Browse {
             found: (String::new(), None),
             open: None,
             sources: None,
+            sources_shown: 0,
             panel: None,
             managing: None,
             remembered: Remembered::open_in(&folder),
@@ -591,6 +594,7 @@ impl Browse {
         like: Option<PickedFrom>,
         playing: Option<Source>,
     ) {
+        self.sources_shown += 1;
         self.sources = Some(Sources {
             watch: watch.clone(),
             addons: None,

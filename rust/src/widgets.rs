@@ -471,8 +471,10 @@ pub const GENTLE: SpringPair = SpringPair::new(Spring::new(0.45, 0.0), Spring::n
 
 /// A panel that slides in from the side of the window and out again, and dims what's beside it.
 /// This is there without a panel too, so that the panel and the dimming each leave their own way.
+/// The key has to be a new one each time it opens. In one kept from before the page under it changed,
+/// Rune let no press through to the panel.
 pub fn drawer(
-    key: &'static str,
+    key: String,
     (width, height): (f32, f32),
     wide: f32,
     close: impl Fn(&mut Ui) + Clone + 'static,
