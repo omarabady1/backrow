@@ -5,7 +5,7 @@ use crate::player::{BAR_HEIGHT, chat_panel, heard};
 use crate::protocol::{Member, Source, spaced};
 use crate::ui::{Copied, Question, Ui};
 use crate::widgets::*;
-use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, ScrollSpec, Tx, col, el, row, text};
 
 /// The column at the side, with the people and the chat.
 pub const SIDE_WIDTH: f32 = 340.0;
@@ -92,14 +92,14 @@ pub fn faces(ui: &Ui, room: &RoomView) -> El {
         .center_y()
         .radius(18.0)
         .fill(ink::raised())
-        .hover_fill(Color::srgb(0x3a3a3a))
+        .hover_fill(ink::raised_hover())
         .label(label)
         .help("Who's here")
         .child(stack)
         .child(
             text(here_line(here.len()))
                 .key("here")
-                .font(digits(14.0, 500.0))
+                .font(style(14.0, 500.0))
                 .color(ink::text()),
         )
         .on_press(move |ui: &mut Ui| ui.show_people(!open))
@@ -133,7 +133,7 @@ fn people_card(ui: &Ui, room: &RoomView, rows: f32) -> El {
                 .child(
                     text(here_line(room.here()))
                         .key("count")
-                        .font(digits(12.0, 400.0))
+                        .font(style(12.0, 400.0))
                         .color(ink::faint())
                         .grow(1.0),
                 )
@@ -179,7 +179,7 @@ fn invite_line(ui: &Ui, room: &RoomView) -> El {
         .child(
             text(code.map_or("Invite friends".into(), |code| spaced(code)))
                 .key("code")
-                .font(digits(16.0, 600.0))
+                .font(style(16.0, 600.0))
                 .color(ink::text())
                 .grow(1.0),
         )
@@ -257,7 +257,7 @@ fn person(room: &RoomView, member: &Member) -> El {
     });
     let mut state = text(state)
         .key("state")
-        .font(digits(12.0, 400.0))
+        .font(style(12.0, 400.0))
         .color(if holds_up {
             ink::warning()
         } else {

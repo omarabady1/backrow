@@ -76,7 +76,7 @@ pub struct Ui {
     pub address: TextEdit,
     pub draft: TextEdit,
     pub browse: Browse,
-    /// The sheet for joining a party is open.
+    /// The page for joining a party is open.
     pub joining: bool,
     pub library: Arc<Library>,
     /// How many changes to the library have been drawn.
@@ -256,7 +256,7 @@ impl Ui {
         self.send(Command::StartRoom { name });
     }
 
-    pub fn show_party_sheet(&mut self) {
+    pub fn show_joining(&mut self) {
         (self.joining, self.all_parties) = (true, false);
         self.parties = parties::all();
         self.send(Command::ForgetNotice);
@@ -985,6 +985,7 @@ pub fn on_key(ui: &mut Ui, e: &KeyEvent, tx: &mut Tx) -> bool {
 
 pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let (width, height) = cx.window_size();
+    cx.focus_ring(2.0, 2.0, ink::pink());
     let root = el()
         .key("root")
         .w_full()
@@ -1000,7 +1001,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         })
         .on_button(|ui: &mut Ui, button, _| button == PointerButton::Back && ui.step_back());
     if let Some(why) = &ui.broken {
-        return root.fill(Color::srgb(0x000000)).center().child(notice(
+        return root.fill(ink::page()).center().child(notice(
             "The player couldn't start",
             why,
             None,
@@ -1109,7 +1110,7 @@ fn toast(line: &str, width: f32) -> El {
                 .max_w((width - 44.0).min(560.0))
                 .px(18.0)
                 .py(10.0)
-                .radius(20.0)
+                .radius(12.0)
                 .fill(ink::raised())
                 .dir_by_paragraph()
                 .wrap(),
@@ -1139,19 +1140,14 @@ fn over(card: El, width: f32, height: f32) -> El {
     el().key("over")
         .absolute(0.0, 0.0)
         .size(width, height)
-        .fill(Color::srgb(0x000000).alpha(0.7))
+        .fill(ink::dimmed())
         .center()
         .child(card)
 }
 
 /// Opening a torrent: waiting for its file list, then picking a movie from it.
 fn finding_card(ui: &Ui, finding: &Finding, height: f32) -> El {
-    let title = |label: &str| {
-        text(label.to_string())
-            .font(style(20.0, 600.0))
-            .color(ink::text())
-            .wrap()
-    };
+    let title = |label: &str| loud(label, 30.0);
     let name = text(finding.name.clone())
         .key("torrent-name")
         .font(style(14.0, 400.0))
@@ -1166,8 +1162,8 @@ fn finding_card(ui: &Ui, finding: &Finding, height: f32) -> El {
         .w(560.0)
         .padding(28.0)
         .gap(18.0)
-        .radius(20.0)
-        .fill(Color::srgb(0x111111))
+        .radius(12.0)
+        .fill(ink::page())
         .modal(false, |ui: &mut Ui| ui.send(Command::CancelTorrent));
     let Some(videos) = &finding.videos else {
         return card
@@ -1221,7 +1217,7 @@ fn finding_card(ui: &Ui, finding: &Finding, height: f32) -> El {
             )
             .child(
                 text(size(video.size))
-                    .font(digits(13.0, 400.0))
+                    .font(style(13.0, 400.0))
                     .color(ink::faint()),
             )
             .on_press(move |ui: &mut Ui| ui.picked = Some(index))

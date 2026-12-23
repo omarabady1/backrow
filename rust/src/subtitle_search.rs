@@ -685,7 +685,6 @@ mod tests {
             year: Some(year.into()),
             poster: None,
             background: None,
-            logo: None,
             description: None,
         }
     }

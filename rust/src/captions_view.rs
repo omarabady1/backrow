@@ -192,8 +192,8 @@ pub fn track_menu(ui: &Ui, height: f32) -> El {
         .max_h(height - 72.0 - 12.0)
         .padding(16.0)
         .gap(12.0)
-        .radius(20.0)
-        .fill(Color::srgb(0x111111))
+        .radius(12.0)
+        .fill(ink::page())
         .label("Subtitles")
         .on_background_press(|_: &mut Ui| ())
         .child(head)
@@ -424,13 +424,13 @@ fn timing(ui: &Ui) -> El {
                     .w(104.0)
                     .h(30.0)
                     .center()
-                    .radius(15.0)
+                    .radius(ROUND)
                     .hover_fill(ink::raised())
                     .label(format!("Subtitle timing: {}. Reset", offset_name(now)))
                     .help("Back to on time")
                     .child(
                         text(offset_name(now))
-                            .font(digits(13.0, 500.0))
+                            .font(style(13.0, 500.0))
                             .color(ink::text()),
                     )
                     .on_press(|ui: &mut Ui| ui.send(Command::SetSubtitleOffset(0.0))),
@@ -523,13 +523,13 @@ pub fn flash_line(ui: &Ui, width: f32) -> Option<El> {
             .px(22.0)
             .center()
             .child(
-                line.font(digits(13.0, 500.0))
+                line.font(style(13.0, 500.0))
                     .color(ink::text())
                     .max_w((width - 44.0).min(620.0))
                     .truncate()
                     .px(16.0)
                     .py(7.0)
-                    .radius(17.0)
+                    .radius(ROUND)
                     .fill(ink::glass()),
             ),
     )

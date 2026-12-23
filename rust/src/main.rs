@@ -13,6 +13,7 @@ mod copies;
 mod disk_cache;
 mod engine;
 mod folders;
+mod join_view;
 mod library;
 mod links;
 mod mpv;
@@ -148,6 +149,8 @@ fn main() {
         poll: Some(ui::poll),
         on_key: Some(ui::on_key),
         min_size: Some((720.0, 480.0)),
+        fonts: widgets::FONTS,
+        families: ("Schibsted Grotesk", "ui-monospace"),
         ..AppSpec::new(
             "BackRow (Rust test)",
             (1200.0, 720.0),

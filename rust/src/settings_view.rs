@@ -23,7 +23,7 @@ pub fn settings_page(ui: &Ui, width: f32, height: f32) -> El {
     el().key("settings-page")
         .absolute(0.0, 0.0)
         .size(width, height)
-        .fill(rune::Color::srgb(0x000000))
+        .fill(ink::page())
         .label("Downloads and settings")
         .child(
             col()
@@ -38,10 +38,7 @@ pub fn settings_page(ui: &Ui, width: f32, height: f32) -> El {
 }
 
 fn big(title: &str) -> El {
-    text(title.to_string())
-        .font(style(24.0, 600.0))
-        .color(ink::text())
-        .role("heading")
+    loud(title, 40.0)
 }
 
 fn downloads(ui: &Ui) -> El {
@@ -118,7 +115,7 @@ fn download_row(download: &Download) -> El {
                 )
                 .child(
                     text(format!("{} · {state}", download.how_much()))
-                        .font(digits(13.0, 400.0))
+                        .font(style(13.0, 400.0))
                         .color(ink::faint())
                         .wrap(),
                 ),

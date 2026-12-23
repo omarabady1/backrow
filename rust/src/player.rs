@@ -343,7 +343,7 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
         .center()
         .radius(22.0)
         .fill(ink::text())
-        .hover_fill(Color::srgb(0xe2e2e2))
+        .hover_fill(ink::pink())
         .label(if playing { "Pause" } else { "Play" })
         .child(draw(
             if playing { icon::PAUSE } else { icon::PLAY },
@@ -375,7 +375,7 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
     let line = |line: String| {
         text(line)
             .key("how")
-            .font(digits(12.0, 400.0))
+            .font(style(12.0, 400.0))
             .color(ink::faint())
             .shrink()
             .truncate()

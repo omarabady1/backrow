@@ -1,4 +1,4 @@
-//! Posters, backdrops and logos: asked for when they're first drawn, newest first, and kept
+//! Posters, backdrops and addons' logos: asked for when they're first drawn, newest first, and kept
 //! decoded while there's room.
 
 use crate::addons::Addons;
@@ -21,7 +21,6 @@ const TRY_AGAIN: Duration = Duration::from_secs(60);
 pub enum Size {
     Poster,
     Backdrop,
-    TitleLogo,
     Thumbnail,
     AddonLogo,
 }
@@ -31,7 +30,6 @@ impl Size {
         match self {
             Size::Poster => [180.0, 270.0],
             Size::Backdrop => [1280.0, 720.0],
-            Size::TitleLogo => [380.0, 130.0],
             Size::Thumbnail => [180.0, 102.0],
             Size::AddonLogo => [40.0, 40.0],
         }
@@ -40,7 +38,7 @@ impl Size {
     pub fn fit(self) -> SurfaceFit {
         match self {
             Size::Poster | Size::Backdrop | Size::Thumbnail => SurfaceFit::Fill,
-            Size::TitleLogo | Size::AddonLogo => SurfaceFit::Fit,
+            Size::AddonLogo => SurfaceFit::Fit,
         }
     }
 }
@@ -52,11 +50,7 @@ pub type Arrived = (Want, Option<Vec<u8>>);
 
 pub enum Picture {
     OnItsWay,
-    Here {
-        pixels: Pixels,
-        /// Width over height.
-        shape: f32,
-    },
+    Here(Pixels),
     /// Show the name instead.
     None,
 }
@@ -147,10 +141,7 @@ impl Pictures {
                 Kept::Image(image) if image.error().is_some() => return Picture::None,
                 Kept::Image(image) => {
                     return match image.size() {
-                        Some([width, height]) if height > 0 => Picture::Here {
-                            pixels: image.pixels().clone(),
-                            shape: width as f32 / height as f32,
-                        },
+                        Some([_, height]) if height > 0 => Picture::Here(image.pixels().clone()),
                         _ => Picture::OnItsWay,
                     };
                 }

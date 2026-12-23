@@ -51,7 +51,6 @@ pub struct Card {
     pub year: Option<String>,
     pub poster: Option<String>,
     pub background: Option<String>,
-    pub logo: Option<String>,
     pub description: Option<String>,
 }
 
@@ -398,7 +397,6 @@ fn card(v: &Value) -> Option<Card> {
         year: year.map(|year| tidy_years(&year)),
         poster: image(&v["poster"]),
         background: image(&v["background"]),
-        logo: image(&v["logo"]),
         description: text(&v["description"], 3000),
     })
 }

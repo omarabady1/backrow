@@ -22,7 +22,7 @@ party on one PC.
   beside it change the source, and carry on from the same spot. Both are for the host.
 - **With friends:** every movie gets a room of its own, with an 8-digit invite code at the top; a click
   copies it. The faces beside it open the list of who's here, which also has the link, for friends on
-  BackRow 0.2.0 or a room server that doesn't know codes yet. Join party takes either, and lists the parties you were in: rejoin one, start a closed one again, or read its
+  BackRow 0.2.0 or a room server that doesn't know codes yet. Join a party takes either, and lists the parties you were in: rejoin one, start a closed one again, or read its
   chat. The room is a normal one, so friends can be in this app or in BackRow 0.2.0. Host tools ends
   the party or stops waiting for slow connections; the cross by a name removes them.
 - **Subtitles:** the button in the player, with what's in the file and what OpenSubtitles has in
@@ -30,7 +30,7 @@ party on one PC.
   add one. What's picked is shared with the room, and the host's pick and timing go for everyone.
   Size, position and background are your own, and remembered.
 - **Your own movies and torrents:** drop a movie, a subtitle file or a `.torrent` file on the window,
-  or open one, a magnet link or a direct link under Join party. Host tools does the same for
+  or open one, a magnet link or a direct link under Join a party. Host tools does the same for
   everyone in the room, who download a torrent by themselves. Pressing how much is here opens the
   download: pause it, limit its speed, or use a copy that's on your PC already instead.
 - A torrent only runs while its movie is open. Leaving the movie or closing the app stops it, and
@@ -69,11 +69,14 @@ many people.
 - `addons.rs` asks the addons, with `addon_parse.rs` reading their answers, `web.rs` fetching and
   `disk_cache.rs` keeping them. `catalog.rs` decides which lists a screen shows.
 - `browse.rs` is what the browsing screens know and do, `pictures.rs` their posters, and
-  `browse_view.rs` how they look.
+  `browse_view.rs` how they look, `join_view.rs` the page for joining a party.
 - `ui.rs` is the window, `player.rs` what's over the movie, `player_panels.rs` what opens over it
   (episodes, the download, the host's tools), `people_view.rs` who's in the room, the chat and the
   invite, `captions_view.rs` the subtitle menu, `settings_view.rs` the downloads and settings, and
   `widgets.rs` the pieces they use.
+- The look is the website's at night: its red, pink and dark wine, all named in `widgets.rs`, and the
+  fonts in `fonts/` (Schibsted Grotesk, Anton, and Lalezar for Arabic headings; SIL Open Font
+  License).
 
 ## Build
 

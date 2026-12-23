@@ -3,40 +3,67 @@
 use crate::ui::Ui;
 use rune::tok::TextStyle;
 use rune::{
-    Color, Cursor, Direction, Drag, El, LineCap, Phase, Shape, TextEdit, canvas, col, el, row,
-    text, text_input,
+    Color, Cursor, Direction, Drag, El, Family, LineCap, Phase, Shape, TextEdit, canvas, col, el,
+    row, text, text_input,
 };
 
-/// BackRow's colours: black, greys, and one red kept for playback.
+/// BackRow's colours, the website's at night: one dark wine ground, red to press and for playback,
+/// pink for what stands out and for quieter words.
 pub mod ink {
     use rune::Color;
     pub fn text() -> Color {
         Color::srgb(0xffffff)
     }
     pub fn muted() -> Color {
-        Color::srgb(0xb4b4b4)
+        Color::srgb(0xffd3cd)
     }
     pub fn faint() -> Color {
-        Color::srgb(0x949494)
+        Color::srgb(0xd9a09b)
+    }
+    /// The ground of every screen, and the words on pink.
+    pub fn page() -> Color {
+        Color::srgb(0x2a070b)
     }
     pub fn accent() -> Color {
-        Color::srgb(0xe8333a)
+        Color::srgb(0xc81e27)
+    }
+    pub fn accent_hover() -> Color {
+        Color::srgb(0xde3640)
     }
     pub fn accent_text() -> Color {
-        Color::srgb(0xf0575c)
+        Color::srgb(0xffb3a8)
+    }
+    /// A darker red, for problems written on pink and the arms of the seats.
+    pub fn deep() -> Color {
+        Color::srgb(0x7d0f17)
+    }
+    pub fn pink() -> Color {
+        Color::srgb(0xffd3cd)
     }
     pub fn warning() -> Color {
-        Color::srgb(0xe5a93b)
+        Color::srgb(0xf2b84b)
     }
+    /// Buttons and fields.
     pub fn raised() -> Color {
-        Color::srgb(0x2a2a2a)
+        Color::srgb(0x4a1117)
+    }
+    pub fn raised_hover() -> Color {
+        Color::srgb(0x651b23)
+    }
+    /// Where a picture will be, and lines across.
+    pub fn waiting() -> Color {
+        Color::srgb(0x3b0c12)
+    }
+    /// What a sheet lies over.
+    pub fn dimmed() -> Color {
+        Color::srgb(0x120204).alpha(0.76)
     }
     /// Panels over the movie.
     pub fn glass() -> Color {
-        Color::srgb(0x111111).alpha(0.86)
+        page().alpha(0.93)
     }
     pub fn clear() -> Color {
-        Color::srgb(0x000000).alpha(0.0)
+        page().alpha(0.0)
     }
 }
 
@@ -66,6 +93,64 @@ pub mod icon {
     pub const PLUS: &str = "M6 12h12M12 6v12";
     pub const OPEN: &str =
         "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z";
+}
+
+/// How round buttons, fields and small boxes are.
+pub const ROUND: f32 = 8.0;
+
+/// The font files BackRow brings: one to read, and the poster letters with their Arabic match.
+pub const FONTS: &[&[u8]] = &[
+    include_bytes!("../fonts/SchibstedGrotesk.ttf"),
+    include_bytes!("../fonts/Anton.ttf"),
+    include_bytes!("../fonts/Lalezar.ttf"),
+];
+
+/// Letters the poster fonts have: Latin and Arabic, and what goes between words.
+fn has_poster_letters(line: &str) -> bool {
+    line.chars().all(|c| {
+        !c.is_alphabetic() || matches!(c as u32, 0..=0x24f | 0x600..=0x6ff | 0x1e00..=0x1eff)
+    })
+}
+
+/// A heading in the website's tall poster letters. Alphabets those don't have get the usual ones.
+pub fn loud(line: &str, size: f32) -> El {
+    let font = if has_poster_letters(line) {
+        TextStyle {
+            family: Family::Named("Anton, Lalezar"),
+            ..TextStyle::new(size, 400.0)
+        }
+        .lh((size * 1.08).round())
+    } else {
+        TextStyle::new((size * 0.8).round(), 800.0).lh((size * 1.08).round())
+    };
+    text(line.to_uppercase())
+        .font(font)
+        .color(ink::text())
+        .role("heading")
+        .label(line.to_string())
+        .dir_by_paragraph()
+        .wrap()
+}
+
+/// The largest poster letters, up to `most`, with which `line` fits `lines` lines this wide.
+pub fn loud_size(line: &str, width: f32, lines: f32, most: f32) -> f32 {
+    /// About how wide a letter is, for letters one point tall.
+    fn wide(word: &str) -> f32 {
+        word.chars()
+            .map(|c| match c {
+                'I' | 'i' | '.' | ',' | ':' | '\'' | '!' | ' ' => 0.24,
+                'M' | 'm' | 'W' | 'w' => 0.62,
+                _ => 0.48,
+            })
+            .sum()
+    }
+    let longest = line.split_whitespace().map(wide).fold(0.1, f32::max);
+    // Lines break between words, so they're rarely full.
+    let full = if lines > 1.0 { 0.82 } else { 1.0 };
+    (width / longest)
+        .min(width * lines * full / wide(line).max(0.1))
+        .clamp(28.0_f32.min(most), most)
+        .floor()
 }
 
 pub fn style(size: f32, weight: f32) -> TextStyle {
@@ -100,7 +185,7 @@ pub fn icon_button<M>(
     let color = if on { ink::text() } else { ink::muted() };
     el().size(36.0, 36.0)
         .center()
-        .radius(18.0)
+        .radius(ROUND)
         .fill(if on {
             Color::srgb(0xffffff).alpha(0.14)
         } else {
@@ -114,26 +199,39 @@ pub fn icon_button<M>(
         .on_press(press)
 }
 
-pub fn pill<M>(label: &str, primary: bool, press: impl rune::IntoPressHandler<M>) -> El {
-    let (fill, hover, color) = if primary {
-        (ink::text(), Color::srgb(0xe2e2e2), Color::srgb(0x000000))
-    } else {
-        (ink::raised(), Color::srgb(0x3a3a3a), ink::text())
+/// What a button is painted with.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Paint {
+    Red,
+    Pink,
+    Dark,
+}
+
+pub fn button<M>(label: &str, paint: Paint, press: impl rune::IntoPressHandler<M>) -> El {
+    let (fill, hover, color) = match paint {
+        Paint::Red => (ink::accent(), ink::accent_hover(), ink::text()),
+        Paint::Pink => (ink::pink(), ink::text(), ink::page()),
+        Paint::Dark => (ink::raised(), ink::raised_hover(), ink::text()),
     };
     row()
         .key(format!("pill-{label}"))
-        .h(36.0)
+        .h(38.0)
         .px(16.0)
         .center()
-        .radius(18.0)
+        .radius(ROUND)
         .fill(fill)
         .hover_fill(hover)
         .child(
             text(label.to_string())
-                .font(style(14.0, 500.0))
+                .font(style(14.5, 700.0))
                 .color(color),
         )
         .on_press(press)
+}
+
+pub fn pill<M>(label: &str, primary: bool, press: impl rune::IntoPressHandler<M>) -> El {
+    let paint = if primary { Paint::Red } else { Paint::Dark };
+    button(label, paint, press)
 }
 
 /// A button that's only words, for what's done now and then.
@@ -143,7 +241,7 @@ pub fn quiet<M>(label: &str, press: impl rune::IntoPressHandler<M>) -> El {
         .h(30.0)
         .px(10.0)
         .center()
-        .radius(15.0)
+        .radius(ROUND)
         .hover_fill(ink::raised())
         .child(
             text(label.to_string())
@@ -164,8 +262,8 @@ pub fn segmented(
         .key(key)
         .h(32.0)
         .padding(2.0)
-        .radius(16.0)
-        .fill(Color::srgb(0x1e1e1e))
+        .radius(ROUND)
+        .fill(ink::raised())
         .children(labels.into_iter().enumerate().map(|(i, (label, on))| {
             let pick = pick.clone();
             row()
@@ -176,14 +274,14 @@ pub fn segmented(
                 .px(6.0)
                 .grow(1.0)
                 .center()
-                .radius(14.0)
-                .fill(if on {
-                    Color::srgb(0x444444)
+                .radius(ROUND - 2.0)
+                .fill(if on { ink::accent() } else { ink::clear() })
+                .hover_fill(if on {
+                    ink::accent()
                 } else {
-                    ink::clear()
+                    ink::raised_hover()
                 })
-                .hover_fill(Color::srgb(if on { 0x444444 } else { 0x2a2a2a }))
-                .child(text(label).font(digits(13.0, 500.0)).color(if on {
+                .child(text(label).font(style(13.0, 500.0)).color(if on {
                     ink::text()
                 } else {
                     ink::muted()
@@ -235,13 +333,9 @@ pub fn notice(title: &str, body: &str, action: Option<El>) -> El {
         .padding(24.0)
         .gap(8.0)
         .items_center()
-        .radius(20.0)
+        .radius(12.0)
         .fill(ink::glass())
-        .child(
-            text(title.to_string())
-                .font(style(18.0, 600.0))
-                .color(ink::text()),
-        )
+        .child(loud(title, 28.0).align(rune::Align::Center))
         .child(
             text(body.to_string())
                 .font(style(14.0, 400.0))
@@ -323,7 +417,7 @@ pub fn text_field(name: &str, edit: El, button: Option<El>) -> El {
                 .h(44.0)
                 .pr(if button.is_some() { 4.0 } else { 0.0 })
                 .center_y()
-                .radius(22.0)
+                .radius(ROUND)
                 .fill(ink::raised())
                 // Its own padding, so a click anywhere in the pill lands in the field.
                 .child(
@@ -347,8 +441,8 @@ pub fn check_box<M>(label: &'static str, on: bool, press: impl rune::IntoPressHa
             el().size(20.0, 20.0)
                 .center()
                 .radius(6.0)
-                .fill(if on { ink::text() } else { ink::raised() })
-                .children(on.then(|| draw(icon::CHECK, 14.0, false, Color::srgb(0x000000)))),
+                .fill(if on { ink::accent() } else { ink::raised() })
+                .children(on.then(|| draw(icon::CHECK, 14.0, false, ink::text()))),
         )
         .child(text(label).font(style(14.0, 400.0)).color(ink::text()))
         .on_press(press)
@@ -362,19 +456,15 @@ pub fn switch<M>(label: &str, on: bool, press: impl rune::IntoPressHandler<M>) -
         .role("switch")
         .label(label.to_string())
         .fill(if on {
-            ink::text()
+            ink::accent()
         } else {
-            Color::srgb(0x444444)
+            ink::raised_hover()
         })
         .child(
             el().absolute(if on { 18.0 } else { 2.0 }, 2.0)
                 .size(16.0, 16.0)
                 .radius(8.0)
-                .fill(if on {
-                    Color::srgb(0x000000)
-                } else {
-                    ink::text()
-                }),
+                .fill(ink::text()),
         )
         .on_press(press)
 }

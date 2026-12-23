@@ -3,7 +3,7 @@ name: Rust player
 
 on:
   push:
-    branches: [rust-rune-player]
+    branches: [rust-rune-player, night-poster]
     paths: ["rust/**", ".github/workflows/rust-player.yml"]
 
 permissions:
@@ -39,6 +39,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force package | Out-Null
           Copy-Item target/release/backrow-player.exe, README.md, "scripts/Test party.cmd" package
+          Copy-Item fonts/*-OFL.txt (New-Item -ItemType Directory package/font-licenses)
           ./scripts/fetch-mpv.ps1 -To package
 
       - uses: actions/upload-artifact@v4

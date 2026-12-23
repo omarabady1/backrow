@@ -665,7 +665,6 @@ impl OpenTitle {
         if let Some(Ok(details)) = &self.details {
             let more = details.card.clone();
             card.background = more.background.or(card.background);
-            card.logo = more.logo.or(card.logo);
             card.year = more.year.or(card.year);
             card.description = more.description.or(card.description);
         }

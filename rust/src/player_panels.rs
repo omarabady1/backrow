@@ -57,8 +57,8 @@ pub fn episodes_panel(panel: &Panel, width: f32, height: f32) -> El {
         .max_h(tall)
         .padding(16.0)
         .gap(12.0)
-        .radius(20.0)
-        .fill(Color::srgb(0x111111).alpha(0.96))
+        .radius(12.0)
+        .fill(ink::page().alpha(0.96))
         .label(format!("Episodes of {}", panel.show.name))
         // The movie under it isn't there to press.
         .on_background_press(|_: &mut Ui| ())
@@ -153,7 +153,7 @@ fn episode_row(ui: &Ui, panel: &Panel, episode: &Episode, width: f32) -> El {
     let blank = || {
         el().w_full().h_full().center().child(
             text(number.to_string())
-                .font(digits(18.0, 400.0))
+                .font(style(18.0, 400.0))
                 .color(ink::faint()),
         )
     };
@@ -201,7 +201,7 @@ fn episode_row(ui: &Ui, panel: &Panel, episode: &Episode, width: f32) -> El {
                 .min_w(0.0)
                 .child(
                     text(format!("{number}. {name}"))
-                        .font(digits(14.0, if playing { 600.0 } else { 500.0 }))
+                        .font(style(14.0, if playing { 600.0 } else { 500.0 }))
                         .color(ink::text())
                         .dir_by_paragraph()
                         .wrap()
@@ -209,7 +209,7 @@ fn episode_row(ui: &Ui, panel: &Panel, episode: &Episode, width: f32) -> El {
                 )
                 .children(episode.released.map(|day| {
                     text(day.name())
-                        .font(digits(12.0, 400.0))
+                        .font(style(12.0, 400.0))
                         .color(ink::faint())
                 }))
                 .children(episode.overview.clone().map(|story| {
@@ -235,8 +235,8 @@ fn small_card(title: &str, beside: Option<String>) -> El {
         .w(CARD + 36.0)
         .padding(18.0)
         .gap(12.0)
-        .radius(16.0)
-        .fill(Color::srgb(0x111111))
+        .radius(ROUND)
+        .fill(ink::page())
         .on_background_press(|_: &mut Ui| ())
         .child(
             row()
@@ -245,7 +245,7 @@ fn small_card(title: &str, beside: Option<String>) -> El {
                 .children(beside.map(|beside| {
                     text(beside)
                         .key("beside")
-                        .font(digits(13.0, 400.0))
+                        .font(style(13.0, 400.0))
                         .color(ink::muted())
                 })),
         )
@@ -364,7 +364,7 @@ fn own_copy_card(ui: &Ui, copy: &CopyView) -> El {
                     .child(
                         text(delay_name(copy.delay_sec))
                             .key("delay")
-                            .font(digits(13.0, 500.0))
+                            .font(style(13.0, 500.0))
                             .color(ink::text()),
                     )
                     .child(step("Later", 1.0)),
@@ -617,13 +617,13 @@ pub fn question_card(ui: &Ui, question: &Question) -> El {
         Question::Leave if host => (
             "Leave the party?".to_string(),
             "The party stays open for a week after everyone goes, and you can come back to it from \
-             Join party. To close it for everyone, end it in Host tools."
+             Join a party. To close it for everyone, end it in Host tools."
                 .to_string(),
             "Leave",
         ),
         Question::Leave => (
             "Leave the party?".into(),
-            "Everyone else keeps watching. You can rejoin from Join party while the party is open."
+            "Everyone else keeps watching. You can rejoin from Join a party while the party is open."
                 .into(),
             "Leave",
         ),
@@ -653,16 +653,9 @@ pub fn question_card(ui: &Ui, question: &Question) -> El {
         .w(400.0)
         .padding(24.0)
         .gap(16.0)
-        .radius(20.0)
-        .fill(Color::srgb(0x1a1a1a))
-        .child(
-            text(title)
-                .font(style(20.0, 600.0))
-                .color(ink::text())
-                .role("heading")
-                .dir_by_paragraph()
-                .wrap(),
-        )
+        .radius(12.0)
+        .fill(ink::page())
+        .child(loud(&title, 28.0))
         .child(words(what, ink::muted()))
         .child(
             row()
@@ -707,7 +700,7 @@ pub fn ended_card(ui: &Ui, width: f32) -> Option<El> {
                     .pl(20.0)
                     .pr(8.0)
                     .py(8.0)
-                    .radius(26.0)
+                    .radius(12.0)
                     .fill(ink::raised())
                     .child(
                         name_first(&download.name, &rest)

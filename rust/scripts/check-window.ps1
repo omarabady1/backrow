@@ -75,15 +75,21 @@ function Try-Browsing($name, $video) {
   [Check.Window]::MoveWindow($app.MainWindowHandle, 0, 0, 1000, 700, $true) | Out-Null
   Start-Sleep 7
   Picture "$name-home"
-  Click $app -425 -6
+  Click $app -425 220
   Start-Sleep 4
   Picture "$name-title"
   # The page's cross, and the settings button that's under it.
-  Click $app 452 -294
+  Click $app 446 -294
   Start-Sleep 1
-  Click $app 452 -294
+  Click $app 446 -294
   Start-Sleep 2
   Picture "$name-settings"
+  # Out of the settings, and into joining a party.
+  Click $app 446 -294
+  Start-Sleep 1
+  Click $app 265 -296
+  Start-Sleep 2
+  Picture "$name-join"
   if ($app.HasExited) { throw "The app closed by itself ($name), code $($app.ExitCode)" }
   $app.CloseMainWindow() | Out-Null
   if (-not $app.WaitForExit(8000)) { $app.Kill(); throw "The app didn't close ($name)" }
