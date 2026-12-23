@@ -83,9 +83,9 @@ pub struct Here {
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
-struct Saved {
-    settings: Settings,
-    downloads: Vec<Download>,
+pub struct Saved {
+    pub settings: Settings,
+    pub downloads: Vec<Download>,
 }
 
 pub struct Library {
@@ -96,13 +96,17 @@ pub struct Library {
     changes: AtomicU64,
 }
 
+pub fn file(data: &Path) -> PathBuf {
+    data.join("backrow.json")
+}
+
 fn now() -> u64 {
     now_ms() as u64
 }
 
 impl Library {
     pub fn open(data: &Path, suggested: PathBuf) -> Library {
-        let file = data.join("backrow.json");
+        let file = file(data);
         let mut saved: Saved = std::fs::read(&file)
             .ok()
             .and_then(|json| serde_json::from_slice(&json).ok())

@@ -1,4 +1,5 @@
-# Builds the Rust test player on Windows, opens it, and keeps the player and pictures of it.
+# Builds BackRow in Rust on Windows, opens it, and keeps the program and pictures of it. On
+# rust-rune-player it also makes the installer, and goes through the update from BackRow 0.2.0.
 name: Rust player
 
 on:
@@ -47,6 +48,17 @@ jobs:
           name: backrow-player-test
           path: rust/package
 
+      - name: Make the installer
+        if: github.ref_name == 'rust-rune-player'
+        shell: pwsh
+        run: ./scripts/make-installer.ps1 -Player package -To setup
+
+      - uses: actions/upload-artifact@v4
+        if: github.ref_name == 'rust-rune-player'
+        with:
+          name: backrow-setup
+          path: rust/setup
+
       - name: Open it and take pictures
         shell: pwsh
         run: ./scripts/check-window.ps1 -Player package/backrow-player.exe -Pictures pictures -Share target/release/examples/share.exe
@@ -56,3 +68,45 @@ jobs:
         with:
           name: pictures
           path: rust/pictures
+
+  update:
+    needs: windows
+    if: github.ref_name == 'rust-rune-player'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: backrow-setup
+          path: rust/setup
+
+      - name: Start a room server
+        shell: pwsh
+        working-directory: .
+        run: |
+          npm ci --ignore-scripts
+          npx tsc -b
+          New-Item -ItemType Directory -Force client/dist | Out-Null
+          "<title>BackRow</title>" | Set-Content client/dist/index.html
+          Start-Process cmd -ArgumentList "/c npx wrangler dev --port 8790 --ip 127.0.0.1 > $env:TEMP\server.log 2>&1" -WorkingDirectory server -WindowStyle Hidden
+          foreach ($try in 1..60) {
+            try { Invoke-RestMethod http://127.0.0.1:8790/healthz; exit 0 } catch { Start-Sleep 1 }
+          }
+          Get-Content $env:TEMP\server.log
+          exit 1
+
+      - name: Update from 0.2.0 and check that everything is there
+        shell: pwsh
+        run: ./scripts/try-update.ps1 -Setup setup -Server http://127.0.0.1:8790 -Pictures update-pictures
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-pictures
+          path: rust/update-pictures

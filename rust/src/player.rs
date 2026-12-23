@@ -395,10 +395,10 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
         .child(clock(&format_time(shown), 16.0, 700.0, ink::text()).key("time"))
         .child(text("/").font(style(16.0, 400.0)).color(ink::muted()))
         .child(clock(&format_time(s.duration), 16.0, 400.0, ink::muted()).key("length"));
-    let volume = if s.muted {
+    let volume = if s.sound.muted {
         0.0
     } else {
-        (s.volume / 100.0).clamp(0.0, 1.0) as f32
+        (s.sound.volume / 100.0).clamp(0.0, 1.0) as f32
     };
     let title = ui.playing_title();
     let line = |line: String| {
@@ -487,7 +487,11 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
             |ui: &mut Ui| ui.send(Command::Stop),
         ))
         .child(icon_button(
-            if s.muted { icon::MUTED } else { icon::LOUD },
+            if s.sound.muted {
+                icon::MUTED
+            } else {
+                icon::LOUD
+            },
             "Mute",
             false,
             |ui: &mut Ui| ui.send(Command::ToggleMute),

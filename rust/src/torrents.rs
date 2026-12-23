@@ -5,6 +5,7 @@
 //! through `TorrentStream`, so there's no web server in between.
 
 use crate::library::{Download, Here, LOWEST_UPLOAD, Library, State};
+use crate::movie_files::MovieFiles;
 use crate::mpv::{ByteStream, OpenStream};
 use librqbit::dht::DhtPersistenceConfig;
 use librqbit::limits::LimitsConfig;
@@ -51,8 +52,6 @@ pub struct Found {
     /// For the room, so friends find the same people.
     pub magnet: String,
     pub videos: Vec<TorrentFile>,
-    /// It has one file, and no folder for it.
-    alone: bool,
     bytes: bytes::Bytes,
     peers: Vec<std::net::SocketAddr>,
 }
@@ -515,13 +514,19 @@ impl Shared {
             .ok_or("That movie isn't in the torrent.")?
             .size;
         self.paused.store(false, Ordering::Relaxed);
-        let folder = self.folder_for(&found, file);
+        let folder = self.library.start(&found.info_hash, &found.name, file);
         let trackers = Magnet::parse(&found.magnet).map_or(Vec::new(), |magnet| magnet.trackers);
         let options = AddTorrentOptions {
             only_files: Some(vec![file]),
             output_folder: Some(folder.to_string_lossy().into_owned()),
             // Carries on with what an earlier time downloaded.
             overwrite: true,
+            storage_factory: Some(
+                MovieFiles {
+                    folder: folder.clone(),
+                }
+                .boxed(),
+            ),
             trackers: Some(trackers),
             initial_peers: Some(found.peers),
             ..Default::default()
@@ -552,27 +557,6 @@ impl Shared {
                 ready.map_err(|e| format!("Couldn't start the download: {e:#}"))
             }
         }
-    }
-
-    /// Where a torrent downloads to.
-    fn folder_for(&self, found: &Found, file: usize) -> PathBuf {
-        let is_new = self.library.download(&found.info_hash).is_none();
-        let folder = self.library.start(&found.info_hash, &found.name, file);
-        if is_new {
-            // The first test versions put movies next to each other. What they downloaded moves
-            // along, so it isn't downloaded again.
-            let old = crate::folders::movies().join(&found.name);
-            let to = if found.alone {
-                std::fs::create_dir_all(&folder).ok();
-                folder.join(&found.name)
-            } else {
-                folder.clone()
-            };
-            if old != to && old.is_file() == found.alone {
-                std::fs::rename(old, to).ok();
-            }
-        }
-        folder
     }
 
     async fn share(
@@ -787,7 +771,6 @@ pub fn read_torrent(bytes: bytes::Bytes, magnet: Option<String>) -> Result<Found
         .map(str::to_string)
         .collect();
     let info = torrent.info.data.validate().map_err(|_| INVALID)?;
-    let alone = info.iter_file_details().count() == 1;
     let mut videos: Vec<TorrentFile> = info
         .iter_file_details()
         .enumerate()
@@ -812,7 +795,6 @@ pub fn read_torrent(bytes: bytes::Bytes, magnet: Option<String>) -> Result<Found
         name,
         magnet,
         videos,
-        alone,
         bytes,
         peers: Vec::new(),
     })

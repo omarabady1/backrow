@@ -503,6 +503,7 @@ fn parse_invite(link: &str) -> Option<Invite> {
         || path.strip_prefix("backrow://r/").unwrap_or(""),
         |(_, code)| code,
     );
+    let code = code.trim_end_matches('/');
     let valid_code = code.len() == 6
         && code
             .bytes()

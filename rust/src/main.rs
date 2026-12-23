@@ -8,15 +8,19 @@ mod addons;
 mod browse;
 mod browse_view;
 mod captions_view;
+mod carry_over;
 mod catalog;
 mod copies;
 mod disk_cache;
 mod engine;
 mod folders;
 mod full_screen;
+mod identity;
 mod join_view;
 mod library;
 mod links;
+mod local_storage;
+mod movie_files;
 mod mpv;
 mod parties;
 mod people_view;
@@ -28,12 +32,15 @@ mod protocol;
 mod release;
 mod room;
 mod seats;
+mod server;
 mod settings_view;
+mod sound;
 mod subtitle_search;
 mod subtitles;
 mod sync;
 mod torrents;
 mod ui;
+mod updates;
 mod video;
 mod web;
 mod widgets;
@@ -47,16 +54,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use ui::{Launch, Ui};
 use video::Video;
-
-const SERVER: &str = "https://backrow.abadyapps.workers.dev";
-
-/// The room server, or another one named in BACKROW_SERVER (for testing).
-pub fn server() -> String {
-    std::env::var("BACKROW_SERVER").map_or_else(
-        |_| SERVER.to_string(),
-        |s| s.trim_end_matches('/').to_string(),
-    )
-}
 
 /// How mpv should behave whatever shows its picture.
 fn player_options() -> Vec<(String, String)> {
@@ -83,7 +80,7 @@ fn player_options() -> Vec<(String, String)> {
         ("demuxer-mkv-subtitle-preroll", "yes"),
         ("sub-font-size", "38"),
         ("sub-border-size", "2.5"),
-        ("audio-client-name", "BackRow (Rust test)"),
+        ("audio-client-name", identity::title()),
     ]
     .iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -111,7 +108,7 @@ pub fn start(
             Mpv::new(&options).and_then(|mpv| Ok((Video::new(layer, &mpv, waker.clone())?, mpv)));
         match started {
             Ok((video, mpv)) => {
-                let engine = Engine::start(mpv.clone(), server(), library, addons, waker);
+                let engine = Engine::start(mpv.clone(), library, addons, waker);
                 return Ok((mpv, video, engine));
             }
             Err(e) => {
@@ -138,6 +135,10 @@ fn launch() -> Launch {
             "--room" => launch.start_room = true,
             "--join" => launch.invite = args.next().cloned(),
             "--name" => launch.name = args.next().cloned(),
+            // Rune hands these to `ui::open_link`.
+            _ if arg.starts_with(LINK) => {}
+            // The installer starts the app with some of its own.
+            _ if arg.starts_with("--") => {}
             _ if arg.starts_with("magnet:") => launch.magnet = Some(arg.clone()),
             _ => launch.file = Some(PathBuf::from(arg)),
         }
@@ -145,7 +146,20 @@ fn launch() -> Launch {
     launch
 }
 
+/// What invite links on the website open the app with: `backrow://r/CODE#t=TOKEN`.
+const SCHEME: &str = "backrow";
+const LINK: &str = "backrow:";
+
 fn main() {
+    rune::url_schemes([SCHEME]);
+    if !rune::single_instance(&identity::one_copy()) {
+        // The one that's open comes to the front, with this one's link if it has one.
+        return;
+    }
+    identity::tell_windows();
+    let data = folders::data();
+    carry_over::run();
+    server::look_up(&data, web::fetcher());
     let spec = AppSpec {
         setup: Some(ui::setup),
         poll: Some(ui::poll),
@@ -154,14 +168,19 @@ fn main() {
         fonts: widgets::FONTS,
         families: ("Schibsted Grotesk", "ui-monospace"),
         ..AppSpec::new(
-            "BackRow (Rust test)",
+            identity::title(),
             (1200.0, 720.0),
             || Ui::new(launch()),
             ui::view,
         )
     };
-    App::new(spec)
+    let app = App::new(spec)
         .on_key_capture(ui::on_key_first)
-        .on_close(ui::close)
-        .run();
+        .on_open_url(ui::open_link)
+        .on_close(ui::close);
+    if folders::installed() {
+        // Links open whichever BackRow is installed, not a copy to try.
+        drop(app.handle().register_url_scheme(SCHEME));
+    }
+    app.run();
 }

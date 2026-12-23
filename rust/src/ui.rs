@@ -13,12 +13,15 @@ use crate::people_view::{fits_both, free_width, side};
 use crate::player::{MESSAGE_SHOWS, bottom_bar, done_by, looking, middle, top_bar};
 use crate::player_panels::{
     closed_sheet, copy_card, ended_card, episodes_panel, host_sheet, place_episodes, question_card,
+    update_card,
 };
 use crate::playing::{PlayingTitle, Watch};
-use crate::protocol::{TitleRef, spaced};
+use crate::protocol::{Invited, TitleRef, spaced};
 use crate::settings_view::settings_page;
+use crate::sound::Sound;
 use crate::subtitles::{self, Choice, Look, OFFSET_STEP_SEC};
 use crate::torrents::{TorrentFile, VIDEO_EXTENSIONS};
+use crate::updates::{self, Updates};
 use crate::video::Video;
 use crate::widgets::*;
 use rune::{
@@ -56,9 +59,17 @@ pub const JUMP_SEC: f64 = 10.0;
 pub enum Question {
     Leave,
     EndParty,
-    Remove { id: String, name: String },
+    Remove {
+        id: String,
+        name: String,
+    },
     ForgetParty(String),
-    DeleteDownload { info_hash: String, name: String },
+    DeleteDownload {
+        info_hash: String,
+        name: String,
+    },
+    /// An invite link was opened while friends are here.
+    JoinOther(String),
 }
 
 /// Which kind of invite was copied.
@@ -158,7 +169,14 @@ pub struct Ui {
     first_file: Option<PathBuf>,
     first_magnet: Option<String>,
     /// An invite named on the command line.
+    pub updates: Updates,
+    pub update: updates::Status,
+    /// BackRow starts again once the update is in.
+    reopen: bool,
+    /// The line about an update was closed. It's installed when BackRow closes.
+    pub update_waits: bool,
     first_invite: Option<String>,
+    first_link: Option<String>,
     first_room: bool,
 }
 
@@ -239,7 +257,12 @@ impl Ui {
             height: 720.0,
             first_file: launch.file,
             first_magnet: launch.magnet,
+            updates: Updates::default(),
+            update: updates::Status::default(),
+            reopen: false,
+            update_waits: false,
             first_invite: launch.invite,
+            first_link: None,
             first_room: launch.start_room,
         }
     }
@@ -417,6 +440,13 @@ impl Ui {
         });
     }
 
+    /// Closes BackRow, which installs the update that's ready, and opens it again.
+    pub fn update_now(&mut self, tx: &mut Tx) {
+        self.reopen = true;
+        // Not `quit`, which skips `close`.
+        tx.close_window();
+    }
+
     // ---- questions ----
 
     pub fn ask(&mut self, question: Question) {
@@ -435,6 +465,7 @@ impl Ui {
                 self.past = None;
             }
             Some(Question::DeleteDownload { info_hash, .. }) => self.delete_download(&info_hash),
+            Some(Question::JoinOther(link)) => self.join_by_link(link),
         }
     }
 
@@ -534,6 +565,39 @@ impl Ui {
         self.send(Command::JoinRoom { name, invite });
     }
 
+    /// An invite link opened outside the app, from the website. With friends here, it asks first.
+    fn open_invite(&mut self, link: String) {
+        if self.engine.is_none() {
+            self.first_link = Some(link);
+            return;
+        }
+        let here = self.s.room.as_ref().map(|room| room.code.as_str());
+        if let Ok(Invited::Link(invite)) = Invited::parse(&link)
+            && here == Some(invite.code.as_str())
+        {
+            return;
+        }
+        if self.settings_open {
+            self.close_settings();
+        }
+        if self.has_company() {
+            self.ask(Question::JoinOther(link));
+        } else {
+            self.join_by_link(link);
+        }
+    }
+
+    fn join_by_link(&mut self, link: String) {
+        if self.browse.remembered.name.trim().is_empty() {
+            // Friends see the name, so someone new to BackRow gets to change it first.
+            self.show_joining();
+            self.invite.replace_text(&link);
+            return;
+        }
+        let name = self.take_name();
+        self.send(Command::JoinRoom { name, invite: link });
+    }
+
     /// Opens what was pasted: a torrent's magnet link, or a link to a video.
     pub fn find_address(&mut self) {
         let address = self.address.text.trim().to_string();
@@ -610,7 +674,7 @@ impl Ui {
 
     pub fn copy_link(&mut self, tx: &mut Tx) {
         let Some(room) = &self.s.room else { return };
-        let server = crate::server();
+        let server = crate::server::address();
         let link = format!("{server}/r/{}#t={}", room.code, room.invite_token);
         self.copied(Copied::Link, link, tx);
     }
@@ -633,10 +697,14 @@ impl Ui {
     }
 
     fn change_volume(&mut self, by: f64, tx: &mut Tx) {
-        let now = if self.s.muted { 0.0 } else { self.s.volume };
+        let sound = self.s.sound;
+        let now = if sound.muted { 0.0 } else { sound.volume };
         let volume = (now + by).clamp(0.0, 100.0);
         // Known at once, so holding the key adds up.
-        (self.s.volume, self.s.muted) = (volume, false);
+        self.s.sound = Sound {
+            volume,
+            muted: false,
+        };
         self.send(Command::Volume(volume));
         self.show_flash(Flash::new(format!("Volume {volume:.0}%")), tx);
     }
@@ -810,6 +878,7 @@ impl Ui {
 pub fn setup(ui: &mut Ui, waker: Waker) {
     ui.waker = Some(waker.clone());
     ui.browse.start(waker.clone());
+    ui.updates.start(waker.clone());
     let library = ui.library.clone();
     std::thread::spawn(move || {
         loop {
@@ -834,9 +903,17 @@ pub fn setup(ui: &mut Ui, waker: Waker) {
             if let Some(magnet) = ui.first_magnet.take() {
                 ui.send(Command::Find(magnet, Playing::default()));
             }
+            if let Some(link) = ui.first_link.take() {
+                ui.open_invite(link);
+            }
         }
         Err(e) => ui.broken = Some(e),
     }
+}
+
+/// Windows opened a `backrow://` link with the app.
+pub fn open_link(ui: &mut Ui, link: &str, _: &mut Tx) {
+    ui.open_invite(link.into());
 }
 
 pub fn close(ui: &mut Ui, _: &mut Tx) {
@@ -849,6 +926,10 @@ pub fn close(ui: &mut Ui, _: &mut Tx) {
         engine.quit();
     }
     ui.mpv = None;
+    // Windows gives a closing program no time for it when the PC goes off.
+    if !rune::session_ending() {
+        ui.updates.install(ui.reopen);
+    }
 }
 
 /// How the window came up, for finding out why a PC shows no picture.
@@ -870,7 +951,15 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
     let changes = ui.library.changes();
     let library_changed = std::mem::replace(&mut ui.library_seen, changes) != changes;
     let not_deleted = ui.not_deleted.lock().unwrap().take();
-    let news = take_in_browsing(ui, tx) || library_changed || not_deleted.is_some();
+    let update = ui.updates.status();
+    let update_changed = update != ui.update;
+    if update_changed {
+        // What it says comes in by itself.
+        tx.animated();
+        ui.update = update;
+    }
+    let news =
+        take_in_browsing(ui, tx) || library_changed || not_deleted.is_some() || update_changed;
     ui.settings_problem = not_deleted.or(ui.settings_problem.take());
     place_episodes(ui, tx);
     ui.take_press(tx);
@@ -1104,8 +1193,8 @@ pub fn on_key(ui: &mut Ui, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Up => ui.change_volume(5.0, tx),
         Key::Down => ui.change_volume(-5.0, tx),
         Key::Text(t) if t == "m" => {
-            let line = if ui.s.muted {
-                format!("Volume {:.0}%", ui.s.volume)
+            let line = if ui.s.sound.muted {
+                format!("Volume {:.0}%", ui.s.sound.volume)
             } else {
                 "Muted".into()
             };
@@ -1194,6 +1283,8 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
             root = root.child(closed_sheet(ui, closed, width, height));
         } else if ui.ended.is_some_and(|at| at.elapsed() < ENDED_SHOWS) && !ui.settings_open {
             root = root.children(ended_card(ui, width));
+        } else if !ui.settings_open && !ui.joining {
+            root = root.children(update_card(ui, width));
         }
     }
     if let Some(finding) = &ui.s.finding {

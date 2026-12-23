@@ -15,6 +15,7 @@ use crate::player::address_field;
 use crate::playing::Watch;
 use crate::settings_view::limits;
 use crate::ui::{Question, Ui};
+use crate::updates::Status;
 use crate::widgets::*;
 use rune::{Color, El, GrowthSpec, ScrollSpec, Transition, Tx, col, el, row, text};
 use std::rc::Rc;
@@ -645,6 +646,13 @@ pub fn question_card(ui: &Ui, question: &Question) -> El {
             name.clone(),
             "Delete",
         ),
+        Question::JoinOther(_) => (
+            "Leave this party for another?".into(),
+            "You opened an invite to a different party. Everyone here stays, and you can come back \
+             from Join a party."
+                .into(),
+            "Join it",
+        ),
     };
     col()
         .key("question")
@@ -660,7 +668,7 @@ pub fn question_card(ui: &Ui, question: &Question) -> El {
                 .gap(8.0)
                 .child(pill(yes, true, |ui: &mut Ui| ui.answer_yes()))
                 .child(pill(
-                    if *question == Question::Leave {
+                    if matches!(question, Question::Leave | Question::JoinOther(_)) {
                         "Stay"
                     } else {
                         "Cancel"
@@ -684,46 +692,66 @@ pub fn ended_card(ui: &Ui, width: f32) -> Option<El> {
         " ({}) stays for 7 days. You can also keep it later, in Downloads.",
         download.how_much()
     );
-    Some(
-        el().key("ended")
-            .pin(Some(0.0), None, Some(0.0), Some(28.0))
-            .px(22.0)
-            .center()
-            .child(
-                row()
-                    .key("ended-line")
-                    .gap(14.0)
-                    .center_y()
-                    .max_w((width - 44.0).min(620.0))
-                    .pl(20.0)
-                    .pr(8.0)
-                    .py(8.0)
-                    .radius(12.0)
-                    .fill(ink::pink())
-                    .child(
-                        name_first(&download.name, &rest)
-                            .font(style(14.0, 400.0))
-                            .color(ink::page())
-                            .wrap()
-                            .grow(1.0)
-                            .shrink()
-                            .min_w(0.0),
-                    )
-                    .child(pill("Keep it", true, move |ui: &mut Ui| {
-                        ui.keep_download(&keep);
-                    }))
-                    .child(
-                        el().key("close-ended")
-                            .size(36.0, 36.0)
-                            .center()
-                            .radius(ROUND)
-                            .hover_fill(ink::page().alpha(0.12))
-                            .label("Close")
-                            .help("Close")
-                            .child(draw(icon::CLOSE, 19.0, false, ink::page()))
-                            .on_press(|ui: &mut Ui| ui.close_ended()),
-                    ),
-            )
-            .transition(Transition::offset(0.0, 90.0).combined(Transition::opacity())),
-    )
+    let line = name_first(&download.name, &rest);
+    let act = pill("Keep it", true, move |ui: &mut Ui| ui.keep_download(&keep));
+    Some(bottom_line("ended", width, line, act, Ui::close_ended))
+}
+
+/// A new version of BackRow is ready.
+pub fn update_card(ui: &Ui, width: f32) -> Option<El> {
+    let Status::Ready { version, .. } = &ui.update else {
+        return None;
+    };
+    if ui.update_waits {
+        return None;
+    }
+    let line = text(format!(
+        "BackRow {version} is here. It installs when you close the app."
+    ));
+    let act = pill("Restart now", true, |ui: &mut Ui, tx: &mut Tx| {
+        ui.update_now(tx)
+    });
+    let close = |ui: &mut Ui| ui.update_waits = true;
+    Some(bottom_line("update", width, line, act, close))
+}
+
+/// A line at the bottom of the window with something to press, that can be closed.
+fn bottom_line(key: &str, width: f32, line: El, act: El, close: fn(&mut Ui)) -> El {
+    el().key(key.to_string())
+        .pin(Some(0.0), None, Some(0.0), Some(28.0))
+        .px(22.0)
+        .center()
+        .child(
+            row()
+                .key(format!("{key}-line"))
+                .gap(14.0)
+                .center_y()
+                .max_w((width - 44.0).min(620.0))
+                .pl(20.0)
+                .pr(8.0)
+                .py(8.0)
+                .radius(12.0)
+                .fill(ink::pink())
+                .child(
+                    line.font(style(14.0, 400.0))
+                        .color(ink::page())
+                        .wrap()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0),
+                )
+                .child(act)
+                .child(
+                    el().key(format!("close-{key}"))
+                        .size(36.0, 36.0)
+                        .center()
+                        .radius(ROUND)
+                        .hover_fill(ink::page().alpha(0.12))
+                        .label("Close")
+                        .help("Close")
+                        .child(draw(icon::CLOSE, 19.0, false, ink::page()))
+                        .on_press(move |ui: &mut Ui| close(ui)),
+                ),
+        )
+        .transition(Transition::offset(0.0, 90.0).combined(Transition::opacity()))
 }

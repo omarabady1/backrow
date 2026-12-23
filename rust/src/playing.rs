@@ -74,6 +74,13 @@ impl Titles {
         self.0.insert(0, (key, title));
         self.0.truncate(MOST);
     }
+
+    /// Adds a movie played in the released app, by its key, unless it was played here since.
+    pub fn add_older(&mut self, key: String, title: PlayingTitle) {
+        if self.0.len() < MOST && !self.0.iter().any(|(known, _)| *known == key) {
+            self.0.push((key, title));
+        }
+    }
 }
 
 pub fn info_hash(from: &StreamSource) -> Option<String> {

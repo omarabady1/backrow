@@ -20,6 +20,8 @@ use crate::protocol::{
     MemberCopy, MemberStats, Playback, ServerMessage, Source, Status, TitleRef,
 };
 use crate::room::{self, Identity, Room, RoomEvent};
+use crate::server;
+use crate::sound::Sound;
 use crate::subtitle_search::{self, SubtitleSearch};
 use crate::subtitles::{self, Choice, Look};
 use crate::sync::{
@@ -316,8 +318,7 @@ pub struct Snapshot {
     pub duration: f64,
     pub playing: bool,
     pub tracks: Vec<Track>,
-    pub volume: f64,
-    pub muted: bool,
+    pub sound: Sound,
     /// How far this copy is from where the room is, in seconds.
     pub drift: Option<f64>,
     pub decoder: Option<String>,
@@ -355,13 +356,7 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn start(
-        mpv: Mpv,
-        server: String,
-        library: Arc<Library>,
-        addons: Arc<Addons>,
-        waker: Waker,
-    ) -> Engine {
+    pub fn start(mpv: Mpv, library: Arc<Library>, addons: Arc<Addons>, waker: Waker) -> Engine {
         let (input, inputs) = channel();
         let link = Arc::default();
         if let Err(e) = mpv.serve(links::PROTOCOL, links::opener(Arc::clone(&link))) {
@@ -370,8 +365,13 @@ impl Engine {
         let fetch = crate::web::fetcher();
         let search = SubtitleSearch::new(addons.clone(), &crate::folders::data(), fetch.clone());
         let captions = Captions::new(Arc::new(search));
+        let sound = Sound::open_in(&crate::folders::data());
+        if let Some(sound) = sound {
+            mpv.set("volume", &format!("{:.0}", sound.volume)).ok();
+            mpv.set("mute", if sound.muted { "yes" } else { "no" }).ok();
+        }
         let snapshot = Arc::new(Mutex::new(Snapshot {
-            volume: 100.0,
+            sound: sound.unwrap_or_default(),
             subtitles: SubtitleView {
                 look: captions.look(),
                 ..SubtitleView::default()
@@ -404,7 +404,6 @@ impl Engine {
         let worker = Worker {
             mpv,
             _watcher: watcher,
-            server,
             library,
             addons,
             fetch,
@@ -420,6 +419,7 @@ impl Engine {
             party_changed: false,
             party_saved: Instant::now(),
             download_noted: Instant::now(),
+            sound_saved: sound.unwrap_or_default(),
             told_stats: false,
             clock: ClockSync::default(),
             media: Media::default(),
@@ -506,7 +506,6 @@ struct Follow {
 struct Worker {
     mpv: Mpv,
     _watcher: Watcher,
-    server: String,
     library: Arc<Library>,
     addons: Arc<Addons>,
     fetch: Fetch,
@@ -526,6 +525,7 @@ struct Worker {
     party_saved: Instant,
     /// When the list of downloads last heard how much of the movie is here.
     download_noted: Instant,
+    sound_saved: Sound,
     /// Whether friends see how this PC's download is doing.
     told_stats: bool,
     clock: ClockSync,
@@ -634,17 +634,26 @@ impl Worker {
                         // Nothing changes by itself while browsing.
                         continue;
                     }
+                    self.save_sound();
                     self.tick();
                 }
             }
             self.publish();
         }
+        self.save_sound();
         self.save_party();
         if let Some(room) = self.room.take() {
             room.leave();
         }
         // Before the torrent it may be reading.
         self.mpv.command(&["stop"]).ok();
+    }
+
+    fn save_sound(&mut self) {
+        if self.view.sound != self.sound_saved {
+            self.sound_saved = self.view.sound;
+            self.sound_saved.save_in(&crate::folders::data());
+        }
     }
 
     fn publish(&mut self) {
@@ -1424,8 +1433,8 @@ impl Worker {
             ("track-list", Value::Text(json)) => {
                 self.view.tracks = serde_json::from_str(&json).unwrap_or_default();
             }
-            ("volume", Value::Double(v)) => self.view.volume = v,
-            ("mute", _) => self.view.muted = flag,
+            ("volume", Value::Double(v)) => self.view.sound.volume = v,
+            ("mute", _) => self.view.sound.muted = flag,
             ("hwdec-current", Value::Text(decoder)) => {
                 self.view.decoder = (decoder != "no" && !decoder.is_empty()).then_some(decoder);
             }
@@ -1449,7 +1458,7 @@ impl Worker {
         }
         self.view.opening_room = true;
         self.opening += 1;
-        let (number, server, input) = (self.opening, self.server.clone(), self.input.clone());
+        let (number, server, input) = (self.opening, server::address(), self.input.clone());
         let name = tidy_name(name);
         std::thread::spawn(move || {
             let opened = room::create(&server).map(|room| Identity {
@@ -1473,7 +1482,7 @@ impl Worker {
     fn find_party(&mut self, name: String, code: String) {
         self.stop_opening();
         self.view.finding_party = true;
-        let (number, server, input) = (self.opening, self.server.clone(), self.input.clone());
+        let (number, server, input) = (self.opening, server::address(), self.input.clone());
         std::thread::spawn(move || {
             let invite = room::find_invite(&server, &code);
             input.send(Input::InviteFound(number, name, invite)).ok();
@@ -1495,7 +1504,7 @@ impl Worker {
             code: room.code.clone(),
             invite_token: room.invite_token.clone(),
         };
-        let (number, server, input) = (self.room_number, self.server.clone(), self.input.clone());
+        let (number, server, input) = (self.room_number, server::address(), self.input.clone());
         std::thread::spawn(move || {
             if let Some(code) = room::invite_code(&server, &invite) {
                 input.send(Input::InviteCode(number, code)).ok();
@@ -1562,7 +1571,7 @@ impl Worker {
             ..RoomView::default()
         });
         let (input, number) = (self.input.clone(), self.room_number);
-        self.room = Some(Room::join(&self.server, identity, move |event| {
+        self.room = Some(Room::join(&server::address(), identity, move |event| {
             input.send(Input::Room(number, event)).ok();
         }));
     }

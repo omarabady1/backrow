@@ -8,6 +8,7 @@ use crate::seats::seat;
 use crate::subtitles::{Background, Look, Position, Size};
 use crate::sync::now_ms;
 use crate::ui::{Question, Ui};
+use crate::updates::{Status, VERSION};
 use crate::widgets::*;
 use rune::{Color, El, FileDialogOptions, Tx, col, el, row, text};
 
@@ -20,14 +21,7 @@ pub fn settings_page(ui: &Ui, width: f32, height: f32) -> El {
         .child(downloads(ui, whole))
         .child(loud("Settings", 56.0).pt(26.0))
         .child(settings(ui, whole))
-        .child(
-            words(
-                "BackRow in Rust, a test version. It keeps its own settings and movies, apart from \
-                 the BackRow you have.",
-                ink::faint(),
-            )
-            .font(style(13.0, 400.0)),
-        );
+        .child(version(ui));
     whole_page(
         "settings-page",
         "Downloads and settings",
@@ -35,6 +29,40 @@ pub fn settings_page(ui: &Ui, width: f32, height: f32) -> El {
         |ui: &mut Ui| ui.close_settings(),
         content,
     )
+}
+
+/// Which BackRow this is, and how its next version is coming along.
+fn version(ui: &Ui) -> El {
+    let news = match &ui.update {
+        Status::Off => {
+            "It's a test version. It keeps its own settings and movies, apart from the BackRow you have."
+                .into()
+        }
+        Status::Checking => "Looking for a newer one…".into(),
+        Status::Newest => "It's the newest version.".into(),
+        Status::Downloading { version, percent } => {
+            format!("Downloading version {version}, {percent}%.")
+        }
+        Status::Ready { version, .. } => {
+            format!("Version {version} installs when you close it.")
+        }
+        Status::Failed(why) => format!("Couldn't get the newest version. {why}"),
+    };
+    let restart = matches!(ui.update, Status::Ready { .. }).then(|| {
+        pill("Restart now", false, |ui: &mut Ui, tx: &mut Tx| {
+            ui.update_now(tx)
+        })
+    });
+    row()
+        .key("version")
+        .gap(14.0)
+        .center_y()
+        .child(
+            words(format!("This is BackRow {VERSION}. {news}"), ink::faint())
+                .font(style(13.0, 400.0))
+                .shrink(),
+        )
+        .children(restart)
 }
 
 /// Two columns of blocks, or one under the other when there's no room. The left one is this much

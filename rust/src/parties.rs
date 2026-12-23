@@ -48,7 +48,11 @@ pub struct Party {
 }
 
 fn folder() -> PathBuf {
-    crate::folders::data().join("sessions")
+    folder_in(&crate::folders::data())
+}
+
+pub fn folder_in(data: &Path) -> PathBuf {
+    data.join("sessions")
 }
 
 fn is_code(code: &str) -> bool {
@@ -58,7 +62,7 @@ fn is_code(code: &str) -> bool {
             .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
 }
 
-fn read(file: &Path) -> Option<Party> {
+pub fn read(file: &Path) -> Option<Party> {
     let party: Party = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
     is_code(&party.code).then_some(party)
 }
@@ -68,7 +72,7 @@ pub fn all() -> Vec<Party> {
     all_in(&folder())
 }
 
-fn all_in(folder: &Path) -> Vec<Party> {
+pub fn all_in(folder: &Path) -> Vec<Party> {
     let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
     let mut parties: Vec<Party> = files
         .map(|file| file.path())
@@ -91,7 +95,7 @@ pub fn save(party: &Party) {
     save_in(&folder(), party);
 }
 
-fn save_in(folder: &Path, party: &Party) {
+pub fn save_in(folder: &Path, party: &Party) {
     if !is_code(&party.code) {
         return;
     }

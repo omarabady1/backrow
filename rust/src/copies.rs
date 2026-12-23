@@ -25,7 +25,7 @@ pub struct Copy {
     pub path: PathBuf,
     pub size: u64,
     /// When it was last changed, in milliseconds.
-    modified: u64,
+    pub modified: u64,
     /// The person's nudge: positive shows everything that much later than it would be.
     pub delay_sec: f64,
 }
@@ -57,15 +57,33 @@ impl Copy {
 #[serde(transparent)]
 pub struct Copies(Vec<(String, Copy)>);
 
-fn file() -> PathBuf {
-    crate::folders::data().join("copies.json")
+fn file(folder: &Path) -> PathBuf {
+    folder.join("copies.json")
 }
 
 impl Copies {
     pub fn open() -> Copies {
-        let json = std::fs::read(file()).ok();
+        Copies::open_in(&crate::folders::data())
+    }
+
+    pub fn open_in(folder: &Path) -> Copies {
+        let json = std::fs::read(file(folder)).ok();
         json.and_then(|json| serde_json::from_slice(&json).ok())
             .unwrap_or_default()
+    }
+
+    /// Best effort: without it the choice lasts until the app closes.
+    pub fn save_in(&self, folder: &Path) {
+        if let Ok(json) = serde_json::to_vec(self) {
+            write_whole(&file(folder), &json).ok();
+        }
+    }
+
+    /// Adds what the released app knew of a movie, unless something newer is known.
+    pub fn add_older(&mut self, movie: &str, copy: Copy) {
+        if self.of(movie).is_none() && self.0.len() < MOST {
+            self.0.push((movie.into(), copy));
+        }
     }
 
     pub fn of(&self, movie: &str) -> Option<&Copy> {
@@ -82,10 +100,7 @@ impl Copies {
             self.0.insert(0, (movie.into(), copy));
         }
         self.0.truncate(MOST);
-        // Best effort: without it the choice lasts until the app closes.
-        if let Ok(json) = serde_json::to_vec(self) {
-            write_whole(&file(), &json).ok();
-        }
+        self.save_in(&crate::folders::data());
     }
 }
 

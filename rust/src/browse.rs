@@ -11,7 +11,7 @@ use crate::protocol::Source;
 use rune::{TextEdit, Waker};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -195,8 +195,22 @@ pub struct Remembered {
     pub titles: Titles,
 }
 
-fn remembered_file() -> PathBuf {
-    crate::folders::data().join("remembered.json")
+impl Remembered {
+    fn file(folder: &Path) -> PathBuf {
+        folder.join("remembered.json")
+    }
+
+    pub fn open_in(folder: &Path) -> Remembered {
+        let json = std::fs::read(Remembered::file(folder)).ok();
+        json.and_then(|json| serde_json::from_slice(&json).ok())
+            .unwrap_or_default()
+    }
+
+    /// Best effort: without it Play offers the first episode again.
+    pub fn save_in(&self, folder: &Path) {
+        let json = serde_json::to_vec_pretty(self).expect("only text");
+        write_whole(&Remembered::file(folder), &json).ok();
+    }
 }
 
 pub fn row_key(row: &Row) -> String {
@@ -207,9 +221,6 @@ pub fn row_key(row: &Row) -> String {
 impl Browse {
     pub fn new() -> Browse {
         let folder = crate::folders::data();
-        let remembered = std::fs::read(remembered_file())
-            .ok()
-            .and_then(|json| serde_json::from_slice(&json).ok());
         Browse {
             addons: Arc::new(Addons::open(&folder, crate::web::fetcher())),
             updates: channel(),
@@ -229,7 +240,7 @@ impl Browse {
             sources: None,
             panel: None,
             managing: None,
-            remembered: remembered.unwrap_or_default(),
+            remembered: Remembered::open_in(&folder),
         }
     }
 
@@ -649,9 +660,7 @@ impl Browse {
     }
 
     pub fn remember(&self) {
-        let json = serde_json::to_vec_pretty(&self.remembered).expect("only text");
-        // Best effort: without it Play offers the first episode again.
-        write_whole(&remembered_file(), &json).ok();
+        self.remembered.save_in(&crate::folders::data());
     }
 
     // ---- managing addons ----

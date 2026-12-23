@@ -413,21 +413,36 @@ pub struct Remembered {
     movies: Vec<(String, ForMovie)>,
 }
 
-fn file() -> PathBuf {
-    crate::folders::data().join("subtitles.json")
+fn file(folder: &Path) -> PathBuf {
+    folder.join("subtitles.json")
 }
 
 impl Remembered {
     pub fn open() -> Remembered {
-        let json = std::fs::read(file()).ok();
+        Remembered::open_in(&crate::folders::data())
+    }
+
+    pub fn open_in(folder: &Path) -> Remembered {
+        let json = std::fs::read(file(folder)).ok();
         json.and_then(|json| serde_json::from_slice(&json).ok())
             .unwrap_or_default()
     }
 
     pub fn save(&self) {
-        // Best effort: without it the choice lasts until the app closes.
+        self.save_in(&crate::folders::data());
+    }
+
+    /// Best effort: without it the choice lasts until the app closes.
+    pub fn save_in(&self, folder: &Path) {
         if let Ok(json) = serde_json::to_vec(self) {
-            write_whole(&file(), &json).ok();
+            write_whole(&file(folder), &json).ok();
+        }
+    }
+
+    /// Adds what was chosen for a movie in the released app, unless it was chosen here since.
+    pub fn add_older(&mut self, movie: &str, subtitles: ForMovie) {
+        if self.of(movie).is_none() && self.movies.len() < MOST {
+            self.movies.push((movie.into(), subtitles));
         }
     }
 

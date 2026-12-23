@@ -42,9 +42,13 @@ const MAX_SEARCH_TITLES: usize = 40;
 pub const MAX_SEARCH_LENGTH: usize = 100;
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Saved {
-    url: String,
-    enabled: bool,
+pub struct Saved {
+    pub url: String,
+    pub enabled: bool,
+}
+
+pub fn file(folder: &Path) -> PathBuf {
+    folder.join("addons.json")
 }
 
 /// An addon as its settings show it.
@@ -113,7 +117,7 @@ pub struct Addons {
 
 impl Addons {
     pub fn open(folder: &Path, fetch: Fetch) -> Addons {
-        let file = folder.join("addons.json");
+        let file = file(folder);
         let mut saved: Vec<Saved> = std::fs::read(&file)
             .ok()
             .and_then(|json| serde_json::from_slice(&json).ok())
