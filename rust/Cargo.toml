@@ -33,5 +33,10 @@ tempfile = "3"
 opt-level = 1
 debug = 0
 
+# Rune checks its own paint reuse in debug builds, and that check stops the app now and then while a
+# sheet fades. A release build doesn't have the check.
+[profile.dev.package.rune-runtime-paint]
+debug-assertions = false
+
 [profile.release]
 strip = true

@@ -1,10 +1,10 @@
 //! What's over the movie: its title and room, the controls, tracks and chat.
 
-use crate::engine::{Command, Track};
-use crate::protocol::{Member, Status};
+use crate::engine::{Command, RoomView, Track};
+use crate::protocol::{Member, Source, Status};
 use crate::sync::format_time;
 use crate::torrents::Progress;
-use crate::ui::{JUMP_SEC, Ui, selected};
+use crate::ui::{JUMP_SEC, Question, Ui, selected};
 use crate::video::Video;
 use crate::widgets::*;
 use rune::{Color, Cursor, El, Phase, ScrollSpec, Transition, Tx, col, el, row, text};
@@ -26,8 +26,8 @@ pub fn middle(ui: &Ui) -> Option<El> {
         return Some(notice(
             "Open your copy of the movie",
             &format!("The room is watching {file}. Pick the same file on this PC."),
-            Some(pill("Open my copy", true, |_: &mut Ui, tx: &mut Tx| {
-                Ui::open(tx)
+            Some(pill("Open my copy", true, |ui: &mut Ui, tx: &mut Tx| {
+                ui.open_file(tx)
             })),
         ));
     }
@@ -51,8 +51,8 @@ pub fn middle(ui: &Ui) -> Option<El> {
             &title,
             &body,
             guest.then(|| {
-                pill("Use my own copy", false, |_: &mut Ui, tx: &mut Tx| {
-                    Ui::open(tx)
+                pill("Use my own copy", false, |ui: &mut Ui, tx: &mut Tx| {
+                    ui.open_file(tx)
                 })
             }),
         ));
@@ -85,8 +85,8 @@ pub fn middle(ui: &Ui) -> Option<El> {
                                         .grow(1.0),
                                 ),
                         )
-                        .child(pill("Open a movie", true, |_: &mut Ui, tx: &mut Tx| {
-                            Ui::open(tx)
+                        .child(pill("Open a movie", true, |ui: &mut Ui, tx: &mut Tx| {
+                            ui.open_file(tx)
                         })),
                 ),
             )
@@ -101,6 +101,28 @@ pub fn middle(ui: &Ui) -> Option<El> {
                 None,
             )
         });
+    }
+    if s.failed {
+        let another = ui.playing_title().is_some_and(|title| title.id.is_some());
+        return Some(notice(
+            "The movie didn't start",
+            s.notice.as_deref().unwrap_or("This PC couldn't open it."),
+            another.then(|| {
+                pill("Choose another source", true, |ui: &mut Ui| {
+                    ui.change_source();
+                })
+            }),
+        ));
+    }
+    let paused = s.download.as_ref().is_some_and(|download| download.paused);
+    if paused && (s.loading || s.buffering) {
+        return Some(notice(
+            "Your download is paused",
+            "This part of the movie isn't on this PC yet.",
+            Some(pill("Resume", true, |ui: &mut Ui| {
+                ui.send(Command::PauseDownload(false));
+            })),
+        ));
     }
     let room = s.room.as_ref();
     let waiting = room
@@ -164,20 +186,31 @@ pub fn looking(since: Instant) -> &'static str {
     }
 }
 
-/// "1.2 MB/s from 5 people"
+/// "9.6 Mbps from 5 people"
 fn speed(download: &Progress) -> String {
+    if download.paused {
+        return "paused".into();
+    }
     let people = match download.people {
         1 => "1 person".to_string(),
         n => format!("{n} people"),
     };
-    let megabytes = download.bytes_per_sec as f64 / 1_000_000.0;
-    format!("{megabytes:.1} MB/s from {people}")
+    format!(
+        "{} from {people}",
+        crate::player_panels::speed(download.bytes_per_sec)
+    )
 }
 
 pub fn top_bar(ui: &Ui, width: f32) -> El {
     let s = &ui.s;
     let mut left = col().gap(2.0).min_w(0.0).shrink();
-    if let Some(title) = &s.title {
+    // This PC knows a better name than the file's for what it chose.
+    let title = ui
+        .playing_title()
+        .filter(|title| title.id.is_some())
+        .map(|title| title.title.clone())
+        .or_else(|| s.title.clone());
+    if let Some(title) = &title {
         left = left.child(
             text(title.clone())
                 .key("title")
@@ -197,12 +230,19 @@ pub fn top_bar(ui: &Ui, width: f32) -> El {
         .items_start()
         .gradient(Color::srgb(0x000000).alpha(0.7), ink::clear())
         .transition(Transition::opacity());
+    let company = ui.has_company();
+    let back = || {
+        icon_button(icon::LEFT, "Back to browsing", false, |ui: &mut Ui| {
+            ui.leave();
+        })
+    };
     if let Some(room) = &s.room {
         let sync = match (
             room.online,
             s.drift,
             room.playback.as_ref().map(|p| p.status),
         ) {
+            (false, _, _) if room.playback.is_some() => "Reconnecting…".to_string(),
             (false, _, _) => "Connecting…".to_string(),
             (true, Some(drift), Some(Status::Playing)) => {
                 let ms = (drift * 1000.0).round();
@@ -217,7 +257,8 @@ pub fn top_bar(ui: &Ui, width: f32) -> El {
             }
             _ => "Connected".to_string(),
         };
-        left = left.child(
+        // On their own, a room is nothing they need to know about.
+        let line = (company || !room.online).then(|| {
             row()
                 .gap(8.0)
                 .center_y()
@@ -231,8 +272,9 @@ pub fn top_bar(ui: &Ui, width: f32) -> El {
                         .key("sync")
                         .font(style(13.0, 400.0))
                         .color(ink::muted()),
-                ),
-        );
+                )
+        });
+        left = left.children(line);
         let link = format!(
             "{}/r/{}#t={}",
             crate::server(),
@@ -241,26 +283,27 @@ pub fn top_bar(ui: &Ui, width: f32) -> El {
         );
         let copied = ui.copied.is_some_and(|at| at.elapsed() < COPIED_SHOWS);
         let label = if copied { "Copied" } else { "Copy invite" };
+        let alone = !company;
         bar = bar
-            .child(left)
+            .children(alone.then(back))
+            .child(left.pt(if alone { 6.0 } else { 0.0 }))
             .child(el().grow(1.0))
+            .children(
+                (room.is_host && company)
+                    .then(|| pill("Host tools", false, |ui: &mut Ui| ui.host_tools = true)),
+            )
             .child(
                 pill(label, false, move |ui: &mut Ui, tx: &mut Tx| {
                     tx.copy(link.clone());
-                    ui.copied = Some(Instant::now());
+                    (ui.copied, ui.invited) = (Some(Instant::now()), true);
                     tx.wake_after(COPIED_SHOWS + Duration::from_millis(20));
                 })
                 .key("copy-invite"),
             )
-            .child(pill("Leave", false, |ui: &mut Ui| {
-                ui.send(Command::LeaveRoom)
-            }));
+            .children(company.then(|| pill("Leave", false, |ui: &mut Ui| ui.leave())));
     } else {
-        let back = icon_button(icon::LEFT, "Back to browsing", false, |ui: &mut Ui| {
-            ui.send(Command::Close);
-        });
         bar = bar
-            .child(back)
+            .child(back())
             .child(left.pt(6.0))
             .child(el().grow(1.0))
             .child(pill(
@@ -332,8 +375,54 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
     } else {
         (s.volume / 100.0).clamp(0.0, 1.0) as f32
     };
-    let how = ui.video.as_ref().map_or("", Video::describe);
-    let decoder = s.decoder.as_deref().unwrap_or("processor");
+    // The smallest window has room for the buttons only. The arrow keys still change the volume.
+    let tight = width < 900.0;
+    let title = ui.playing_title();
+    let line = |line: String| {
+        text(line)
+            .key("how")
+            .font(digits(12.0, 400.0))
+            .color(ink::faint())
+            .shrink()
+            .truncate()
+    };
+    let how = match &s.download {
+        // Opens the download's own card.
+        Some(download) => row()
+            .key("download")
+            .h(30.0)
+            .px(10.0)
+            .shrink()
+            .min_w(0.0)
+            .center_y()
+            .radius(15.0)
+            .fill(if ui.download_open {
+                Color::srgb(0xffffff).alpha(0.14)
+            } else {
+                ink::clear()
+            })
+            .hover_fill(Color::srgb(0xffffff).alpha(0.2))
+            .label("Your download")
+            .help("Your download")
+            .child(line(if tight {
+                format!("{:.0}%", (download.part * 100.0).floor())
+            } else if download.part >= 1.0 {
+                "Downloaded".into()
+            } else {
+                let percent = (download.part * 100.0).floor();
+                format!("{percent:.0}% · {}", speed(download))
+            }))
+            .on_press(|ui: &mut Ui| {
+                ui.download_open = !ui.download_open;
+                (ui.tracks_open, ui.browse.panel) = (false, None);
+            }),
+        None if tight => el(),
+        None => line(format!(
+            "Decoded by {}, shown by {}",
+            s.decoder.as_deref().unwrap_or("processor"),
+            ui.video.as_ref().map_or("", Video::describe)
+        )),
+    };
     let controls = row()
         .gap(6.0)
         .center_y()
@@ -356,41 +445,47 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
             },
         ))
         .child(icon_button(
+            icon::STOP,
+            if s.room.is_some() {
+                "Stop for everyone"
+            } else {
+                "Stop"
+            },
+            false,
+            |ui: &mut Ui| ui.send(Command::Stop),
+        ))
+        .child(icon_button(
             if s.muted { icon::MUTED } else { icon::LOUD },
             "Mute",
             false,
             |ui: &mut Ui| ui.send(Command::ToggleMute),
         ))
-        .child(slider("volume", "Volume", 84.0, volume, |ui, part, _| {
-            ui.send(Command::Volume(f64::from(part) * 100.0));
+        .children((!tight).then(|| {
+            slider("volume", "Volume", 84.0, volume, |ui, part, _| {
+                ui.send(Command::Volume(f64::from(part) * 100.0));
+            })
         }))
         .child(el().w(8.0))
         .child(clock)
         .child(el().grow(1.0))
-        .child(
-            text(match &s.download {
-                Some(download) if download.part >= 1.0 => "Downloaded".into(),
-                Some(download) => {
-                    format!(
-                        "{:.0}% here · {}",
-                        (download.part * 100.0).floor(),
-                        speed(download)
-                    )
-                }
-                None => format!("Decoded by {decoder}, shown by {how}"),
+        .child(how)
+        .children(title.and_then(|title| title.id.as_ref()).map(|_| {
+            icon_button(icon::SWAP, "Change source", false, |ui: &mut Ui| {
+                ui.change_source();
             })
-            .key("how")
-            .font(style(12.0, 400.0))
-            .color(ink::faint())
-            .shrink()
-            .truncate(),
-        )
+        }))
+        .children(title.and_then(|title| title.show.as_ref()).map(|_| {
+            let open = ui.browse.panel.is_some();
+            icon_button(icon::EPISODES, "Episodes", open, |ui: &mut Ui| {
+                ui.toggle_episodes();
+            })
+        }))
         .child(icon_button(
             icon::OPEN,
             "Open a movie or subtitles",
             false,
-            |_: &mut Ui, tx: &mut Tx| {
-                Ui::open(tx);
+            |ui: &mut Ui, tx: &mut Tx| {
+                ui.open_file(tx);
             },
         ))
         .child(icon_button(
@@ -399,11 +494,13 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
             ui.tracks_open,
             |ui: &mut Ui| {
                 ui.tracks_open = !ui.tracks_open;
+                (ui.download_open, ui.browse.panel) = (false, None);
             },
         ))
         .children(s.room.is_some().then(|| {
-            icon_button(icon::CHAT, "Chat", ui.chat_open, |ui: &mut Ui| {
-                ui.chat_open = !ui.chat_open
+            let open = ui.chat_open && ui.browse.panel.is_none();
+            icon_button(icon::CHAT, "Chat", open, move |ui: &mut Ui| {
+                (ui.chat_open, ui.browse.panel) = (!open, None);
             })
         }))
         .child(icon_button(
@@ -428,6 +525,8 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
         .gap(6.0)
         .gradient(ink::clear(), Color::srgb(0x000000).alpha(0.85))
         .transition(Transition::opacity())
+        // A near miss of a button isn't a press on the picture, which pauses for everyone.
+        .on_background_press(|_: &mut Ui| ())
         .child(slider(
             "seek",
             "Playback position",
@@ -554,8 +653,159 @@ pub fn track_menu(ui: &Ui) -> El {
         .child(list.scroll(ScrollSpec::default()).shrink().min_h(0.0))
 }
 
-fn message(m: &crate::protocol::ChatMessage) -> El {
+/// How someone's copy of the movie is doing, and whether that holds the room up.
+fn member_state(member: &Member, own_files: bool) -> (String, bool) {
+    if !member.connected {
+        return ("stepped out".into(), false);
+    }
+    let picking = own_files && member.buffering && member.copy.is_none();
+    let (word, holds_up) = match member {
+        _ if picking => ("picking a copy", true),
+        Member { failed: true, .. } => ("can't play it", true),
+        Member {
+            buffering: true, ..
+        } => ("catching up", true),
+        _ => ("watching", false),
+    };
+    match &member.stats {
+        Some(stats) => {
+            let percent = (stats.progress * 100.0).round();
+            let state = if holds_up {
+                word.to_string()
+            } else {
+                format!("{:.0} s ahead", stats.buffered_sec)
+            };
+            (format!("{percent:.0}% · {state}"), holds_up)
+        }
+        None => (word.into(), holds_up),
+    }
+}
+
+fn person(room: &RoomView, member: &Member) -> El {
+    let own_files = matches!(
+        room.playback.as_ref().and_then(|p| p.source.as_ref()),
+        Some(Source::File { .. })
+    );
+    let (state, holds_up) = member_state(member, own_files);
+    let me = member.id == room.member_id;
+    let small = |word: &str, why: &str| {
+        text(word.to_string())
+            .key(word.to_string())
+            .font(style(11.0, 500.0).lh(16.0))
+            .color(ink::muted())
+            .px(6.0)
+            .radius(8.0)
+            .fill(ink::raised())
+            .help(why.to_string())
+    };
+    let own = member.copy.is_some_and(|copy| copy.own) && !own_files;
+    let details = member.stats.map(|stats| {
+        format!(
+            "{} down · {:.0} s ready ahead · {} people",
+            crate::player_panels::speed(stats.download_bps as u64),
+            stats.buffered_sec,
+            stats.peers
+        )
+    });
+    let mut state = text(state)
+        .key("state")
+        .font(digits(12.0, 400.0))
+        .color(if holds_up {
+            ink::warning()
+        } else {
+            ink::faint()
+        });
+    if let Some(details) = details {
+        state = state.help(details);
+    }
+    let remove = (room.is_host && !me).then(|| {
+        let question = Question::Remove {
+            id: member.id.clone(),
+            name: member.name.clone(),
+        };
+        el().key("remove")
+            .size(24.0, 24.0)
+            .center()
+            .radius(12.0)
+            .hover_fill(ink::raised())
+            .label(format!("Remove {}", member.name))
+            .help("Remove from the party")
+            .child(draw(icon::CLOSE, 13.0, false, ink::faint()))
+            .on_press(move |ui: &mut Ui| ui.ask(question.clone()))
+    });
+    row()
+        .key(format!("p-{}", member.id))
+        .h(24.0)
+        .gap(6.0)
+        .center_y()
+        .opacity(if member.connected { 1.0 } else { 0.6 })
+        .child(
+            name_first(&member.name, if me { " (you)" } else { "" })
+                .font(style(13.0, 600.0))
+                .color(name_color(&member.id))
+                .shrink()
+                .min_w(0.0)
+                .truncate(),
+        )
+        .children(
+            member
+                .is_host
+                .then(|| small("Host", "They picked the movie")),
+        )
+        .children(member.outdated.then(|| {
+            small(
+                "Old version",
+                "Their BackRow is out of date, so some things may not work for them",
+            )
+        }))
+        .children(own.then(|| small("Own copy", "Watching a copy from their own PC")))
+        .child(el().grow(1.0))
+        .child(state)
+        .children(remove)
+}
+
+/// Who paused or moved the movie, for a moment.
+pub fn done_by(ui: &Ui, width: f32) -> Option<El> {
+    let action =
+        ui.s.room
+            .as_ref()?
+            .playback
+            .as_ref()?
+            .last_action
+            .as_ref()?;
+    let who = action.name.as_deref().unwrap_or("Someone");
+    let at = format_time(action.position_sec);
+    let line = match action.kind.as_str() {
+        "play" => name_first(who, &format!(" pressed play at {at}")),
+        "pause" => name_first(who, &format!(" paused at {at}")),
+        "seek" => name_first(who, &format!(" skipped to {at}")),
+        "stop" => name_first(who, " stopped the movie"),
+        "source" => name_first(who, " loaded a new movie"),
+        "resume" => text("Everyone's caught up, playing"),
+        "empty" => text(format!("Paused at {at} when everyone left")),
+        // The room says itself who it waits for.
+        _ => return None,
+    };
+    Some(
+        el().key("done")
+            .absolute(0.0, 76.0)
+            .w(width)
+            .center()
+            .child(
+                line.font(digits(13.0, 500.0))
+                    .color(ink::text())
+                    .px(16.0)
+                    .py(7.0)
+                    .radius(17.0)
+                    .fill(ink::glass()),
+            ),
+    )
+}
+
+/// `jumps`: pressing its time takes everyone there.
+pub fn message(m: &crate::protocol::ChatMessage, jumps: bool) -> El {
     let to = m.movie_time_sec;
+    let at = text(format_time(to)).key("at").font(digits(12.0, 500.0));
     col()
         .key(format!("m{}", m.id))
         .gap(2.0)
@@ -568,14 +818,13 @@ fn message(m: &crate::protocol::ChatMessage) -> El {
                         .font(style(13.0, 600.0))
                         .color(name_color(&m.member_id)),
                 )
-                .child(
-                    text(format_time(to))
-                        .key("at")
-                        .font(digits(12.0, 500.0))
-                        .color(ink::accent_text())
+                .child(if jumps {
+                    at.color(ink::accent_text())
                         .cursor(Cursor::Pointer)
-                        .on_press(move |ui: &mut Ui| ui.send(Command::Seek(to))),
-                ),
+                        .on_press(move |ui: &mut Ui| ui.send(Command::Seek(to)))
+                } else {
+                    at.color(ink::faint())
+                }),
         )
         .child(
             text(m.text.clone())
@@ -589,26 +838,6 @@ fn message(m: &crate::protocol::ChatMessage) -> El {
 pub fn chat_panel(ui: &Ui, width: f32, height: f32) -> El {
     let Some(room) = &ui.s.room else { return el() };
     let top = 76.0;
-    let here = |m: &&Member| m.connected;
-    let people = room.members.iter().filter(here).map(|m| {
-        let state = if m.failed {
-            Some("can't play it")
-        } else if m.buffering {
-            Some("not ready")
-        } else {
-            None
-        };
-        let me = if m.id == room.member_id { " (you)" } else { "" };
-        row()
-            .key(format!("p-{}", m.id))
-            .gap(6.0)
-            .child(
-                text(format!("{}{me}", m.name))
-                    .font(style(13.0, 600.0))
-                    .color(name_color(&m.id)),
-            )
-            .children(state.map(|s| text(s).font(style(12.0, 400.0)).color(ink::warning())))
-    });
     let send = |ui: &mut Ui, _: &mut Tx| {
         ui.send(Command::Chat(ui.draft.text.clone()));
         ui.draft.replace_text("");
@@ -623,17 +852,16 @@ pub fn chat_panel(ui: &Ui, width: f32, height: f32) -> El {
         .radius(20.0)
         .fill(ink::glass())
         .child(
-            row()
+            col()
                 .key("people")
-                .flex_wrap()
-                .gaps(4.0, 14.0)
-                .children(people),
+                .gap(4.0)
+                .children(room.members.iter().map(|m| person(room, m))),
         )
         .child(
             col()
                 .key("messages")
                 .gap(12.0)
-                .children(room.chat.iter().map(message))
+                .children(room.chat.iter().map(|m| message(m, true)))
                 .scroll(ScrollSpec::stick_bottom())
                 .grow(1.0)
                 .min_h(0.0),
@@ -677,6 +905,6 @@ pub fn heard(ui: &Ui) -> Option<El> {
             .radius(16.0)
             .fill(ink::glass())
             .transition(Transition::opacity())
-            .child(message(found)),
+            .child(message(found, true)),
     )
 }

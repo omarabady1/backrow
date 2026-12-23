@@ -3,8 +3,8 @@
 use crate::ui::Ui;
 use rune::tok::TextStyle;
 use rune::{
-    Color, Cursor, Drag, El, LineCap, Phase, Shape, TextEdit, canvas, col, el, row, text,
-    text_input,
+    Color, Cursor, Direction, Drag, El, LineCap, Phase, Shape, TextEdit, canvas, col, el, row,
+    text, text_input,
 };
 
 /// BackRow's colours: black, greys, and one red kept for playback.
@@ -58,6 +58,10 @@ pub mod icon {
     pub const SEARCH: &str = "M4.5 11a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0M16 16l4.5 4.5";
     pub const LEFT: &str = "M14.5 5.5L8 12l6.5 6.5";
     pub const RIGHT: &str = "M9.5 5.5L16 12l-6.5 6.5";
+    pub const SETTINGS: &str = "M4 7h9M19 7h1M4 17h1M11 17h9M13 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0M5 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0";
+    pub const STOP: &str = "M7 7h10v10H7z";
+    pub const SWAP: &str = "M4 8h14M14.5 4.5L18 8l-3.5 3.5M20 16H6M9.5 12.5L6 16l3.5 3.5";
+    pub const EPISODES: &str = "M4 6h16M4 12h9M4 18h9M16.5 12.5v7l5-3.5z";
     pub const OPEN: &str =
         "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z";
 }
@@ -302,4 +306,12 @@ pub fn switch<M>(label: &str, on: bool, press: impl rune::IntoPressHandler<M>) -
                 }),
         )
         .on_press(press)
+}
+
+/// An English line that begins with a name, which may be Arabic: the line still reads left to
+/// right around it.
+pub fn name_first(name: &str, rest: &str) -> El {
+    text(format!("{name}{rest}"))
+        .dir(Direction::Ltr)
+        .isolate(0..name.len(), Direction::Auto)
 }

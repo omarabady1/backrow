@@ -26,17 +26,18 @@ it does, so nothing gets lost on the way: `[x]` is here, `[ ]` isn't yet.
 - [x] Join by invite link, start a room, invite friends while watching
 - [x] In step: play, pause, seek, waiting for someone who's loading, carrying on without them
 - [x] Chat with the movie's time, jump to a message's time, a pop-up while the chat is closed
-- [ ] The app gives every movie a room of its own; here the room opens with "Watch with friends"
+- [x] Every movie gets a room of its own, so inviting friends is one press; with no internet for the
+      room, it plays without one
 - [x] Starting an empty party
-- [ ] Past parties: rejoin, start again, remove
-- [ ] Ending a party for everyone, and stopping the movie for everyone
-- [ ] Removing someone from the room; "wait for everyone" on or off
-- [ ] Keep or delete a movie when the party ends; deleted after 7 days without an answer
-- [ ] The downloads list: keep, show in folder, delete
-- [ ] Settings: name, movies folder, always keep, download speed, upload limit
-- [ ] Pausing the download from the player, and changing its speed there
-- [ ] "Their BackRow is out of date", and how everyone's copy and connection is doing
-- [ ] Web seeds of torrents
+- [x] Past parties: rejoin, start again, remove
+- [x] Ending a party for everyone, and stopping the movie for everyone
+- [x] Removing someone from the room; "wait for everyone" on or off
+- [x] Keep or delete a movie when the party ends; deleted after 7 days without an answer
+- [x] The downloads list: keep, show in folder, delete
+- [x] Settings: name, movies folder, always keep, download speed, upload limit
+- [x] Pausing the download from the player, and changing its speed there
+- [x] "Their BackRow is out of date", and how everyone's copy and connection is doing
+- [ ] Web seeds of torrents (librqbit has none)
 
 ## 3. In the player
 
@@ -46,7 +47,7 @@ it does, so nothing gets lost on the way: `[x]` is here, `[ ]` isn't yet.
 - [ ] The host's subtitle choice and timing for everyone
 - [ ] Subtitle timing, size, position and background; remembering the choice
 - [ ] Your own copy of the movie instead of the download: remembered, checked, with its own timing
-- [ ] The episode list in the player, and changing the source from the same spot
+- [x] The episode list in the player, and changing the source from the same spot
 - [ ] The host's tools: load a movie, pick a file, a link or a torrent
 - [ ] Direct links checked at every redirect, as the app does (here only the link itself is)
 - [ ] Chat opened and closed over the movie the way the app does it

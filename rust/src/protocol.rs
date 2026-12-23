@@ -1,11 +1,23 @@
 //! The room's messages, as in `shared/src/protocol.ts` and `shared/src/playback.ts`.
-//! Only what the test player uses is typed; anything else the room sends is skipped.
+//! Only what this app uses is typed; anything else the room sends is skipped.
 
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u32 = 5;
 pub const MAX_NAME_LENGTH: usize = 32;
 pub const MAX_CHAT_LENGTH: usize = 500;
+
+pub fn is_video_ending(end: &str) -> bool {
+    crate::torrents::VIDEO_EXTENSIONS.contains(&end.to_lowercase().as_str())
+}
+
+/// The movie or episode a source is, as addons know it. Friends' apps find subtitles by it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TitleRef {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub id: String,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -14,6 +26,8 @@ pub enum Source {
         url: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<TitleRef>,
     },
     #[serde(rename_all = "camelCase")]
     Torrent {
@@ -22,55 +36,65 @@ pub enum Source {
         file_index: u32,
         file_name: String,
         file_size: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<TitleRef>,
     },
     #[serde(rename_all = "camelCase")]
     File {
         file_name: String,
         file_size: u64,
         duration_sec: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<TitleRef>,
     },
 }
 
 impl Source {
     pub fn title(&self) -> &str {
         match self {
-            Source::Url { url, title } => title
+            Source::Url { url, title, .. } => title
                 .as_deref()
                 .unwrap_or_else(|| url.rsplit('/').next().unwrap_or(url)),
             Source::Torrent { file_name, .. } | Source::File { file_name, .. } => file_name,
         }
     }
 
+    /// The title for people to read: "Dune.Part.Two.2024.mkv" is "Dune Part Two 2024".
+    pub fn movie_name(&self) -> String {
+        if let Source::Url {
+            title: Some(title), ..
+        } = self
+        {
+            return title.clone();
+        }
+        let name = self.title();
+        let name = match name.rsplit_once('.') {
+            Some((start, end)) if is_video_ending(end) => start,
+            _ => name,
+        };
+        name.replace(['_', '.'], " ")
+    }
+
+    /// A name for it that stays the same whoever plays it.
+    pub fn key(&self) -> String {
+        match self {
+            Source::Url { url, .. } => format!("u:{url}"),
+            Source::Torrent {
+                info_hash,
+                file_index,
+                ..
+            } => format!("{info_hash}/{file_index}"),
+            Source::File {
+                file_name,
+                file_size,
+                ..
+            } => format!("f:{file_size}:{file_name}"),
+        }
+    }
+
     /// Whether both are the same movie: a file's length may be filled in later.
     pub fn same(&self, other: &Source) -> bool {
-        match (self, other) {
-            (Source::Url { url: a, .. }, Source::Url { url: b, .. }) => a == b,
-            (
-                Source::Torrent {
-                    info_hash: a,
-                    file_index: i,
-                    ..
-                },
-                Source::Torrent {
-                    info_hash: b,
-                    file_index: j,
-                    ..
-                },
-            ) => a == b && i == j,
-            (
-                Source::File {
-                    file_name: a,
-                    file_size: i,
-                    ..
-                },
-                Source::File {
-                    file_name: b,
-                    file_size: j,
-                    ..
-                },
-            ) => a == b && i == j,
-            _ => false,
-        }
+        self.key() == other.key()
     }
 }
 
@@ -87,6 +111,11 @@ pub enum Status {
 #[serde(rename_all = "camelCase")]
 pub struct LastAction {
     pub kind: String,
+    /// Who did it; None when the room did.
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub position_sec: f64,
 }
 
 /// The room's one playback state. Positions are true at `updated_at` on the room's clock.
@@ -111,9 +140,35 @@ pub struct Member {
     pub buffering: bool,
     #[serde(default)]
     pub failed: bool,
+    /// Their app is older than the room server.
+    #[serde(default)]
+    pub outdated: bool,
+    #[serde(default)]
+    pub stats: Option<MemberStats>,
+    #[serde(default)]
+    pub copy: Option<MemberCopy>,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+/// How someone's download is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberStats {
+    pub download_bps: f64,
+    pub upload_bps: f64,
+    /// 0 to 1.
+    pub progress: f64,
+    pub peers: u32,
+    pub buffered_sec: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomSettings {
+    /// Everyone pauses while someone is loading.
+    pub wait_for_buffering: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
     pub id: u64,
@@ -121,9 +176,12 @@ pub struct ChatMessage {
     pub name: String,
     pub text: String,
     pub movie_time_sec: f64,
+    #[serde(default)]
+    pub sent_at: f64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+/// Which copy of the movie someone watches.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemberCopy {
     pub own: bool,
@@ -165,7 +223,20 @@ pub enum ClientMessage {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         failed: bool,
     },
+    Stop {
+        base_version: u64,
+    },
     SkipWaiting,
+    Stats {
+        stats: Option<MemberStats>,
+    },
+    SetWaitForBuffering {
+        enabled: bool,
+    },
+    Kick {
+        member_id: String,
+    },
+    EndRoom,
     Chat {
         text: String,
     },
@@ -197,6 +268,10 @@ pub enum ServerMessage {
         playback: Playback,
         members: Vec<Member>,
         chat: Vec<ChatMessage>,
+        settings: RoomSettings,
+    },
+    Settings {
+        settings: RoomSettings,
     },
     State {
         playback: Playback,
@@ -297,6 +372,7 @@ mod tests {
             file_name: "a.mkv".into(),
             file_size: 5,
             duration_sec: Some(2.0),
+            about: None,
         };
         assert_eq!(
             json(&ClientMessage::SetSource {
@@ -306,6 +382,21 @@ mod tests {
             }),
             r#"{"type":"setSource","source":{"kind":"file","fileName":"a.mkv","fileSize":5,"durationSec":2.0},"rightsConfirmed":true}"#
         );
+    }
+
+    #[test]
+    fn names_a_movie_for_people() {
+        let named = |file_name: &str| {
+            let source = Source::File {
+                file_name: file_name.into(),
+                file_size: 5,
+                duration_sec: None,
+                about: None,
+            };
+            source.movie_name()
+        };
+        assert_eq!(named("Dune.Part.Two.2024.mkv"), "Dune Part Two 2024");
+        assert_eq!(named("Show_S01E02"), "Show S01E02");
     }
 
     #[test]

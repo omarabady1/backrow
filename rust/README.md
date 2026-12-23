@@ -15,15 +15,19 @@ it isn't signed: More info, then Run anyway.
 - **Watch:** Play on a title's page lists the sources your addons have for it. Or use a file on your
   PC. The arrow in the player's corner goes back to where you were, as do the mouse's back button
   and Alt+Left.
-- **With friends:** Watch with friends opens a room for what's playing. Copy invite gives the link to
-  send. Join party takes one. The room is a normal one, so friends can be in this app or in BackRow
-  0.2.0.
+- **Shows:** the list button in the player has every season and episode of the show. The arrows
+  beside it change the source, and carry on from the same spot. Both are for the host.
+- **With friends:** every movie gets a room of its own. Copy invite gives the link to send. Join party
+  takes one, and lists the parties you were in: rejoin one, start a closed one again, or read its
+  chat. The room is a normal one, so friends can be in this app or in BackRow 0.2.0. Host tools ends
+  the party or stops waiting for slow connections; the cross by a name removes them.
 - **Your own movies and torrents:** drop a movie, a subtitle file or a `.torrent` file on the window,
   or open one or a magnet link under Join party. In a room, everyone downloads a torrent by
-  themselves. It uploads at most 50 KB/s.
+  themselves. Pressing how much is here opens the download: pause it, or limit its speed.
 - A torrent only runs while its movie is open. Leaving the movie or closing the app stops it, and
-  the next time carries on from what's there. Files are kept in `Videos\BackRow player test` until
-  you delete them.
+  the next time carries on from what's there. Each movie has its own folder in `Videos\BackRow player
+  test`, and is deleted 7 days after its party unless you keep it. The button in the top corner has
+  the downloads and the settings.
 - A movie file isn't sent to anyone: when the host opens one, friends open their own copy.
 
 Keys: Space or K play and pause, ← → (J L) jump 10 seconds, for everyone. Just for you: ↑ ↓
@@ -46,12 +50,16 @@ many people.
   there's no web server in between. It only connects outwards, so Windows' firewall doesn't ask.
 - `room.rs` and `protocol.rs` speak to the room server, unchanged. `sync.rs` has the same rules as
   `shared/src/playback.ts`.
+- `library.rs` keeps the list of downloads and the settings, and `parties.rs` the parties this PC was
+  in, both in the released app's formats. `playing.rs` knows which title a source was picked for.
 - `engine.rs` runs all of that on a thread of its own and hands the window a snapshot to draw.
 - `addons.rs` asks the addons, with `addon_parse.rs` reading their answers, `web.rs` fetching and
   `disk_cache.rs` keeping them. `catalog.rs` decides which lists a screen shows.
 - `browse.rs` is what the browsing screens know and do, `pictures.rs` their posters, and
   `browse_view.rs` how they look.
-- `ui.rs` is the window, `player.rs` what's over the movie, and `widgets.rs` the pieces both use.
+- `ui.rs` is the window, `player.rs` what's over the movie, `player_panels.rs` what opens over it
+  (episodes, the download, the host's tools), `settings_view.rs` the downloads and settings, and
+  `widgets.rs` the pieces they use.
 
 ## Build
 

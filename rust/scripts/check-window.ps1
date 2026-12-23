@@ -77,6 +77,12 @@ function Try-Browsing($name, $video) {
   Click $app -425 -6
   Start-Sleep 4
   Picture "$name-title"
+  # The page's cross, and the settings button that's under it.
+  Click $app 452 -294
+  Start-Sleep 1
+  Click $app 452 -294
+  Start-Sleep 2
+  Picture "$name-settings"
   if ($app.HasExited) { throw "The app closed by itself ($name), code $($app.ExitCode)" }
   $app.CloseMainWindow() | Out-Null
   if (-not $app.WaitForExit(8000)) { $app.Kill(); throw "The app didn't close ($name)" }
@@ -117,10 +123,16 @@ function Try-Torrent($name, $video) {
     $log = Get-Content "$Pictures\$name.log"
     $log | Select-String 'error|Couldn|panicked|VO:|first video|seek|property: (vo|pause)|backrow: [^ ]' | Select-Object -Last 60 | ForEach-Object { Write-Host "$name $_" }
     if (-not ($log | Select-String 'first video frame')) { throw "The torrent didn't play" }
+    $list = Get-Content -Raw (Join-Path $env:BACKROW_FOLDER ".data\backrow.json") | ConvertFrom-Json
+    $list.downloads | ForEach-Object { Write-Host "$name $($_.name): $($_.state), $($_.sizeBytes) bytes, $($_.progress)" }
+    if ($list.downloads[0].state -ne "pending") { throw "The download isn't waiting for an answer" }
   } finally {
     $sharing.Kill()
   }
 }
+
+# The check opens no rooms on the real server: with none to reach, the movie plays without one.
+$env:BACKROW_SERVER = "http://127.0.0.1:9"
 
 # GitHub's machines have no graphics card. "no-card" is what such a PC gets; "layer" makes Rune
 # and mpv use Windows' stand-in for one, so that what other PCs get is tried too.

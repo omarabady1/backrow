@@ -6,6 +6,8 @@ use crate::addon_parse::{Card, Day, Details, Episode, StreamSource, Streams};
 use crate::addons::{AddonInfo, Addons, Found, Row, Rows, write_whole};
 use crate::catalog::{Category, category_rows, episode_to_play, seasons};
 use crate::pictures::Pictures;
+use crate::playing::{PickedFrom, PlayingTitle, Show, Titles, Watch, info_hash, similar};
+use crate::protocol::Source;
 use rune::{TextEdit, Waker};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -45,6 +47,8 @@ pub struct Browse {
     pub found: (String, Option<Found>),
     pub open: Option<OpenTitle>,
     pub sources: Option<Sources>,
+    /// The episodes of the show that's playing, over the player.
+    pub panel: Option<Panel>,
     pub managing: Option<Managing>,
     pub remembered: Remembered,
 }
@@ -68,14 +72,17 @@ pub struct OpenTitle {
     pub season: u32,
 }
 
-/// A movie or episode to watch: kind and id as addons know it, and the name to show.
-#[derive(Clone, PartialEq)]
-pub struct Watch {
+/// A show's episodes over the player, to switch without leaving.
+pub struct Panel {
     pub kind: String,
-    pub id: String,
-    pub title: String,
-    /// The show an episode belongs to.
-    pub show: Option<String>,
+    pub show: Show,
+    /// The episode that's playing, when it's known.
+    pub current: Option<String>,
+    /// None while they're on their way.
+    pub episodes: Option<Result<Vec<Episode>, String>>,
+    pub season: u32,
+    /// The list has been moved to the current episode.
+    pub placed: bool,
 }
 
 /// Where a movie or episode can be watched, as the person's addons say.
@@ -85,6 +92,10 @@ pub struct Sources {
     pub addons: Option<Vec<SourceAddon>>,
     /// Which addon's which source.
     pub chosen: Option<(usize, usize)>,
+    /// Where the episode before came from: a source like it is chosen to begin with.
+    like: Option<PickedFrom>,
+    /// What's playing now, when that's this movie or episode.
+    pub playing: Option<Source>,
     pub rights: bool,
     /// The try to play that's going on, by its number.
     pub trying: Option<u32>,
@@ -113,6 +124,7 @@ pub struct Remembered {
     pub name: String,
     /// By show, the episode played last on this PC.
     pub episodes: BTreeMap<String, String>,
+    pub titles: Titles,
 }
 
 fn remembered_file() -> PathBuf {
@@ -147,6 +159,7 @@ impl Browse {
             found: (String::new(), None),
             open: None,
             sources: None,
+            panel: None,
             managing: None,
             remembered: remembered.unwrap_or_default(),
         }
@@ -390,11 +403,11 @@ impl Browse {
             Some(episode) => Watch {
                 kind: card.kind,
                 id: episode.id.clone(),
-                title: format!(
-                    "{} S{:02}E{:02}",
-                    card.name, episode.season, episode.episode
-                ),
-                show: Some(card.id),
+                title: episode_title(&card.name, episode),
+                show: Some(Show {
+                    id: card.id,
+                    name: card.name,
+                }),
             },
             None => Watch {
                 kind: card.kind,
@@ -411,13 +424,79 @@ impl Browse {
         })
     }
 
+    /// The open title, for a file of the person's own that they play from its page.
+    pub fn own_title(&self) -> Option<PlayingTitle> {
+        let watch = self.watch(None)?;
+        let details = self.open.as_ref()?.details.as_ref();
+        let is_show = matches!(details, Some(Ok(details)) if !details.episodes.is_empty());
+        let show = is_show.then(|| Show {
+            id: watch.id.clone(),
+            name: self
+                .open
+                .as_ref()
+                .map(|open| open.shown().name)
+                .unwrap_or_default(),
+        });
+        Some(PlayingTitle {
+            // It could be any of a show's episodes.
+            id: (!is_show).then_some(watch.id),
+            kind: watch.kind,
+            title: watch.title,
+            show,
+            from: None,
+        })
+    }
+
+    // ---- the episodes over the player ----
+
+    pub fn open_panel(&mut self, title: &PlayingTitle) {
+        let Some(show) = title.show.clone() else {
+            return;
+        };
+        let asked = (title.kind.clone(), show.id.clone());
+        let id = show.id.clone();
+        self.panel = Some(Panel {
+            kind: title.kind.clone(),
+            show,
+            current: title.id.clone(),
+            episodes: None,
+            season: 1,
+            placed: false,
+        });
+        self.ask(
+            move |addons| addons.details(&asked.0, &asked.1),
+            move |browse, details| {
+                let Some(panel) = browse.panel.as_mut().filter(|p| p.show.id == id) else {
+                    return;
+                };
+                let episodes = details.map(|details| details.episodes);
+                if let Ok(episodes) = &episodes {
+                    let playing = episodes
+                        .iter()
+                        .find(|e| Some(&e.id) == panel.current.as_ref());
+                    let first = seasons(episodes).first().copied();
+                    panel.season = playing.map(|e| e.season).or(first).unwrap_or(1);
+                }
+                panel.episodes = Some(episodes);
+            },
+        );
+    }
+
     // ---- choosing a source ----
 
-    pub fn find_sources(&mut self, watch: Watch) {
+    /// `like` is where the last one came from, and `playing` what's playing if it's the same title.
+    pub fn find_sources(
+        &mut self,
+        watch: Watch,
+        like: Option<PickedFrom>,
+        playing: Option<Source>,
+    ) {
         self.sources = Some(Sources {
             watch: watch.clone(),
             addons: None,
             chosen: None,
+            like,
+            playing,
             rights: false,
             trying: None,
             problem: None,
@@ -445,10 +524,8 @@ impl Browse {
                         move |addons| addons.streams(&addon_id, &asked.kind, &asked.id),
                         move |browse, answer| {
                             let sources = browse.sources.as_mut().filter(|s| s.watch == watch);
-                            let addons = sources.and_then(|sources| sources.addons.as_mut());
-                            let mut addons = addons.into_iter().flatten();
-                            if let Some(addon) = addons.find(|addon| addon.id == id) {
-                                addon.answer = Some(answer);
+                            if let Some(sources) = sources {
+                                sources.answered(&id, answer);
                             }
                         },
                     );
@@ -465,15 +542,27 @@ impl Browse {
         }
     }
 
-    /// The movie is opening: the title's page is what to come back to.
-    pub fn playing(&mut self) {
+    /// The chosen source is what's playing now.
+    pub fn plays(&mut self, source: &Source) {
         let Some(sources) = self.sources.take() else {
             return;
         };
-        if let Some(show) = sources.watch.show {
-            self.remembered.episodes.insert(show, sources.watch.id);
-            self.remember();
+        self.panel = None;
+        let from = sources.picked_from();
+        let watch = sources.watch;
+        if let Some(show) = &watch.show {
+            let episodes = &mut self.remembered.episodes;
+            episodes.insert(show.id.clone(), watch.id.clone());
         }
+        let title = PlayingTitle {
+            kind: watch.kind,
+            id: Some(watch.id),
+            title: watch.title,
+            show: watch.show,
+            from,
+        };
+        self.remembered.titles.add(source, title);
+        self.remember();
     }
 
     pub fn remember(&self) {
@@ -587,7 +676,37 @@ impl OpenTitle {
     }
 }
 
+/// "Severance S01E02"
+pub fn episode_title(show: &str, episode: &Episode) -> String {
+    format!("{show} S{:02}E{:02}", episode.season, episode.episode)
+}
+
 impl Sources {
+    fn answered(&mut self, addon_id: &str, answer: Result<Streams, String>) {
+        let mut addons = self.addons.iter_mut().flatten().enumerate();
+        let Some((at, addon)) = addons.find(|(_, addon)| addon.id == addon_id) else {
+            return;
+        };
+        if let (None, Some(like), Ok(streams)) = (self.chosen, &self.like, &answer)
+            && like.addon_id == addon_id
+        {
+            self.chosen = similar(streams, like).map(|stream| (at, stream));
+        }
+        addon.answer = Some(answer);
+    }
+
+    fn picked_from(&self) -> Option<PickedFrom> {
+        let (addon, stream) = self.chosen?;
+        let addon = self.addons.as_ref()?.get(addon)?;
+        let stream = addon.answer.as_ref()?.as_ref().ok()?.streams.get(stream)?;
+        Some(PickedFrom {
+            addon_id: addon.id.clone(),
+            group: stream.group.clone(),
+            info_hash: info_hash(&stream.from),
+            name: stream.name.clone(),
+        })
+    }
+
     pub fn chosen_source(&self) -> Option<&StreamSource> {
         let (addon, stream) = self.chosen?;
         let answer = self.addons.as_ref()?.get(addon)?.answer.as_ref()?;

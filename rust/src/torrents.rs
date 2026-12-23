@@ -4,6 +4,7 @@
 //! ways. What was downloaded stays, and the next time carries on from there. mpv reads the movie
 //! through `TorrentStream`, so there's no web server in between.
 
+use crate::library::{Download, Here, LOWEST_UPLOAD, Library};
 use crate::mpv::{ByteStream, OpenStream};
 use librqbit::dht::DhtPersistenceConfig;
 use librqbit::limits::LimitsConfig;
@@ -13,7 +14,7 @@ use librqbit::{
 };
 use std::num::NonZeroU32;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt};
@@ -25,13 +26,11 @@ use tokio_util::sync::CancellationToken;
 pub const ADDRESS: &str = "backrow://torrent";
 pub const PROTOCOL: &str = "backrow";
 
-/// As in the BackRow app.
-const UPLOAD_BYTES_PER_SEC: u32 = 50 * 1024;
 /// Torrents opened within this time of each other share a session.
 const GOES_QUIET: Duration = Duration::from_secs(5);
 /// Past this much in one go, mpv is reading ahead.
 const READS_AHEAD: usize = 1024 * 1024;
-const VIDEO_EXTENSIONS: [&str; 10] = [
+pub const VIDEO_EXTENSIONS: [&str; 10] = [
     "mkv", "mp4", "m4v", "webm", "avi", "mov", "ts", "m2ts", "wmv", "mpg",
 ];
 
@@ -50,6 +49,8 @@ pub struct Found {
     /// For the room, so friends find the same people.
     pub magnet: String,
     pub videos: Vec<TorrentFile>,
+    /// It has one file, and no folder for it.
+    alone: bool,
     bytes: bytes::Bytes,
     peers: Vec<std::net::SocketAddr>,
 }
@@ -61,7 +62,9 @@ pub struct Progress {
     /// How much of the movie is here, 0 to 1.
     pub part: f64,
     pub bytes_per_sec: u64,
+    pub up_bytes_per_sec: u64,
     pub people: usize,
+    pub paused: bool,
 }
 
 struct Current {
@@ -74,7 +77,10 @@ struct Current {
 }
 
 struct Shared {
-    folder: PathBuf,
+    library: Arc<Library>,
+    /// Hears of a download that waits for an answer: keep or delete.
+    on_ended: Box<dyn Fn(Download) + Send + Sync>,
+    paused: AtomicBool,
     data: PathBuf,
     /// Runs while torrents are being searched or downloaded, and says nothing to anyone otherwise.
     session: tokio::sync::Mutex<Option<Arc<Session>>>,
@@ -91,20 +97,27 @@ struct Shared {
 pub struct Torrents {
     shared: Arc<Shared>,
     runtime: Option<Runtime>,
-    /// Stops the search or download that's going on.
+    /// Stops the search that's going on.
+    stop_search: CancellationToken,
+    /// Stops the download that's going on.
     stop: CancellationToken,
 }
 
 impl Torrents {
-    pub fn new() -> Result<Torrents, String> {
+    pub fn new(
+        library: Arc<Library>,
+        on_ended: impl Fn(Download) + Send + Sync + 'static,
+    ) -> Result<Torrents, String> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(4)
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?;
         let shared = Shared {
+            library,
+            on_ended: Box::new(on_ended),
+            paused: AtomicBool::new(false),
             data: crate::folders::data(),
-            folder: crate::folders::movies(),
             session: tokio::sync::Mutex::new(None),
             starts: AtomicU64::new(0),
             current: Mutex::new(None),
@@ -115,6 +128,7 @@ impl Torrents {
         Ok(Torrents {
             shared: Arc::new(shared),
             runtime: Some(runtime),
+            stop_search: CancellationToken::new(),
             stop: CancellationToken::new(),
         })
     }
@@ -124,15 +138,15 @@ impl Torrents {
     }
 
     /// Gets the file list of a magnet link, which people sharing it have to send. Goes on until
-    /// someone does, or `stop`.
+    /// someone does, or `stop_search`. What's playing carries on.
     pub fn find(
         &mut self,
         magnet: String,
         done: impl FnOnce(Result<Found, String>) + Send + 'static,
     ) {
-        self.stop();
+        self.stop_search();
         self.shared.starts.fetch_add(1, Ordering::Relaxed);
-        let (shared, stop) = (self.shared.clone(), self.stop.clone());
+        let (shared, stop) = (self.shared.clone(), self.stop_search.clone());
         self.runtime().spawn(async move {
             tokio::select! {
                 biased;
@@ -162,16 +176,48 @@ impl Torrents {
         });
     }
 
+    /// Stops looking for people. What's playing carries on.
+    pub fn stop_search(&mut self) {
+        std::mem::take(&mut self.stop_search).cancel();
+        self.go_quiet();
+    }
+
     /// Stops searching, downloading and sharing. The files stay.
     pub fn stop(&mut self) {
+        self.stop_search();
         std::mem::take(&mut self.stop).cancel();
         let upto = self.shared.number.load(Ordering::Relaxed);
+        let shared = self.shared.clone();
+        self.runtime().spawn(async move { shared.stop(upto).await });
+    }
+
+    /// Ends the session soon, unless something is started or still going on.
+    fn go_quiet(&self) {
         let starts = self.shared.starts.load(Ordering::Relaxed);
         let shared = self.shared.clone();
         self.runtime().spawn(async move {
-            shared.stop(upto).await;
             tokio::time::sleep(GOES_QUIET).await;
             shared.close(starts).await;
+        });
+    }
+
+    /// Pauses the download or carries on with it. Another movie starts without a pause.
+    pub fn pause(&self, paused: bool) {
+        self.shared.paused.store(paused, Ordering::Relaxed);
+        let shared = self.shared.clone();
+        self.runtime()
+            .spawn(async move { shared.apply_pause().await });
+    }
+
+    /// Goes by the speed limits as they are now.
+    pub fn apply_limits(&self) {
+        let shared = self.shared.clone();
+        self.runtime().spawn(async move {
+            if let Some(session) = &*shared.session.lock().await {
+                let limits = shared.limits();
+                session.ratelimits.set_upload_bps(limits.upload_bps);
+                session.ratelimits.set_download_bps(limits.download_bps);
+            }
         });
     }
 
@@ -194,8 +240,27 @@ impl Torrents {
             ),
             part: here as f64 / current.size.max(1) as f64,
             bytes_per_sec: live.map_or(0, |live| live.download_speed.as_bytes()),
+            up_bytes_per_sec: live.map_or(0, |live| live.upload_speed.as_bytes()),
             people: live.map_or(0, |live| live.snapshot.peer_stats.live as usize),
+            paused: self.shared.paused.load(Ordering::Relaxed),
         })
+    }
+
+    /// Notes how much of the current torrent is here.
+    pub fn note(&self) {
+        let shared = self.shared.clone();
+        // The list is saved to disk, which can take a moment.
+        self.runtime().spawn_blocking(move || {
+            let handle = {
+                let current = shared.current.lock().unwrap();
+                current.as_ref().map(|current| current.handle.clone())
+            };
+            let Some(handle) = handle else { return };
+            let info_hash = handle.info_hash().as_string();
+            if let Some(here) = shared.how_much(&info_hash, &handle) {
+                shared.library.note(&info_hash, here);
+            }
+        });
     }
 
     /// Lets mpv read the current torrent.
@@ -239,6 +304,7 @@ impl Torrents {
 
 impl Drop for Torrents {
     fn drop(&mut self) {
+        self.stop_search.cancel();
         self.stop.cancel();
         let Some(runtime) = self.runtime.take() else {
             return;
@@ -280,9 +346,44 @@ impl Shared {
         Ok(session.insert(started).clone())
     }
 
+    fn limits(&self) -> LimitsConfig {
+        let settings = self.library.settings();
+        let per_sec = |kilobytes: u32| NonZeroU32::new(kilobytes.saturating_mul(1024));
+        LimitsConfig {
+            upload_bps: per_sec(settings.upload_limit.max(LOWEST_UPLOAD)),
+            download_bps: per_sec(settings.download_limit),
+        }
+    }
+
+    async fn apply_pause(&self) {
+        let now_playing = || {
+            let current = self.current.lock().unwrap();
+            current.as_ref().map(|current| current.handle.clone())
+        };
+        let Some(handle) = now_playing() else { return };
+        if handle.wait_until_initialized().await.is_err() {
+            return;
+        }
+        let _turn = self.turn.lock().await;
+        let paused = self.paused.load(Ordering::Relaxed);
+        let still = now_playing().is_some_and(|now| Arc::ptr_eq(&now, &handle));
+        let session = self.session.lock().await.clone();
+        let Some(session) = session.filter(|_| still && handle.is_paused() != paused) else {
+            return;
+        };
+        let done = if paused {
+            session.pause(&handle).await
+        } else {
+            session.unpause(&handle).await
+        };
+        if let Err(e) = done {
+            eprintln!("Couldn't pause or carry on: {e:#}");
+        }
+    }
+
     async fn start(&self, kept: Option<DhtPersistenceConfig>) -> anyhow::Result<Arc<Session>> {
         Session::new_with_opts(
-            self.folder.clone(),
+            self.library.folder(),
             SessionOptions {
                 dht: Some(DhtSessionConfig {
                     persistence: kept,
@@ -291,10 +392,7 @@ impl Shared {
                 // Only connects outwards, so Windows' firewall has nothing to ask about.
                 listen: None,
                 disable_local_service_discovery: true,
-                ratelimits: LimitsConfig {
-                    upload_bps: NonZeroU32::new(UPLOAD_BYTES_PER_SEC),
-                    download_bps: None,
-                },
+                ratelimits: self.limits(),
                 // Some PCs have IPv6 turned off.
                 ipv4_only: std::net::UdpSocket::bind("[::]:0").is_err(),
                 ..Default::default()
@@ -307,6 +405,7 @@ impl Shared {
     async fn close(&self, starts: u64) {
         let mut session = self.session.lock().await;
         if self.starts.load(Ordering::Relaxed) == starts
+            && self.current.lock().unwrap().is_none()
             && let Some(session) = session.take()
         {
             session.stop().await;
@@ -370,21 +469,30 @@ impl Shared {
             .find(|video| video.index == file)
             .ok_or("That movie isn't in the torrent.")?
             .size;
+        self.paused.store(false, Ordering::Relaxed);
+        let folder = self.folder_for(&found, file);
         let trackers = Magnet::parse(&found.magnet).map_or(Vec::new(), |magnet| magnet.trackers);
         let options = AddTorrentOptions {
             only_files: Some(vec![file]),
+            output_folder: Some(folder.to_string_lossy().into_owned()),
             // Carries on with what an earlier time downloaded.
             overwrite: true,
             trackers: Some(trackers),
             initial_peers: Some(found.peers),
             ..Default::default()
         };
-        let handle = session
+        let added = session
             .add_torrent(AddTorrent::from_bytes(found.bytes), Some(options))
             .await
-            .map_err(|e| format!("Couldn't start the download: {e:#}"))?
-            .into_handle()
-            .ok_or("Couldn't start the download.")?;
+            .map(AddTorrentResponse::into_handle);
+        let handle = match added {
+            Ok(Some(handle)) => handle,
+            failed => {
+                self.library.end(&found.info_hash, None);
+                let why = failed.err().map(|e| format!(": {e:#}")).unwrap_or_default();
+                return Err(format!("Couldn't start the download{why}"));
+            }
+        };
         *self.current.lock().unwrap() = Some(Current {
             number,
             handle: handle.clone(),
@@ -400,6 +508,27 @@ impl Shared {
         }
     }
 
+    /// Where a torrent downloads to.
+    fn folder_for(&self, found: &Found, file: usize) -> PathBuf {
+        let is_new = self.library.download(&found.info_hash).is_none();
+        let folder = self.library.start(&found.info_hash, &found.name, file);
+        if is_new {
+            // The first test versions put movies next to each other. What they downloaded moves
+            // along, so it isn't downloaded again.
+            let old = crate::folders::movies().join(&found.name);
+            let to = if found.alone {
+                std::fs::create_dir_all(&folder).ok();
+                folder.join(&found.name)
+            } else {
+                folder.clone()
+            };
+            if old != to && old.is_file() == found.alone {
+                std::fs::rename(old, to).ok();
+            }
+        }
+        folder
+    }
+
     async fn stop(&self, upto: u64) {
         let _turn = self.turn.lock().await;
         self.stop_current(upto).await;
@@ -413,10 +542,36 @@ impl Shared {
             .take_if(|current| current.number <= upto);
         let Some(ended) = ended else { return };
         ended.stop.cancel();
+        let info_hash = ended.handle.info_hash().as_string();
+        let here = self.how_much(&info_hash, &ended.handle);
         if let Some(session) = &*self.session.lock().await {
             let id = TorrentIdOrHash::Hash(ended.handle.info_hash());
             session.delete(id, false).await.ok();
         }
+        drop(ended);
+        let library = self.library.clone();
+        // It may have to wait for the player to let go of the movie.
+        let ended = tokio::task::spawn_blocking(move || library.end(&info_hash, here)).await;
+        if let Ok(Some(download)) = ended {
+            (self.on_ended)(download);
+        }
+    }
+
+    /// How much of the files played so far is here. None while that isn't known.
+    fn how_much(&self, info_hash: &str, handle: &ManagedTorrent) -> Option<Here> {
+        let stats = handle.stats();
+        if stats.file_progress.is_empty() {
+            return None;
+        }
+        let sizes: Vec<u64> = handle
+            .with_metadata(|torrent| torrent.file_infos.iter().map(|file| file.len).collect())
+            .ok()?;
+        let opened = self.library.download(info_hash)?.opened_files;
+        let sum = |all: &[u64]| opened.iter().filter_map(|i| all.get(*i)).sum::<u64>();
+        Some(Here {
+            bytes: stats.file_progress.iter().sum(),
+            progress: sum(&stats.file_progress) as f64 / sum(&sizes).max(1) as f64,
+        })
     }
 }
 
@@ -432,6 +587,7 @@ pub fn read_torrent(bytes: bytes::Bytes, magnet: Option<String>) -> Result<Found
         .map(str::to_string)
         .collect();
     let info = torrent.info.data.validate().map_err(|_| INVALID)?;
+    let alone = info.iter_file_details().count() == 1;
     let mut videos: Vec<TorrentFile> = info
         .iter_file_details()
         .enumerate()
@@ -456,6 +612,7 @@ pub fn read_torrent(bytes: bytes::Bytes, magnet: Option<String>) -> Result<Found
         name,
         magnet,
         videos,
+        alone,
         bytes,
         peers: Vec::new(),
     })

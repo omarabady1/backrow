@@ -4,8 +4,12 @@ use crate::addon_parse::{Card, Episode, StreamSource, Streams};
 use crate::addons::{AddonInfo, Found, MAX_SEARCH_LENGTH, Row};
 use crate::browse::{Browse, OpenTitle, SEARCH, SourceAddon, Sources, TITLE, row_key};
 use crate::catalog::{Category, kind_name, row_title, season_name, seasons};
+use crate::parties::Party;
 use crate::pictures::{Picture, Size};
-use crate::ui::Ui;
+use crate::playing::is_playing;
+use crate::protocol::{MAX_NAME_LENGTH, Source};
+use crate::sync::{ago, format_time};
+use crate::ui::{Question, Ui};
 use crate::widgets::*;
 use rune::{
     Align, Color, Cx, El, GrowthSpec, IntersectionSpec, Key, KeyEvent, ScrollSpec, Shape,
@@ -15,7 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-const PAD: f32 = 22.0;
+pub const PAD: f32 = 22.0;
 const GAP: f32 = 14.0;
 const BAR: f32 = 72.0;
 const POSTER: f32 = 158.0;
@@ -60,6 +64,9 @@ pub fn browsing(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     }
     if ui.joining {
         screen = screen.child(party_sheet(ui, width, height));
+    }
+    if let Some(party) = &ui.past {
+        screen = screen.child(past_sheet(ui, party, width, height));
     }
     screen
 }
@@ -127,12 +134,14 @@ fn mark() -> El {
 fn bar(ui: &Ui, width: f32) -> El {
     let browse = &ui.browse;
     let searching = !browse.query().is_empty();
+    // The smallest window has just enough room.
+    let tight = width < 800.0;
     let tab = |category: Category| {
         let on = browse.category == category && !searching;
         row()
             .key(format!("tab-{}", category.name()))
             .h(36.0)
-            .px(12.0)
+            .px(if tight { 9.0 } else { 12.0 })
             .center()
             .radius(18.0)
             .fill(if on {
@@ -206,8 +215,8 @@ fn bar(ui: &Ui, width: f32) -> El {
         .on_background_press(|_: &mut Ui| ())
         .absolute(0.0, 0.0)
         .size(width, BAR)
-        .px(PAD)
-        .gap(16.0)
+        .px(if tight { 16.0 } else { PAD })
+        .gap(if tight { 8.0 } else { 16.0 })
         .center_y()
         .child(mark())
         .children(
@@ -224,14 +233,20 @@ fn bar(ui: &Ui, width: f32) -> El {
                 .child(pill("Join party", true, |ui: &mut Ui| {
                     ui.show_party_sheet()
                 }))
-                .child(pill("Addons", false, |ui: &mut Ui| ui.browse.manage())),
+                .child(pill("Addons", false, |ui: &mut Ui| ui.browse.manage()))
+                .child(icon_button(
+                    icon::SETTINGS,
+                    "Downloads and settings",
+                    false,
+                    |ui: &mut Ui| ui.open_settings(),
+                )),
         )
 }
 
 // ---- pages ----
 
 /// A line in the middle of the page, with what to do about it.
-fn note(key: &'static str, line: &str, action: Option<El>) -> El {
+pub fn note(key: &'static str, line: &str, action: Option<El>) -> El {
     col()
         .key(key)
         .w_full()
@@ -278,7 +293,12 @@ fn category(browse: &Browse, width: f32, height: f32) -> El {
 }
 
 /// A picture filling its box, or `instead` when there's none to show.
-fn picture(browse: &Browse, address: Option<&str>, size: Size, instead: impl FnOnce() -> El) -> El {
+pub fn picture(
+    browse: &Browse,
+    address: Option<&str>,
+    size: Size,
+    instead: impl FnOnce() -> El,
+) -> El {
     let found = match (address, &browse.pictures) {
         (Some(address), Some(pictures)) => pictures.get(address, size),
         _ => Picture::None,
@@ -717,7 +737,7 @@ fn title_page(browse: &Browse, open: &OpenTitle, width: f32, height: f32) -> El 
         pill(&play, true, |ui: &mut Ui| {
             let next = ui.browse.next_episode();
             if let Some(watch) = ui.browse.watch(next) {
-                ui.browse.find_sources(watch);
+                ui.browse.find_sources(watch, None, None);
             }
         })
         .key("play-title")
@@ -734,7 +754,7 @@ fn title_page(browse: &Browse, open: &OpenTitle, width: f32, height: f32) -> El 
             .child(row().gap(10.0).children(play).child(pill(
                 "Use a file on your PC",
                 details.is_none(),
-                |_: &mut Ui, tx: &mut Tx| Ui::open(tx),
+                |ui: &mut Ui, tx: &mut Tx| ui.open_for_title(tx),
             )))
             .child(
                 text(hint)
@@ -783,18 +803,28 @@ fn title_page(browse: &Browse, open: &OpenTitle, width: f32, height: f32) -> El 
         .fill(Color::srgb(0x000000))
         .label(card.name.clone())
         .child(scrolling(TITLE, width, height, content))
-        .child(
-            icon_button(icon::CLOSE, "Close", false, |ui: &mut Ui| {
-                ui.browse.open = None
-            })
-            .pin(None, Some(18.0), Some(PAD), None)
-            .fill(Color::srgb(0x000000).alpha(0.6)),
-        )
+        .child(icon_close(|ui: &mut Ui| ui.browse.open = None))
         .modal(false, |ui: &mut Ui| ui.browse.open = None)
 }
 
+/// The way out of a page, in its corner.
+pub fn icon_close(close: fn(&mut Ui)) -> El {
+    icon_button(icon::CLOSE, "Close", false, close)
+        .pin(None, Some(18.0), Some(PAD), None)
+        .fill(Color::srgb(0x000000).alpha(0.6))
+}
+
+pub fn season_pill(season: u32, on: bool, choose: fn(&mut Ui, u32, &mut Tx)) -> El {
+    pill(&season_name(season), on, move |ui: &mut Ui, tx: &mut Tx| {
+        choose(ui, season, tx);
+    })
+    .key(format!("season-pill-{season}"))
+    .h(32.0)
+    .px(14.0)
+}
+
 /// A word on a small grey pill.
-fn tag(word: &str) -> El {
+pub fn tag(word: &str) -> El {
     text(word.to_string())
         .key(format!("tag-{word}"))
         .font(style(12.0, 400.0).lh(20.0))
@@ -808,17 +838,11 @@ fn tag(word: &str) -> El {
 fn episodes(open: &OpenTitle, all: &[Episode], width: f32) -> El {
     let seasons = seasons(all);
     let season = |season: u32| {
-        pill(
-            &season_name(season),
-            season == open.season,
-            move |ui: &mut Ui| {
-                if let Some(open) = &mut ui.browse.open {
-                    open.season = season;
-                }
-            },
-        )
-        .h(32.0)
-        .px(14.0)
+        season_pill(season, season == open.season, |ui, season, _| {
+            if let Some(open) = &mut ui.browse.open {
+                open.season = season;
+            }
+        })
     };
     let few = (seasons.len() > 1).then(|| {
         row()
@@ -937,7 +961,7 @@ fn episode_row(browse: &Browse, episode: &Episode, width: f32) -> El {
         .child(
             pill("Play", false, move |ui: &mut Ui| {
                 if let Some(watch) = ui.browse.watch(Some(&play)) {
-                    ui.browse.find_sources(watch);
+                    ui.browse.find_sources(watch, None, None);
                 }
             })
             .label(format!("Play episode {number}, {name}")),
@@ -947,7 +971,7 @@ fn episode_row(browse: &Browse, episode: &Episode, width: f32) -> El {
 // ---- sheets ----
 
 /// A panel over the page, with the page dimmed behind it.
-fn sheet(
+pub fn sheet(
     key: &'static str,
     title: &str,
     (width, height): (f32, f32),
@@ -995,7 +1019,7 @@ fn sheet(
         .child(panel)
 }
 
-fn words(line: impl Into<String>, color: Color) -> El {
+pub fn words(line: impl Into<String>, color: Color) -> El {
     text(line.into())
         .font(style(14.0, 400.0))
         .color(color)
@@ -1003,9 +1027,15 @@ fn words(line: impl Into<String>, color: Color) -> El {
         .wrap()
 }
 
-fn sources_sheet(sources: &Sources, width: f32, height: f32) -> El {
+pub fn sources_sheet(sources: &Sources, width: f32, height: f32) -> El {
     let mut body = Vec::new();
     let close = |ui: &mut Ui| ui.close_sources();
+    if sources.playing.is_some() {
+        body.push(words(
+            "Another source carries on from where you are, for everyone.",
+            ink::muted(),
+        ));
+    }
     match &sources.addons {
         None => body.push(words("Looking for sources…", ink::muted())),
         Some(addons) if addons.is_empty() => body.push(words(
@@ -1088,7 +1118,15 @@ fn source_group(sources: &Sources, addon_at: usize, addon: &SourceAddon) -> El {
     let mut group = group.children(streams.iter().enumerate().map(|(i, stream)| {
         let at = (addon_at, i);
         let on = sources.chosen == Some(at);
-        row()
+        let playing = sources
+            .playing
+            .as_ref()
+            .is_some_and(|source| is_playing(&stream.from, source));
+        let what = match stream.from {
+            StreamSource::Torrent { .. } => "Torrent",
+            StreamSource::Url(_) => "Direct",
+        };
+        let line = row()
             .key(format!("source-{addon_at}-{i}"))
             .role("radio")
             .label(stream.name.clone())
@@ -1102,7 +1140,6 @@ fn source_group(sources: &Sources, addon_at: usize, addon: &SourceAddon) -> El {
             } else {
                 ink::clear()
             })
-            .hover_fill(Color::srgb(0x222222))
             .child(
                 el().size(16.0, 16.0)
                     .mt(2.0)
@@ -1127,14 +1164,15 @@ fn source_group(sources: &Sources, addon_at: usize, addon: &SourceAddon) -> El {
                     .child(words(stream.name.clone(), ink::text()).font(style(14.0, 500.0)))
                     .children(stream.description.clone().map(quiet)),
             )
-            .child(
-                text(match stream.from {
-                    StreamSource::Torrent { .. } => "Torrent",
-                    StreamSource::Url(_) => "Direct",
-                })
-                .font(style(13.0, 400.0))
-                .color(ink::faint()),
-            )
+            .child(if playing {
+                tag("Playing")
+            } else {
+                text(what).font(style(13.0, 400.0)).color(ink::faint())
+            });
+        if playing {
+            return line;
+        }
+        line.hover_fill(Color::srgb(0x222222))
             .on_press(move |ui: &mut Ui| ui.choose_source(at))
     }));
     if streams.is_empty() && *unplayable == 0 {
@@ -1300,7 +1338,10 @@ fn addon_row(browse: &Browse, addon: &AddonInfo) -> El {
         ))
 }
 
-/// Joining friends, or playing something of your own.
+/// How many past parties the sheet lists until the person asks for all of them.
+const PARTIES_SHOWN: usize = 4;
+
+/// Joining friends, going back to a party, or playing something of your own.
 fn party_sheet(ui: &Ui, width: f32, height: f32) -> El {
     let close = |ui: &mut Ui| ui.joining = false;
     let join = |ui: &mut Ui, _: &mut Tx| ui.join_party();
@@ -1312,13 +1353,6 @@ fn party_sheet(ui: &Ui, width: f32, height: f32) -> El {
     };
     let mut body = vec![
         text_field(
-            "Your name",
-            field(&ui.name, "Name", |ui| &mut ui.name)
-                .key("name")
-                .label("Your name"),
-            None,
-        ),
-        text_field(
             "Invite link",
             field(&ui.invite, "Paste the link your friend sent", |ui| {
                 &mut ui.invite
@@ -1328,14 +1362,45 @@ fn party_sheet(ui: &Ui, width: f32, height: f32) -> El {
             .on_submit(join),
             Some(pill("Join", true, join)),
         ),
+        text_field(
+            "Your name",
+            field(&ui.name, "What friends call you", |ui| &mut ui.name)
+                .key("name")
+                .label("Your name")
+                .max_len(MAX_NAME_LENGTH),
+            None,
+        ),
     ];
     if let Some(problem) = &ui.s.notice {
         body.push(words(problem.clone(), ink::warning()).key("problem"));
     }
-    body.push(row().child(pill(empty, false, |ui: &mut Ui| {
-        ui.start_room();
-    })));
-    body.push(el().h(1.0).w_full().fill(Color::srgb(0x222222)));
+    if !ui.parties.is_empty() {
+        let shown = if ui.all_parties {
+            ui.parties.len()
+        } else {
+            PARTIES_SHOWN
+        };
+        body.push(line_across());
+        body.push(
+            col()
+                .key("parties")
+                .gap(6.0)
+                .child(heading("Your parties"))
+                .children(
+                    ui.parties
+                        .iter()
+                        .take(shown)
+                        .map(|party| party_row(ui, party)),
+                )
+                .children((ui.parties.len() > shown).then(|| {
+                    let label = format!("Show all {}", ui.parties.len());
+                    row().pt(6.0).child(pill(&label, false, |ui: &mut Ui| {
+                        ui.all_parties = true;
+                    }))
+                })),
+        );
+    }
+    body.push(line_across());
     body.push(text_field(
         "Or play something you have, alone or for friends you invite",
         field(&ui.magnet, "Magnet link", |ui| &mut ui.magnet)
@@ -1344,10 +1409,176 @@ fn party_sheet(ui: &Ui, width: f32, height: f32) -> El {
             .on_submit(find),
         Some(pill("Find", false, find)),
     ));
-    body.push(row().child(pill(
-        "Open a movie or torrent file",
-        false,
-        |_: &mut Ui, tx: &mut Tx| Ui::open(tx),
-    )));
+    body.push(
+        row()
+            .flex_wrap()
+            .gaps(8.0, 8.0)
+            .child(pill(
+                "Open a movie or torrent file",
+                false,
+                |ui: &mut Ui, tx: &mut Tx| ui.open_file(tx),
+            ))
+            .child(pill(empty, false, |ui: &mut Ui| {
+                ui.start_room();
+            })),
+    );
     sheet("party-sheet", "Join a party", (width, height), close, body)
+}
+
+pub fn line_across() -> El {
+    el().h(1.0).w_full().fill(Color::srgb(0x222222))
+}
+
+pub fn heading(line: &str) -> El {
+    text(line.to_string())
+        .font(style(15.0, 600.0))
+        .color(ink::text())
+        .role("heading")
+}
+
+/// "3 hours ago · with Laila · stopped at 0:21"
+fn party_line(party: &Party) -> String {
+    let others = party.others();
+    let mut parts = vec![
+        ago(party.last_seen_at),
+        if others.is_empty() {
+            "just you".into()
+        } else {
+            format!("with {}", others.join(", "))
+        },
+    ];
+    if party.source.is_some() {
+        parts.push(format!("stopped at {}", format_time(party.position_sec)));
+    }
+    parts.join(" · ")
+}
+
+/// What a source is called: by its title, when it was picked from one here.
+pub fn known_name(ui: &Ui, source: Option<&Source>) -> Option<String> {
+    let source = source?;
+    let known = ui.browse.remembered.titles.of(source);
+    Some(match known.filter(|title| title.id.is_some()) {
+        Some(title) => title.title.clone(),
+        None => source.movie_name(),
+    })
+}
+
+fn party_name(ui: &Ui, party: &Party) -> String {
+    known_name(ui, party.source.as_ref()).unwrap_or_else(|| "No movie yet".into())
+}
+
+/// Goes back into a party, or starts it again.
+fn way_back(party: &Party, primary: bool) -> Option<El> {
+    let code = party.code.clone();
+    if party.is_open() {
+        return Some(pill("Rejoin", primary, move |ui: &mut Ui| {
+            ui.rejoin(code.clone());
+        }));
+    }
+    party.source.as_ref()?;
+    let asks = party.needs_rights() && !primary;
+    let again = pill("Start again", primary, move |ui: &mut Ui| {
+        if asks {
+            ui.read_party(&code);
+        } else {
+            ui.start_again(code.clone());
+        }
+    });
+    Some(again)
+}
+
+fn party_row(ui: &Ui, party: &Party) -> El {
+    let (code, gone) = (party.code.clone(), party.code.clone());
+    row()
+        .key(format!("party-{}", party.code))
+        .gap(8.0)
+        .center_y()
+        .child(
+            col()
+                .key("read")
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .px(12.0)
+                .ml(-12.0)
+                .py(8.0)
+                .radius(12.0)
+                .hover_fill(Color::srgb(0x222222))
+                .help("See the chat")
+                .child(
+                    text(party_name(ui, party))
+                        .font(style(14.0, 500.0))
+                        .color(ink::text())
+                        .dir_by_paragraph()
+                        .truncate(),
+                )
+                .child(
+                    text(party_line(party))
+                        .font(digits(13.0, 400.0))
+                        .color(ink::faint())
+                        .truncate(),
+                )
+                .on_press(move |ui: &mut Ui| ui.read_party(&code)),
+        )
+        .children(way_back(party, false))
+        .child(icon_button(
+            icon::CLOSE,
+            "Remove from this PC",
+            false,
+            move |ui: &mut Ui| ui.ask(Question::ForgetParty(gone.clone())),
+        ))
+}
+
+/// A party this PC was in: its chat to read, and the way back.
+fn past_sheet(ui: &Ui, party: &Party, width: f32, height: f32) -> El {
+    let close = |ui: &mut Ui| ui.past = None;
+    let open = party.is_open();
+    let mut body = vec![
+        words(party_line(party), ink::muted()),
+        words(
+            if open {
+                "The party is still open. Rejoin to pick up with everyone where the movie is now."
+            } else if party.source.is_some() {
+                "This party has closed. Start it again to watch from where it stopped, with a new \
+                 invite link for your friends."
+            } else {
+                "This party has closed."
+            },
+            ink::muted(),
+        ),
+    ];
+    let asks = !open && party.needs_rights();
+    if asks {
+        body.push(check_box(
+            "I have the rights to share and watch this",
+            ui.rights,
+            |ui: &mut Ui| ui.rights = !ui.rights,
+        ));
+    }
+    if let Some(back) = way_back(party, true) {
+        let ready = !asks || ui.rights;
+        body.push(row().child(back).opacity(if ready { 1.0 } else { 0.5 }));
+    }
+    body.push(line_across());
+    body.push(heading(&match party.chat.len() {
+        1 => "Chat · 1 message".to_string(),
+        n => format!("Chat · {n} messages"),
+    }));
+    body.push(if party.chat.is_empty() {
+        words("Nobody wrote anything in this one.", ink::faint())
+    } else {
+        col()
+            .key("saved-chat")
+            .gap(12.0)
+            .max_h((height * 0.4).min(360.0))
+            .scroll(ScrollSpec::default())
+            .children(party.chat.iter().map(|m| crate::player::message(m, false)))
+    });
+    sheet(
+        "past-sheet",
+        &party_name(ui, party),
+        (width, height),
+        close,
+        body,
+    )
 }

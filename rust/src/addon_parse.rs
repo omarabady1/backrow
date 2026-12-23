@@ -86,6 +86,8 @@ pub struct Day(pub i64);
 pub struct Stream {
     pub name: String,
     pub description: Option<String>,
+    /// What the addon calls sources of the same kind, for the next episode.
+    pub group: Option<String>,
     pub from: StreamSource,
 }
 
@@ -563,6 +565,7 @@ pub fn streams(json: &Value, addon_name: &str) -> Streams {
                 name: text(&s["name"], 200).unwrap_or_else(|| addon_name.to_string()),
                 // "title" is the older name for it.
                 description: text(&s["description"], 1000).or_else(|| text(&s["title"], 1000)),
+                group: text(&s["behaviorHints"]["bingeGroup"], 200),
             })
         })
         .collect();
@@ -858,7 +861,7 @@ mod tests {
                 { "name": "1080p", "title": "Restored", "url": "https://films.test/charade.mkv" },
                 { "infoHash": hash, "fileIdx": 2,
                   "sources": ["tracker:udp://tracker.test:80/announce", "dht:abc", "tracker:file:///c:/x"],
-                  "behaviorHints": { "filename": "Charade.mkv" } },
+                  "behaviorHints": { "filename": "Charade.mkv", "bingeGroup": "films|1080p" } },
             ] }),
             "Films",
         );
@@ -869,11 +872,13 @@ mod tests {
                 Stream {
                     name: "1080p".into(),
                     description: Some("Restored".into()),
+                    group: None,
                     from: StreamSource::Url("https://films.test/charade.mkv".into()),
                 },
                 Stream {
                     name: "Films".into(),
                     description: None,
+                    group: Some("films|1080p".into()),
                     from: StreamSource::Torrent {
                         magnet: format!(
                             "magnet:?xt=urn:btih:{}&tr=udp%3A%2F%2Ftracker.test%3A80%2Fannounce",

@@ -1,14 +1,23 @@
 //! The window: the movie edge to edge, with the controls and chat drawn over it.
 
 use crate::browse::Browse;
-use crate::browse_view::{browsing, return_to_place};
+use crate::browse_view::{browsing, return_to_place, sources_sheet};
 use crate::catalog::Category;
-use crate::engine::{Command, Engine, Finding, Snapshot, Track};
+use crate::engine::{Command, Engine, Finding, Playing, Snapshot, Track};
+use crate::library::{Library, Settings};
 use crate::mpv::Mpv;
+use crate::parties::{self, Party};
 use crate::player::{
-    COPIED_SHOWS, MESSAGE_SHOWS, bottom_bar, chat_panel, heard, looking, middle, top_bar,
+    COPIED_SHOWS, MESSAGE_SHOWS, bottom_bar, chat_panel, done_by, heard, looking, middle, top_bar,
     track_menu,
 };
+use crate::player_panels::{
+    closed_sheet, download_card, ended_card, episodes_panel, host_sheet, place_episodes,
+    question_card,
+};
+use crate::playing::{PlayingTitle, Watch};
+use crate::protocol::TitleRef;
+use crate::settings_view::settings_page;
 use crate::torrents::TorrentFile;
 use crate::video::Video;
 use crate::widgets::*;
@@ -17,16 +26,35 @@ use rune::{
     ScrollSpec, TextEdit, Tx, Waker, col, el, row, text,
 };
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The controls fade this long after the mouse last moved.
 const HIDE_AFTER: Duration = Duration::from_millis(2500);
 /// How long a problem shows while browsing.
 const NOTICE_SHOWS: Duration = Duration::from_secs(8);
+/// How long the question about a movie shows after leaving its party.
+const ENDED_SHOWS: Duration = Duration::from_secs(15);
+/// How long it says who paused or moved the movie.
+const DONE_SHOWS: Duration = Duration::from_secs(4);
+/// Movies whose time is up are deleted at the start, and again this often.
+const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
+/// How much of the picture's foot the controls cover, in points.
+const CONTROLS_TAKE: f32 = 86.0;
 pub const JUMP_SEC: f64 = 10.0;
 const VIDEO_FILES: [&str; 10] = [
     "mkv", "mp4", "m4v", "webm", "avi", "mov", "ts", "m2ts", "wmv", "mpg",
 ];
+
+/// Something to be sure about first.
+#[derive(Clone, PartialEq)]
+pub enum Question {
+    Leave,
+    EndParty,
+    Remove { id: String, name: String },
+    ForgetParty(String),
+    DeleteDownload { info_hash: String, name: String },
+}
 
 pub struct Ui {
     engine: Option<Engine>,
@@ -43,18 +71,42 @@ pub struct Ui {
     pub browse: Browse,
     /// The sheet for joining a party is open.
     pub joining: bool,
-    /// Asking whether to leave the party.
-    leaving: bool,
+    pub library: Arc<Library>,
+    /// How many changes to the library have been drawn.
+    library_seen: u64,
+    /// The parties this PC was in, as the sheet lists them, and whether it lists all of them.
+    pub parties: Vec<Party>,
+    pub all_parties: bool,
+    /// The one that's being read.
+    pub past: Option<Party>,
+    pub settings_open: bool,
+    pub settings_problem: Option<String>,
+    /// What came of a deletion that ran on another thread.
+    not_deleted: Arc<Mutex<Option<String>>>,
+    /// The upload limit as it's being typed.
+    pub upload: TextEdit,
+    pub question: Option<Question>,
+    pub host_tools: bool,
+    pub download_open: bool,
+    /// The invite link was copied in this room, so friends may be on their way.
+    pub invited: bool,
+    /// The title a file of the person's own is being opened for.
+    file_title: Option<PlayingTitle>,
+    /// When the question about a movie appeared.
+    ended: Option<Instant>,
+    /// When someone last did something to the movie.
+    done: Option<Instant>,
     /// Counts the tries to play a title.
     tries: u32,
     /// When the notice on screen appeared.
     noticed: Instant,
-    /// What's on screen for a while only, as last drawn: controls, notice, message, "Copied".
-    passing: [bool; 4],
+    /// What's on screen for a while only, as last drawn: controls, notice, message, "Copied",
+    /// the question about a movie, who did what.
+    passing: [bool; 6],
     /// Which movie of a torrent is picked; None is the first one listed.
     picked: Option<usize>,
     /// The person has the rights to share what they picked.
-    rights: bool,
+    pub rights: bool,
     pub chat_open: bool,
     pub tracks_open: bool,
     /// Where the person is dragging the playhead to.
@@ -65,6 +117,8 @@ pub struct Ui {
     pub heard: Option<(u64, Instant)>,
     pub copied: Option<Instant>,
     size: (u32, u32),
+    /// The window's height, in points.
+    height: f32,
     /// A file named on the command line.
     first_file: Option<PathBuf>,
     first_magnet: Option<String>,
@@ -92,6 +146,8 @@ impl Ui {
                 name => name.to_string(),
             }
         });
+        let library = Library::open(&crate::folders::data(), crate::folders::movies());
+        let upload = library.settings().upload_limit.to_string();
         Ui {
             engine: None,
             video: None,
@@ -105,13 +161,28 @@ impl Ui {
             draft: TextEdit::new(""),
             browse,
             joining: false,
-            leaving: false,
+            library: Arc::new(library),
+            library_seen: 0,
+            parties: Vec::new(),
+            all_parties: false,
+            past: None,
+            settings_open: false,
+            settings_problem: None,
+            not_deleted: Arc::default(),
+            upload: TextEdit::new(upload),
+            question: None,
+            host_tools: false,
+            download_open: false,
+            invited: false,
+            file_title: None,
+            ended: None,
+            done: None,
             tries: 0,
             noticed: Instant::now(),
-            passing: [false; 4],
+            passing: [false; 6],
             picked: None,
             rights: false,
-            chat_open: true,
+            chat_open: false,
             tracks_open: false,
             scrub: None,
             moved: Instant::now(),
@@ -119,6 +190,7 @@ impl Ui {
             heard: None,
             copied: None,
             size: (0, 0),
+            height: 720.0,
             first_file: launch.file,
             first_magnet: launch.magnet,
             first_invite: launch.invite,
@@ -135,8 +207,15 @@ impl Ui {
     fn set_controls(&mut self, showing: bool) {
         if self.controls != showing {
             self.controls = showing;
-            self.send(Command::LiftSubtitles(showing));
+            self.lift_subtitles();
         }
+    }
+
+    /// Keeps subtitles off the controls, which take as much room in a small window.
+    fn lift_subtitles(&self) {
+        let part = CONTROLS_TAKE / self.height.max(1.0);
+        let part = if self.controls { part.min(0.3) } else { 0.0 };
+        self.send(Command::LiftSubtitles(f64::from(part)));
     }
 
     /// The person's name for friends, kept for next time.
@@ -155,8 +234,184 @@ impl Ui {
     }
 
     pub fn show_party_sheet(&mut self) {
-        self.joining = true;
+        (self.joining, self.all_parties) = (true, false);
+        self.parties = parties::all();
         self.send(Command::ForgetNotice);
+    }
+
+    pub fn rejoin(&mut self, code: String) {
+        let name = self.take_name();
+        self.send(Command::Rejoin { name, code });
+    }
+
+    pub fn read_party(&mut self, code: &str) {
+        (self.past, self.rights) = (parties::get(code), false);
+    }
+
+    pub fn start_again(&mut self, code: String) {
+        let asks = self.past.as_ref().is_some_and(Party::needs_rights);
+        if !asks || self.rights {
+            let name = self.take_name();
+            self.send(Command::StartAgain { name, code });
+        }
+    }
+
+    // ---- downloads and settings ----
+
+    pub fn open_settings(&mut self) {
+        (self.settings_open, self.settings_problem) = (true, None);
+        let limit = self.library.settings().upload_limit.to_string();
+        self.upload.replace_text(&limit);
+    }
+
+    pub fn close_settings(&mut self) {
+        self.settings_open = false;
+        self.take_name();
+        self.take_upload_limit();
+    }
+
+    pub fn change_settings(&mut self, change: impl FnOnce(&mut Settings)) {
+        self.settings_problem = self.library.change_settings(change).err();
+        self.send(Command::ApplyLimits);
+    }
+
+    pub fn take_upload_limit(&mut self) {
+        let typed: Option<u32> = self.upload.text.trim().parse().ok();
+        let before = self.library.settings().upload_limit;
+        if let Some(limit) = typed.filter(|limit| *limit != before) {
+            self.change_settings(|settings| settings.upload_limit = limit);
+        }
+        let now = self.library.settings().upload_limit.to_string();
+        self.upload.replace_text(&now);
+    }
+
+    pub fn keep_download(&mut self, info_hash: &str) {
+        self.settings_problem = self.library.keep(info_hash).err();
+    }
+
+    /// Deletes a download's files, which can take a moment.
+    pub fn delete_download(&mut self, info_hash: &str) {
+        let (library, info_hash) = (self.library.clone(), info_hash.to_string());
+        let (problem, waker) = (self.not_deleted.clone(), self.waker.clone());
+        self.settings_problem = None;
+        std::thread::spawn(move || {
+            *problem.lock().unwrap() = library.delete(&info_hash).err();
+            if let Some(waker) = waker {
+                waker();
+            }
+        });
+    }
+
+    // ---- questions ----
+
+    pub fn ask(&mut self, question: Question) {
+        self.question = Some(question);
+    }
+
+    pub fn answer_yes(&mut self) {
+        match self.question.take() {
+            None => {}
+            Some(Question::Leave) => self.send(Command::LeaveRoom),
+            Some(Question::EndParty) => self.send(Command::EndRoom),
+            Some(Question::Remove { id, .. }) => self.send(Command::Remove(id)),
+            Some(Question::ForgetParty(code)) => {
+                parties::remove(&code);
+                self.parties.retain(|party| party.code != code);
+                self.past = None;
+            }
+            Some(Question::DeleteDownload { info_hash, .. }) => self.delete_download(&info_hash),
+        }
+    }
+
+    // ---- the movie and its room ----
+
+    /// Someone else is here, or may be on their way.
+    pub fn has_company(&self) -> bool {
+        self.s.room.as_ref().is_some_and(|room| {
+            !room.is_host || self.invited || room.members.len() > 1 || !room.chat.is_empty()
+        })
+    }
+
+    /// Back to browsing. With friends here, it asks first.
+    pub fn leave(&mut self) {
+        if self.has_company() {
+            self.ask(Question::Leave);
+        } else if self.s.room.is_some() {
+            self.send(Command::LeaveRoom);
+        } else {
+            self.send(Command::Close);
+        }
+    }
+
+    /// What's playing, when this PC chose it from a title's page and may choose something else.
+    pub fn playing_title(&self) -> Option<&PlayingTitle> {
+        if self.s.room.as_ref().is_some_and(|room| !room.is_host) {
+            return None;
+        }
+        self.browse.remembered.titles.of(self.s.source.as_ref()?)
+    }
+
+    pub fn toggle_episodes(&mut self) {
+        if self.browse.panel.take().is_none()
+            && let Some(title) = self.playing_title().cloned()
+        {
+            (self.tracks_open, self.download_open) = (false, false);
+            self.browse.open_panel(&title);
+        }
+    }
+
+    /// Looks for sources of another episode of the show, one like the last chosen to begin with.
+    pub fn change_to(&mut self, watch: Watch) {
+        let like = self.playing_title().and_then(|title| title.from.clone());
+        self.browse.find_sources(watch, like, None);
+    }
+
+    /// Looks for other sources of what's playing, to carry on from the same spot.
+    pub fn change_source(&mut self) {
+        let watch = self.playing_title().and_then(PlayingTitle::watch);
+        if let Some(watch) = watch {
+            (self.tracks_open, self.download_open) = (false, false);
+            self.browse.panel = None;
+            self.browse.find_sources(watch, None, self.s.source.clone());
+        }
+    }
+
+    /// A movie that's opened while browsing gets a room of its own.
+    fn own_room(&mut self) -> Playing {
+        Playing {
+            party: Some(self.take_name()),
+            ..Playing::default()
+        }
+    }
+
+    fn open_path(&mut self, path: PathBuf, title: Option<PlayingTitle>) {
+        let mut playing = self.own_room();
+        if let Some(title) = &title {
+            playing.title = title.id.is_some().then(|| title.title.clone());
+            playing.about = title.id.clone().map(|id| TitleRef {
+                kind: title.kind.clone(),
+                id,
+            });
+        }
+        self.file_title = title;
+        self.send(Command::Open(path, playing));
+    }
+
+    pub fn open_file(&mut self, tx: &mut Tx) {
+        self.pick_file(None, tx);
+    }
+
+    /// Opens a file of the person's own for the title whose page is open.
+    pub fn open_for_title(&mut self, tx: &mut Tx) {
+        self.pick_file(self.browse.own_title(), tx);
+    }
+
+    /// A sheet or a question has the keys.
+    fn is_asking(&self) -> bool {
+        self.question.is_some()
+            || self.host_tools
+            || self.browse.sources.is_some()
+            || self.s.finding.is_some()
     }
 
     pub fn join_party(&mut self) {
@@ -204,7 +459,8 @@ impl Ui {
         if !sources.rights || sources.trying.is_some() {
             return;
         }
-        let title = sources.watch.title.clone();
+        let watch = sources.watch.clone();
+        let carries_on = sources.playing.is_some();
         let allowed = self.browse.may_play(&from);
         self.tries += 1;
         let number = self.tries;
@@ -215,10 +471,19 @@ impl Ui {
                 return;
             }
         }
+        let playing = Playing {
+            party: Some(self.take_name()),
+            title: Some(watch.title),
+            about: Some(TitleRef {
+                kind: watch.kind,
+                id: watch.id,
+            }),
+            carries_on,
+        };
         self.send(Command::PlayTitle {
             number,
-            title,
             from,
+            playing,
         });
     }
 
@@ -226,22 +491,30 @@ impl Ui {
     fn step_back(&mut self) -> bool {
         let at_start = self.at_start();
         let browse = &mut self.browse;
-        if self.leaving {
-            self.leaving = false;
-        } else if !at_start {
-            if self.s.room.is_some() {
-                self.leaving = true;
-            } else {
-                self.send(Command::Close);
-            }
+        if self.question.is_some() {
+            self.question = None;
+        } else if self.s.closed.is_some() {
+            self.send(Command::ForgetClosed);
         } else if self.s.finding.is_some() {
             self.send(Command::CancelTorrent);
+        } else if self.past.is_some() {
+            self.past = None;
         } else if self.joining {
             self.joining = false;
         } else if browse.managing.is_some() {
             browse.managing = None;
         } else if browse.sources.is_some() {
             self.close_sources();
+        } else if self.host_tools {
+            self.host_tools = false;
+        } else if browse.panel.is_some() {
+            browse.panel = None;
+        } else if self.download_open || self.tracks_open {
+            (self.download_open, self.tracks_open) = (false, false);
+        } else if !at_start {
+            self.leave();
+        } else if self.settings_open {
+            self.close_settings();
         } else if browse.open.is_some() {
             browse.open = None;
         } else if !browse.search.text.is_empty() {
@@ -264,7 +537,7 @@ impl Ui {
         self.s.room.is_none() && self.s.title.is_none()
     }
 
-    pub fn open(tx: &mut Tx) {
+    fn pick_file(&self, title: Option<PlayingTitle>, tx: &mut Tx) {
         let mut options = FileDialogOptions {
             title: "Open a movie or subtitles".into(),
             ..FileDialogOptions::default()
@@ -282,7 +555,7 @@ impl Ui {
         ];
         tx.open_file(options, |ui: &mut Ui, picked, _| {
             if let Ok(Some(path)) = picked {
-                ui.send(Command::Open(path));
+                ui.open_path(path, title);
             }
         });
     }
@@ -291,10 +564,17 @@ impl Ui {
 pub fn setup(ui: &mut Ui, waker: Waker) {
     ui.waker = Some(waker.clone());
     ui.browse.start(waker.clone());
-    match crate::start(waker) {
+    let library = ui.library.clone();
+    std::thread::spawn(move || {
+        loop {
+            library.sweep();
+            std::thread::sleep(SWEEP_EVERY);
+        }
+    });
+    match crate::start(ui.library.clone(), waker) {
         Ok((mpv, video, engine)) => {
             (ui.mpv, ui.video, ui.engine) = (Some(mpv), Some(video), Some(engine));
-            ui.send(Command::LiftSubtitles(ui.controls));
+            ui.lift_subtitles();
             if ui.first_room {
                 ui.start_room();
             }
@@ -303,7 +583,7 @@ pub fn setup(ui: &mut Ui, waker: Waker) {
                 ui.send(Command::JoinRoom { name, invite });
             }
             if let Some(file) = ui.first_file.take() {
-                ui.send(Command::Open(file));
+                ui.send(Command::Open(file, Playing::default()));
             }
             if let Some(magnet) = ui.first_magnet.take() {
                 ui.send(Command::FindTorrent(magnet));
@@ -341,7 +621,12 @@ fn log_start(ui: &Ui) {
 }
 
 pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
-    let news = take_in_browsing(ui, tx);
+    let changes = ui.library.changes();
+    let library_changed = std::mem::replace(&mut ui.library_seen, changes) != changes;
+    let not_deleted = ui.not_deleted.lock().unwrap().take();
+    let news = take_in_browsing(ui, tx) || library_changed || not_deleted.is_some();
+    ui.settings_problem = not_deleted.or(ui.settings_problem.take());
+    place_episodes(ui, tx);
     let Some(engine) = &ui.engine else {
         return news;
     };
@@ -373,7 +658,9 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
         || ui.tracks_open
         || !ui.s.playing
         || ui.at_start()
-        || ui.s.finding.is_some();
+        || ui.browse.panel.is_some()
+        || ui.download_open
+        || ui.is_asking();
     let quiet = ui.moved.elapsed();
     ui.set_controls(busy || quiet < HIDE_AFTER);
     if ui.controls && !busy {
@@ -385,6 +672,8 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
         ui.noticed.elapsed() < NOTICE_SHOWS,
         lately(ui.heard.map(|(_, at)| at), MESSAGE_SHOWS),
         lately(ui.copied, COPIED_SHOWS),
+        lately(ui.ended, ENDED_SHOWS),
+        lately(ui.done, DONE_SHOWS),
     ];
     let passed = std::mem::replace(&mut ui.passing, passing) != passing;
     news || passed || ui.s.number != before.number
@@ -411,32 +700,69 @@ fn follow_player(ui: &mut Ui, before: &Snapshot, tx: &mut Tx) {
             (Err(problem), Some(sources)) => {
                 (sources.trying, sources.problem) = (None, Some(problem));
             }
-            _ => ui.browse.playing(),
+            (Ok(source), _) => {
+                ui.browse.plays(&source);
+                ui.settings_open = false;
+            }
+            (Err(_), None) => {}
         }
     }
+    // A file of their own for a title: the player can offer the title's other sources.
+    if ui.s.source != before.source
+        && let Some(source @ crate::protocol::Source::File { .. }) = &ui.s.source
+        && let Some(title) = ui.file_title.take()
+    {
+        ui.browse.remembered.titles.add(source, title);
+        ui.browse.remember();
+    }
+    follow_party(ui, before, tx);
     if ui.s.notice != before.notice {
         ui.noticed = Instant::now();
         tx.wake_after(NOTICE_SHOWS + Duration::from_millis(20));
     }
     let was_browsing = before.room.is_none() && before.title.is_none();
     if !ui.at_start() || ui.s.finding.is_some() {
-        ui.joining = false;
+        (ui.joining, ui.past) = (false, None);
     } else if !was_browsing {
-        ui.tracks_open = false;
+        (ui.tracks_open, ui.download_open, ui.host_tools) = (false, false, false);
+        (ui.browse.panel, ui.question) = (None, None);
+        ui.close_sources();
         tx.set_full_screen(false);
         return_to_place(&ui.browse, tx);
     }
-    if ui.s.room.is_none() {
-        ui.leaving = false;
+}
+
+/// What the room's news means for the screen: friends arriving, and who did what to the movie.
+fn follow_party(ui: &mut Ui, before: &Snapshot, tx: &mut Tx) {
+    let code = |s: &Snapshot| s.room.as_ref().map(|room| room.code.clone());
+    let is_new = code(&ui.s) != code(before);
+    if is_new {
+        (ui.invited, ui.chat_open, ui.done) = (false, false, None);
+    }
+    let company = |s: &Snapshot| s.room.as_ref().is_some_and(|room| room.here() > 1);
+    if company(&ui.s) && (is_new || !company(before)) {
+        ui.chat_open = true;
+    }
+    let version = |s: &Snapshot| Some(s.room.as_ref()?.playback.as_ref()?.version);
+    let (now, last) = (version(&ui.s), version(before));
+    if !is_new && last.is_some() && now != last && company(&ui.s) {
+        ui.done = Some(Instant::now());
+        tx.wake_after(DONE_SHOWS + Duration::from_millis(20));
+    }
+    let number = |s: &Snapshot| s.ended.as_ref().map(|(number, _)| *number);
+    if number(&ui.s) != number(before) {
+        ui.ended = Some(Instant::now());
+        tx.wake_after(ENDED_SHOWS + Duration::from_millis(20));
     }
 }
 
 pub fn on_key(ui: &mut Ui, e: &KeyEvent, tx: &mut Tx) -> bool {
     let back = e.key == Key::Left && e.mods.alt;
-    if back || (e.key == Key::Escape && (ui.at_start() || ui.leaving)) {
+    let opened = ui.browse.panel.is_some() || ui.download_open || ui.tracks_open;
+    if back || (e.key == Key::Escape && (ui.at_start() || ui.is_asking() || opened)) {
         return ui.step_back();
     }
-    if ui.at_start() || ui.leaving {
+    if ui.at_start() || ui.is_asking() {
         return false;
     }
     let volume = ui.s.volume;
@@ -456,7 +782,6 @@ pub fn on_key(ui: &mut Ui, e: &KeyEvent, tx: &mut Tx) -> bool {
             let first = ui.s.tracks.iter().find(|t| t.kind == "sub").map(|t| t.id);
             ui.send(Command::Subtitles(if on { None } else { first }));
         }
-        Key::Escape if ui.tracks_open => ui.tracks_open = false,
         Key::Escape => tx.set_full_screen(false),
         _ => return false,
     }
@@ -482,7 +807,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         })
         .on_drop_files(|ui: &mut Ui, files, _| {
             for file in files {
-                ui.send(Command::Open(file.clone()));
+                ui.open_path(file.clone(), None);
             }
         })
         .on_button(|ui: &mut Ui, button, _| button == PointerButton::Back && ui.step_back());
@@ -517,15 +842,27 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     if ui.at_start() {
         root = root.child(browsing(ui, cx));
         let fresh = ui.noticed.elapsed() < NOTICE_SHOWS;
+        if ui.settings_open {
+            root = root.child(settings_page(ui, width, height));
+        }
         if let Some(line) = ui.s.notice.as_ref().filter(|_| fresh && !ui.joining) {
             root = root.child(toast(line, width));
+        }
+        if let Some(closed) = &ui.s.closed {
+            root = root.child(closed_sheet(ui, closed, width, height));
+        } else if ui.ended.is_some_and(|at| at.elapsed() < ENDED_SHOWS) && !ui.settings_open {
+            root = root.children(ended_card(ui, width));
         }
     }
     if let Some(finding) = &ui.s.finding {
         return root.child(over(finding_card(ui, finding, height), width, height));
     }
+    let question = ui
+        .question
+        .as_ref()
+        .map(|question| over(question_card(ui, question), width, height));
     if ui.at_start() {
-        return root;
+        return root.children(question);
     }
     if let Some(message) = middle(ui) {
         root = root.child(
@@ -536,8 +873,13 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
                 .child(message),
         );
     }
+    if ui.done.is_some_and(|at| at.elapsed() < DONE_SHOWS) {
+        root = root.children(done_by(ui, width));
+    }
     let chat = ui.s.room.is_some() && ui.chat_open;
-    if chat {
+    if ui.browse.panel.is_some() {
+        // It opens in the same place.
+    } else if chat {
         root = root.child(chat_panel(ui, width, height));
     } else if let Some(message) = heard(ui) {
         root = root.child(message);
@@ -548,12 +890,20 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
             .child(bottom_bar(ui, width, height));
         if ui.tracks_open {
             root = root.child(track_menu(ui));
+        } else if ui.download_open {
+            root = root.children(download_card(ui));
         }
     }
-    if ui.leaving {
-        root = root.child(over(leave_card(ui), width, height));
+    if let Some(panel) = &ui.browse.panel {
+        root = root.child(episodes_panel(panel, width, height));
     }
-    root
+    if let Some(sources) = &ui.browse.sources {
+        root = root.child(sources_sheet(sources, width, height));
+    }
+    if ui.host_tools {
+        root = root.child(host_sheet(ui, width, height));
+    }
+    root.children(question)
 }
 
 /// A problem, shown for a moment over the browsing screens.
@@ -577,44 +927,11 @@ fn toast(line: &str, width: f32) -> El {
         )
 }
 
-fn leave_card(ui: &Ui) -> El {
-    let host = ui.s.room.as_ref().is_some_and(|room| room.is_host);
-    let what = if host {
-        "Your friends can carry on, but nobody can pick another movie in this room."
-    } else {
-        "You can come back with the same invite link."
-    };
-    col()
-        .key("leave")
-        .w(380.0)
-        .padding(24.0)
-        .gap(16.0)
-        .radius(20.0)
-        .fill(Color::srgb(0x111111))
-        .child(
-            text("Leave the party?")
-                .font(style(20.0, 600.0))
-                .color(ink::text())
-                .role("heading"),
-        )
-        .child(
-            text(what)
-                .font(style(14.0, 400.0))
-                .color(ink::muted())
-                .wrap(),
-        )
-        .child(
-            row()
-                .gap(8.0)
-                .child(pill("Leave", true, |ui: &mut Ui| {
-                    ui.send(Command::LeaveRoom);
-                }))
-                .child(pill("Stay", false, |ui: &mut Ui| ui.leaving = false)),
-        )
-        .modal(true, |ui: &mut Ui| ui.leaving = false)
-}
-
 fn size_changed(ui: &mut Ui, rect: [f32; 4], tx: &mut Tx) {
+    if ui.height != rect[3] {
+        ui.height = rect[3];
+        ui.lift_subtitles();
+    }
     let scale = tx.scale();
     let size = (
         (rect[2] * scale).round().max(1.0) as u32,
@@ -729,7 +1046,8 @@ fn finding_card(ui: &Ui, finding: &Finding, height: f32) -> El {
     let play = pill("Play", ready, move |ui: &mut Ui| {
         if let Some(index) = picked.filter(|_| ui.rights) {
             (ui.picked, ui.rights) = (None, false);
-            ui.send(Command::PlayTorrent(index));
+            let playing = ui.own_room();
+            ui.send(Command::PlayTorrent(index, playing));
         }
     })
     .opacity(if ready { 1.0 } else { 0.5 });

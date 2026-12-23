@@ -11,11 +11,16 @@ mod catalog;
 mod disk_cache;
 mod engine;
 mod folders;
+mod library;
 mod mpv;
+mod parties;
 mod pictures;
 mod player;
+mod player_panels;
+mod playing;
 mod protocol;
 mod room;
+mod settings_view;
 mod sync;
 mod torrents;
 mod ui;
@@ -24,9 +29,11 @@ mod web;
 mod widgets;
 
 use engine::Engine;
+use library::Library;
 use mpv::Mpv;
 use rune::{App, AppSpec, Waker};
 use std::path::PathBuf;
+use std::sync::Arc;
 use ui::{Launch, Ui};
 use video::Video;
 
@@ -77,7 +84,7 @@ fn player_options() -> Vec<(String, String)> {
 }
 
 /// Starts mpv, its picture, and the thread that runs them.
-pub fn start(waker: Waker) -> Result<(Mpv, Video, Engine), String> {
+pub fn start(library: Arc<Library>, waker: Waker) -> Result<(Mpv, Video, Engine), String> {
     let mut problem = String::new();
     for (layer, extra) in Video::candidates() {
         let options = [player_options(), extra].concat();
@@ -85,7 +92,7 @@ pub fn start(waker: Waker) -> Result<(Mpv, Video, Engine), String> {
             Mpv::new(&options).and_then(|mpv| Ok((Video::new(layer, &mpv, waker.clone())?, mpv)));
         match started {
             Ok((video, mpv)) => {
-                let engine = Engine::start(mpv.clone(), server(), waker);
+                let engine = Engine::start(mpv.clone(), server(), library, waker);
                 return Ok((mpv, video, engine));
             }
             Err(e) => {

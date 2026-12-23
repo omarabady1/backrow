@@ -26,6 +26,18 @@ pub fn expected_position(state: &Playback, server_now: f64) -> f64 {
     state.position_sec + (server_now - state.updated_at).max(0.0) / 1000.0
 }
 
+/// How long ago a moment was, for people: "3 hours ago".
+pub fn ago(at_ms: f64) -> String {
+    let minutes = ((now_ms() - at_ms) / 60_000.0).max(0.0) as u64;
+    let (n, what) = match minutes {
+        0..=1 => return "just now".into(),
+        2..60 => (minutes, "minute"),
+        60..1440 => (minutes / 60, "hour"),
+        _ => (minutes / 1440, "day"),
+    };
+    format!("{n} {what}{} ago", if n == 1 { "" } else { "s" })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Correction {
     None,
