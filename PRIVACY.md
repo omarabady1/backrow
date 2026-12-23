@@ -30,4 +30,4 @@ you pick another), and your settings, the parties you've joined, subtitles, your
 they last answered in `%LOCALAPPDATA%\BackRow`. Downloads you don't keep are deleted when you choose
 Delete, or 7 days after the party. Uninstalling BackRow from Windows Settings removes the app.
 
-Questions: open an issue at https://github.com/omarabady1/backrow-app/issues.
+Questions: open an issue at https://github.com/omarabady1/backrow/issues.

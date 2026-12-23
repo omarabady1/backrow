@@ -8,7 +8,7 @@ import { INVITE_CODE_LENGTH, appLink, findParty, groupDigits, inviteDigits, type
 import { FIRST_SECOND, Film } from "./websiteFilm";
 import { HOMES, SEATS, type Home } from "./websitePeople";
 
-const REPO = "https://github.com/omarabady1/backrow-app";
+const REPO = "https://github.com/omarabady1/backrow";
 /** How long a chat message stays up in a room, in seconds of the film. */
 const MESSAGE_SECONDS = 7;
 
