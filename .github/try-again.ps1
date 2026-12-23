@@ -25,9 +25,9 @@ function Picture($name) {
   Write-Host "picture $name $([Convert]::ToBase64String($bytes.ToArray()))"
 }
 
-function Click($app, $x, $y) {
+function Click($window, $x, $y) {
   $corner = New-Object Check.Window+Point
-  [Check.Window]::ClientToScreen($app.MainWindowHandle, [ref]$corner) | Out-Null
+  [Check.Window]::ClientToScreen($window, [ref]$corner) | Out-Null
   [Check.Window]::SetCursorPos($corner.X + $x, $corner.Y + $y) | Out-Null
   Start-Sleep -Milliseconds 800
   [Check.Window]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
@@ -51,10 +51,12 @@ foreach ($i in 1..$Times) {
   $handle = $app.Handle
   foreach ($try in 1..60) { $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break }; Start-Sleep -Milliseconds 500 }
   Start-Sleep 4
-  [Check.Window]::MoveWindow($app.MainWindowHandle, 0, 0, 1000, 700, $true) | Out-Null
+  $app.Refresh()
+  $window = (Get-Process -Id $app.Id).MainWindowHandle
+  [Check.Window]::MoveWindow($window, 0, 0, 1000, 700, $true) | Out-Null
   Start-Sleep 1
-  Click $app 757 33
-  Click $app 365 443
+  Click $window 757 33
+  Click $window 365 443
   $pressed = Get-Date
   while (-not $app.HasExited -and ((Get-Date) - $pressed).TotalSeconds -lt 11) { Start-Sleep -Milliseconds 200 }
   if ($app.HasExited) {
@@ -64,7 +66,8 @@ foreach ($i in 1..$Times) {
     Start-Sleep 2
     Get-WinEvent -FilterHashtable @{ LogName = "Application"; ProviderName = "Application Error" } -MaxEvents 1 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.Message }
   } else {
-    Write-Host "try ${i}: fine"
+    $parties = @(Get-ChildItem "$new\sessions" -Filter *.json).Count
+    Write-Host "try ${i}: fine, with $parties parties"
     if ($i -eq 1) { Picture "fine" }
     $app.Kill(); $app.WaitForExit()
   }
