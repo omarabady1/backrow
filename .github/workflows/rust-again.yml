@@ -1,0 +1,55 @@
+# For now: finds out why BackRow closed by itself after "Start again".
+name: Rust again
+
+on:
+  push:
+    branches: [rust-rune-player]
+    paths:
+      - .github/try-again.ps1
+      - .github/workflows/rust-again.yml
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["0.3.0", "0.3.1"]
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Get the installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory setup | Out-Null
+          if ("${{ matrix.version }}" -eq "0.3.0") {
+            Invoke-WebRequest https://github.com/omarabady1/backrow/releases/download/v0.3.0/BackRow-Setup.exe -OutFile setup/BackRow-Setup.exe
+          } else {
+            gh run download 51413632542 --repo $env:GITHUB_REPOSITORY --name backrow-setup --dir setup
+          }
+          Get-ChildItem setup
+      - name: Start a room server
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts
+          npx tsc -b
+          New-Item -ItemType Directory -Force client/dist | Out-Null
+          "<title>BackRow</title>" | Set-Content client/dist/index.html
+          Start-Process cmd -ArgumentList "/c npx wrangler dev --port 8790 --ip 127.0.0.1 > $env:TEMP\server.log 2>&1" -WorkingDirectory server -WindowStyle Hidden
+          foreach ($try in 1..60) {
+            try { Invoke-RestMethod http://127.0.0.1:8790/healthz; exit 0 } catch { Start-Sleep 1 }
+          }
+          exit 1
+      - name: Press it again and again
+        shell: pwsh
+        run: ./.github/try-again.ps1 -Installer (Resolve-Path setup/BackRow-Setup.exe) -Server http://127.0.0.1:8790 -Out out
