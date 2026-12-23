@@ -445,7 +445,7 @@ impl Invited {
 
 /// The digits of a code, however it's written: "4821 7390", "4821-7390" or in Arabic digits. None
 /// when there's anything else in it.
-fn code_digits(typed: &str) -> Option<String> {
+pub fn code_digits(typed: &str) -> Option<String> {
     typed
         .chars()
         .filter(|c| !is_filler(*c))

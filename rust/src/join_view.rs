@@ -1,11 +1,13 @@
 //! Joining a party: the ticket for a friend's code, the parties this PC was in, and starting one.
 
 use crate::browse_view::{PAD, heading, known_name, line_across, sheet, words};
+use crate::engine::Command;
 use crate::parties::Party;
 use crate::player::{address_field, message};
 use crate::protocol::{MAX_NAME_LENGTH, typed_code};
 use crate::seats::seat;
 use crate::sync::{ago, format_time};
+use crate::ticket::{self, Part};
 use crate::ui::{Question, Ui};
 use crate::widgets::*;
 use rune::{Color, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
@@ -49,48 +51,32 @@ pub fn join_page(ui: &Ui, width: f32, height: f32) -> El {
 fn ticket(ui: &Ui, wide: f32) -> El {
     let join = |ui: &mut Ui, _: &mut Tx| ui.join_party();
     let two = wide >= SIDE_BY_SIDE - 2.0 * PAD;
-    let stub = |key: &'static str| {
-        col()
-            .key(key)
-            .px(34.0)
-            .py(28.0)
-            .justify_center()
-            .radius(18.0)
-            .fill(ink::pink())
-            .drop_shadow(0.0, 12.0, 0.0, Color::srgb(0x000000).alpha(0.4))
-    };
     let label = |line: &str| {
         text(line.to_string())
             .font(style(15.0, 700.0))
             .color(ink::page())
     };
-    let tear = Color::srgb(0xe79a94);
-    let dashes = if two {
-        col()
-            .pin(Some(-1.5), Some(18.0), None, Some(18.0))
-            .w(3.0)
-            .clip_y()
+    let left = if two { (wide * 0.56).round() } else { wide };
+    let (edge, side) = if two {
+        (44.0 + 24.0, 26.0)
     } else {
-        row()
-            .pin(Some(18.0), Some(-1.5), Some(18.0), None)
-            .h(3.0)
-            .clip_x()
+        (0.0, 24.0)
     };
-    let dashes = dashes.key("tear").gap(5.0).children((0..90).map(|i| {
-        let (w, h) = if two { (3.0, 7.0) } else { (7.0, 3.0) };
-        el().key(format!("dash-{i}")).size(w, h).fill(tear)
-    }));
     let question = if two {
         "Someone sent\nyou a code?"
     } else {
         "Someone sent you a code?"
     };
-    let left = if two { (wide * 0.48).round() } else { wide };
-    let size = loud_size(question, left - 68.0, if two { 2.0 } else { 1.0 }, 58.0);
+    let lines = if two { 2.0 } else { 1.0 };
+    let size = loud_size(question, left - edge - 2.0 * side, lines, 54.0);
     let code = on_ticket(&ui.invite, "0000 0000", 24.0, |ui| &mut ui.invite)
         .key("invite")
         .label("Invite code")
         .on_input_change(|ui: &mut Ui, _: &mut Tx| {
+            // What was wrong with the last one says nothing about this one.
+            if ui.s.notice.is_some() {
+                ui.send(Command::ForgetNotice);
+            }
             if let Some((code, caret)) = typed_code(&ui.invite.text, ui.invite.focus) {
                 ui.invite.amend_text(code);
                 ui.invite.set_caret(caret);
@@ -114,16 +100,40 @@ fn ticket(ui: &Ui, wide: f32) -> El {
     } else {
         "Join them"
     };
-    let writing = stub("code-stub")
+    let main = row()
+        .key("main-part")
+        .w(left)
+        .px(side)
+        .py(26.0)
+        .gap(24.0)
+        .child(ticket::paper(Part::Main, two))
+        .children(two.then(ticket::admit_one))
+        .child(
+            col()
+                .key("printed")
+                .grow(1.0)
+                .min_w(0.0)
+                .child(ticket::heading(&ui.invite.text))
+                .child(loud(question, size).color(ink::page()).pt(16.0).pb(20.0))
+                .child(el().grow(1.0))
+                .child(ticket::details()),
+        );
+    let stub = col()
+        .key("code-stub")
         .w(if two { wide - left } else { wide })
+        .pl(side)
+        .pr(if two { 34.0 } else { side })
+        .py(26.0)
         .gap(8.0)
+        .child(ticket::paper(Part::Stub, two))
         .child(label("8 digits from your friend, or their link"))
         .child(
             row().gap(10.0).child(boxed(code, 58.0)).child(
-                button(going, Paint::Red, join)
+                button(going, Paint::Dark, join)
                     .key("join-them")
+                    .fill(ink::page())
                     .h(58.0)
-                    .px(22.0),
+                    .px(20.0),
             ),
         )
         .children(ui.s.notice.as_ref().map(|problem| {
@@ -135,27 +145,26 @@ fn ticket(ui: &Ui, wide: f32) -> El {
                 .wrap()
         }))
         .child(label("Your name").pt(6.0))
-        .child(boxed(
-            on_ticket(&ui.name, "What friends call you", 16.0, |ui| &mut ui.name)
-                .key("name")
-                .label("Your name")
-                .max_len(MAX_NAME_LENGTH)
-                .dir_by_paragraph(),
-            46.0,
-        ))
-        .child(dashes);
+        .child(
+            row().child(boxed(
+                on_ticket(&ui.name, "What friends call you", 16.0, |ui| &mut ui.name)
+                    .key("name")
+                    .label("Your name")
+                    .max_len(MAX_NAME_LENGTH)
+                    .dir_by_paragraph(),
+                46.0,
+            )),
+        )
+        .child(el().grow(1.0).min_h(8.0))
+        .child(ticket::barcode(&ui.invite.text));
     let whole = if two { row() } else { col() };
     whole
         .key("ticket")
         .w(wide)
         // A little askew, as if put down in a hurry.
         .rotate(if two { -0.021 } else { -0.012 })
-        .child(
-            stub("title-stub")
-                .w(left)
-                .child(loud(question, size).color(ink::page())),
-        )
-        .child(writing)
+        .child(main)
+        .child(stub)
 }
 
 /// A field in ink on the ticket's white boxes.
