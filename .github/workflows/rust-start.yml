@@ -1,0 +1,76 @@
+# How long a build takes to show its first picture, on a machine that hasn't seen it before.
+name: Rust start
+
+on:
+  push:
+    branches: [rust-rune-player]
+    paths: [.github/workflows/rust-start.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  start:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [before, after, no-manifest, no-resources]
+        time: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: backrow-player-test
+          path: player
+          run-id: ${{ matrix.build == 'before' && '51390396262' || '51396952968' }}
+          github-token: ${{ github.token }}
+      - shell: pwsh
+        env:
+          BUILD: ${{ matrix.build }}
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -Name Win -Namespace Check -MemberDefinition @'
+          [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr w, int x, int y, int width, int height, bool repaint);
+          [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr BeginUpdateResource(string file, bool deleteAll);
+          [DllImport("kernel32.dll", SetLastError = true)] public static extern bool UpdateResource(IntPtr h, IntPtr type, IntPtr name, ushort lang, IntPtr data, uint size);
+          [DllImport("kernel32.dll", SetLastError = true)] public static extern bool EndUpdateResource(IntPtr h, bool discard);
+          '@
+          $exe = (Resolve-Path player/backrow-player.exe).Path
+          if ($env:BUILD -eq "no-resources") {
+            $h = [Check.Win]::BeginUpdateResource($exe, $true)
+            Write-Host "removed: $([Check.Win]::EndUpdateResource($h, $false))"
+          }
+          if ($env:BUILD -eq "no-manifest") {
+            $h = [Check.Win]::BeginUpdateResource($exe, $false)
+            foreach ($lang in 0, 1033) { Write-Host "removed $lang $([Check.Win]::UpdateResource($h, [IntPtr]24, [IntPtr]1, $lang, [IntPtr]::Zero, 0))" }
+            Write-Host "removed: $([Check.Win]::EndUpdateResource($h, $false))"
+          }
+          $env:BACKROW_MPV = "ao=null"; $env:BACKROW_LOG = "1"; $env:BACKROW_SERVER = "http://127.0.0.1:9"
+          $pixel = New-Object System.Drawing.Bitmap 1, 1
+          $graphics = [System.Drawing.Graphics]::FromImage($pixel)
+          foreach ($go in 1, 2) {
+            $env:BACKROW_FOLDER = "$env:TEMP\start-$go"
+            $since = [Diagnostics.Stopwatch]::StartNew()
+            $app = Start-Process $exe -ArgumentList (Resolve-Path rust/testdata/clip.mkv) -PassThru -RedirectStandardError "log-$go.txt"
+            $moved = $false; $last = ""; $second = 0
+            while ($since.Elapsed.TotalSeconds -lt 22) {
+              if (-not $moved -and $since.Elapsed.TotalSeconds -gt 5) {
+                $app.Refresh()
+                [Check.Win]::MoveWindow($app.MainWindowHandle, 0, 0, 1000, 700, $true) | Out-Null
+                $moved = $true
+              }
+              $graphics.CopyFromScreen(520, 200, 0, 0, $pixel.Size)
+              $now = $pixel.GetPixel(0, 0).Name
+              if ($now -ne $last) { Write-Host "start $env:BUILD $go at $([int]$since.ElapsedMilliseconds) ms: $now"; $last = $now }
+              if ($since.Elapsed.TotalSeconds -gt $second) {
+                $app.Refresh(); Write-Host "start $env:BUILD $go cpu after $second s: $([int](1000 * $app.CPU)) ms"; $second += 2
+              }
+              Start-Sleep -Milliseconds 40
+            }
+            $app.CloseMainWindow() | Out-Null
+            $app.WaitForExit(8000) | Out-Null
+            Get-Content "log-$go.txt" | Select-String "backrow:" | ForEach-Object { Write-Host "start $env:BUILD $go $_" }
+          }
