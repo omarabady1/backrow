@@ -220,6 +220,7 @@ function Try-FullScreen($name, $video) {
       Start-Sleep 2
     }
     Picture "$name-after"
+    if ($flashes) { Get-Content "$Pictures\$name.log" | Select-Object -Last 40 | ForEach-Object { Write-Host "$name $_" } }
     if ($flashes) { throw "What's behind the window showed: $($flashes -join ', ')" }
     if ($app.HasExited) { throw "The player closed by itself ($name), code $($app.ExitCode)" }
     $app.CloseMainWindow() | Out-Null

@@ -16,6 +16,7 @@ mod windows {
     use std::cell::Cell;
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
+    use std::time::{Duration, Instant};
 
     type Handle = *mut c_void;
 
@@ -63,6 +64,7 @@ mod windows {
             height: i32,
             flags: u32,
         ) -> i32;
+        fn GetForegroundWindow() -> Handle;
         fn GetWindowRect(window: Handle, rect: *mut Rect) -> i32;
         fn MonitorFromWindow(window: Handle, flags: u32) -> Handle;
         fn GetMonitorInfoW(monitor: Handle, info: *mut Monitor) -> i32;
@@ -93,11 +95,17 @@ mod windows {
     const SW_HIDE: i32 = 0;
     const MONITOR_DEFAULTTONEAREST: u32 = 2;
 
-    /// How long the black window stays. The picture is back within a tenth of a second or so.
+    /// How long the black window stays. The picture is mostly back within a third of a second, but a
+    /// busy PC has taken over a second. Behind a window that fills the screen, nobody sees it, so
+    /// there it can stay. Otherwise its edges would show.
+    const STAYS_FILLING_MS: u32 = 4000;
     const STAYS_MS: u32 = 600;
+    const LOOKS_EVERY_MS: u32 = 50;
 
     thread_local! {
         static BACKDROP: Cell<Handle> = const { Cell::new(null_mut()) };
+        /// The window it stands behind, and when it goes.
+        static BEHIND: Cell<(Handle, Option<Instant>)> = const { Cell::new((null_mut(), None)) };
         /// Where the window was before it filled the screen.
         static WAS_AT: Cell<Rect> = const { Cell::new(Rect { left: 0, top: 0, right: 0, bottom: 0 }) };
     }
@@ -126,7 +134,8 @@ mod windows {
                 WAS_AT.get()
             };
             if at.right > at.left {
-                put_behind(window, at);
+                let stays = if filling { STAYS_FILLING_MS } else { STAYS_MS };
+                put_behind(window, at, Duration::from_millis(stays.into()));
             }
         }
     }
@@ -135,7 +144,7 @@ mod windows {
     ///
     /// # Safety
     /// `window` must be a window of this thread.
-    unsafe fn put_behind(window: Handle, at: Rect) {
+    unsafe fn put_behind(window: Handle, at: Rect, stays: Duration) {
         // SAFETY: the class name ends in a zero, and the black window lives as long as the app.
         unsafe {
             if BACKDROP.get().is_null() {
@@ -165,13 +174,20 @@ mod windows {
             UpdateWindow(backdrop);
             // It has to be on screen before the window's own picture goes.
             DwmFlush();
-            SetTimer(backdrop, 1, STAYS_MS, put_away);
+            BEHIND.set((window, Some(Instant::now() + stays)));
+            SetTimer(backdrop, 1, LOOKS_EVERY_MS, put_away);
         }
     }
 
     unsafe extern "system" fn put_away(backdrop: Handle, _: u32, timer: usize, _: u32) {
+        let (window, until) = BEHIND.get();
         // SAFETY: Windows calls this with the window and timer from `put_behind`.
         unsafe {
+            // Once people go to another window, or put this one away, it would be in their way.
+            let in_front = GetForegroundWindow() == window;
+            if in_front && until.is_some_and(|until| Instant::now() < until) {
+                return;
+            }
             KillTimer(backdrop, timer);
             ShowWindow(backdrop, SW_HIDE);
         }

@@ -59,13 +59,17 @@ it does, so nothing gets lost on the way: `[x]` is here, `[ ]` isn't yet.
 
 ## 4. Becoming BackRow
 
-- [ ] One last Electron version saves what only it can read (name, member ids, host keys, subtitle
-      choices, last episodes) to a file
-- [ ] Settings, downloads, parties and addons carried over from the released app
-- [ ] `backrow://` invite links open the app, and a second start hands over to the first
-- [ ] Finding the room server by `server.json`
-- [ ] The installer, which must accept `--updated /S --force-run` from 0.2.0's updater
-- [ ] Updates
+- [x] Name, member ids, host keys, subtitle choices and last episodes, read straight from what the
+      released app's window saved (Chromium's LevelDB), so no last Electron version is needed
+- [x] Settings, downloads, parties and addons carried over from the released app, once. Its own
+      folder is only read
+- [x] Movies it downloaded carry on from what's there
+- [x] `backrow://` invite links open the app, and a second start hands over to the first
+- [x] Finding the room server by `server.json`
+- [x] The installer, which the released app's updater takes as its next version
+- [x] Updates
+- [ ] The release itself: the installer GitHub built, `latest.yml` and the blockmap, in the public
+      repository
 - [ ] The new website goes live with the release (Omar's choice). A server deploy before then has to
       leave it out: from b2f481d, or a commit built on it without `website-split-screen`
 

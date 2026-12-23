@@ -1,8 +1,8 @@
 # BackRow in Rust
 
 BackRow being rebuilt in Rust, with [Rune](https://github.com/anomalyco/rune) drawing the window and
-[mpv](https://mpv.io) playing the movie. `MOVE.md` lists what's here and what isn't yet. It is
-separate from the released BackRow app and doesn't touch its settings, downloads or rooms.
+[mpv](https://mpv.io) playing the movie. `MOVE.md` lists what's here and what isn't yet. Until it's
+released, it runs beside the released BackRow app, in folders of its own.
 
 ## Try it
 
@@ -13,8 +13,8 @@ it isn't signed: More info, then Run anyway.
 party on one PC.
 
 - **Browse:** Home, Movies, Shows and Anime, or search. The lists come from addons; Cinemeta is
-  there from the start, and Addons adds others by their link. They're this app's own: addons from
-  the released app have to be added again.
+  there from the start, and Addons adds others by their link. Those you had in
+  BackRow 0.2.0 come over the first time this opens.
 - **Watch:** Play on a title's page lists the sources your addons have for it. Or use a file on your
   PC. The arrow in the player's corner goes back to where you were, as do the mouse's back button
   and Alt+Left.
@@ -77,6 +77,12 @@ many people.
   the subtitles in `engine/captions.rs` and own copies in `engine/own_copy.rs`.
 - `addons.rs` asks the addons, with `addon_parse.rs` reading their answers, `web.rs` fetching and
   `disk_cache.rs` keeping them. `catalog.rs` decides which lists a screen shows.
+- `folders.rs` knows where things are kept. Installed (`Uninstall BackRow.exe` is beside it), that's
+  BackRow's own folders; otherwise "BackRow player test". `carry_over.rs` brings over what BackRow
+  0.2.0 kept, with `local_storage.rs` reading its window's part, and `movie_files.rs` finds the
+  movies it downloaded.
+- `identity.rs` is what Windows knows the app by, `server.rs` finds the room server, and `updates.rs`
+  gets new versions, when installed, and runs their installer on closing.
 - `browse.rs` is what the browsing screens know and do, `pictures.rs` their posters, and
   `browse_view.rs` how they look, `join_view.rs` the page for joining a party.
 - `ui.rs` is the window, `player.rs` what's over the movie, `player_panels.rs` what opens over it
@@ -99,10 +105,19 @@ cargo build --release
 
 On Linux it needs `libmpv2` and OpenSSL's headers. `cargo test` runs the checks.
 
+`./scripts/make-installer.ps1 -Player FOLDER -To setup` makes `BackRow-Setup.exe` from a folder with
+the program and libmpv in it, with electron-builder, as BackRow 0.2.0's was made. That's why 0.2.0
+takes it as an update. `latest.yml` beside it is what the app reads to find a new version.
+
+`./scripts/try-update.ps1` installs 0.2.0, updates it to that installer, and checks what came over,
+invite links, this app's own update and uninstalling. It changes the PC it runs on, so it's for
+GitHub's machine.
+
 The GitHub check "Rust player" builds it on Windows, opens the browsing screens and the clips in
 `testdata`, plays one as a torrent, and keeps the player and pictures of it.
 
-For testing: `backrow-player [movie, .torrent file or magnet link] [--room] [--join LINK] [--name
+For testing: `BACKROW_OLD_FOLDER` is where to carry over from, `BACKROW_UPDATES` where to look for
+updates. `backrow-player [movie, .torrent file or magnet link] [--room] [--join LINK] [--name
 NAME]`. `BACKROW_SERVER` picks another room server, `BACKROW_VIDEO=software` skips the graphics card
 layer (`layer` insists on it), `BACKROW_MPV` sets mpv options (`ao=null,mute=yes`), `BACKROW_FOLDER`
 moves the downloads and data, and `BACKROW_LOG=1` prints mpv's log. `cargo run --example share -- MOVIE

@@ -1,0 +1,78 @@
+# Installs BackRow 0.2.0 on a Windows machine, lets it update itself to the installer that "Rust
+# player" made, and checks what came over. On its own, it takes the newest installer there is.
+name: Rust update
+
+on:
+  workflow_call:
+    inputs:
+      run:
+        description: The run that made the installer
+        type: string
+        required: true
+  push:
+    branches: [rust-rune-player]
+    paths:
+      - rust/scripts/try-update.ps1
+      - rust/scripts/old-app.mjs
+      - .github/workflows/rust-update.yml
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Find the installer
+        id: made
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run }}
+        run: |
+          $run = $env:RUN
+          if (-not $run) {
+            $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=backrow-setup&per_page=1" --jq ".artifacts[0].workflow_run.id"
+          }
+          Write-Host "From run $run"
+          "run=$run" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: backrow-setup
+          path: rust/setup
+          run-id: ${{ steps.made.outputs.run }}
+          github-token: ${{ github.token }}
+
+      - name: Start a room server
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts
+          npx tsc -b
+          New-Item -ItemType Directory -Force client/dist | Out-Null
+          "<title>BackRow</title>" | Set-Content client/dist/index.html
+          Start-Process cmd -ArgumentList "/c npx wrangler dev --port 8790 --ip 127.0.0.1 > $env:TEMP\server.log 2>&1" -WorkingDirectory server -WindowStyle Hidden
+          foreach ($try in 1..60) {
+            try { Invoke-RestMethod http://127.0.0.1:8790/healthz; exit 0 } catch { Start-Sleep 1 }
+          }
+          Get-Content $env:TEMP\server.log
+          exit 1
+
+      - name: Update from 0.2.0 and check that everything is there
+        shell: pwsh
+        working-directory: rust
+        run: ./scripts/try-update.ps1 -Setup setup -Server http://127.0.0.1:8790 -Pictures update-pictures
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-pictures
+          path: rust/update-pictures
