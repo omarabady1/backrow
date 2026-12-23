@@ -1,0 +1,97 @@
+# Builds BackRow in Rust on Windows, opens it, and keeps the program and pictures of it. On
+# rust-rune-player it also makes the installer, and goes through the update from BackRow 0.2.0.
+name: Rust player
+
+on:
+  push:
+    branches: [rust-rune-player, night-poster]
+    paths:
+      - rust/**
+      - .github/workflows/rust-player.yml
+      # rust-update.yml is for these.
+      - "!rust/scripts/try-update.ps1"
+      - "!rust/scripts/old-app.mjs"
+      - "!rust/*.md"
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    working-directory: rust
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-player-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+
+      - run: cargo test --release
+
+      - run: cargo build --release --bins --example share
+
+      # Kept here, so that a check that fails further down doesn't cost the next run a full build.
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Put the player and libmpv in one folder
+        id: package
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item target/release/backrow-player.exe, README.md, "scripts/Test party.cmd" package
+          Copy-Item fonts/*-OFL.txt (New-Item -ItemType Directory package/font-licenses)
+          ./scripts/fetch-mpv.ps1 -To package
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backrow-player-test
+          path: rust/package
+
+      - name: Open it and take pictures
+        shell: pwsh
+        run: ./scripts/check-window.ps1 -Player package/backrow-player.exe -Pictures pictures -Share target/release/examples/share.exe
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: rust/pictures
+
+      - name: Make the installer
+        id: installer
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && github.ref_name == 'rust-rune-player' }}
+        shell: pwsh
+        run: ./scripts/make-installer.ps1 -Player package -To setup
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        with:
+          name: backrow-setup
+          path: rust/setup
+
+  update:
+    needs: windows
+    if: ${{ !cancelled() && github.ref_name == 'rust-rune-player' }}
+    uses: ./.github/workflows/rust-update.yml
+    with:
+      run: ${{ github.run_id }}

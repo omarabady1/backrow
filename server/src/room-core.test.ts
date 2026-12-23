@@ -254,21 +254,275 @@ describe("buffering", () => {
     expect(playback(host)!.status).toBe("waiting");
   });
 
-  it("can be turned off by the host", () => {
+  it("stays on when an older app turns it off, and says so", () => {
     const { host, friend } = roomWithVideo();
     send(host, { type: "play", positionSec: 0, baseVersion: playback(host)!.version });
     send(friend, { type: "buffering", isBuffering: true });
     send(host, { type: "setWaitForBuffering", enabled: false });
-    expect(playback(host)!.status).toBe("playing");
-    expect(host.last("settings")?.settings.waitForBuffering).toBe(false);
+    expect(playback(host)!.status).toBe("waiting");
+    expect(host.last("settings")?.settings.waitForBuffering).toBe(true);
+    expect(host.last("error")?.message).toMatch(/waits for everyone/);
   });
 
-  it("doesn't wait for someone who dropped out", () => {
+  it("doesn't carry on without someone when an older app asks", () => {
     const { host, friend } = roomWithVideo();
     send(host, { type: "play", positionSec: 0, baseVersion: playback(host)!.version });
     send(friend, { type: "buffering", isBuffering: true });
+    send(host, { type: "skipWaiting" });
+    expect(playback(host)!.status).toBe("waiting");
+    expect(host.last("error")?.message).toMatch(/waits for everyone/);
+  });
+
+  it("waits for a copy that can't be played, until it can", () => {
+    const { host, friend } = roomWithVideo();
+    send(host, { type: "play", positionSec: 0, baseVersion: playback(host)!.version });
+    send(friend, { type: "buffering", isBuffering: false, failed: true });
+    expect(playback(host)?.status).toBe("waiting");
+    expect(host.last("members")?.members[1]).toMatchObject({ failed: true, buffering: false });
+    send(friend, { type: "buffering", isBuffering: true });
+    expect(playback(host)?.status).toBe("waiting");
+    send(friend, { type: "buffering", isBuffering: false });
+    expect(playback(host)?.status).toBe("playing");
+    expect(host.last("members")?.members[1]?.failed).toBe(false);
+  });
+
+  it("goes on when whoever it waited for leaves", () => {
+    const { host, friend } = roomWithVideo();
+    send(host, { type: "play", positionSec: 0, baseVersion: playback(host)!.version });
+    send(friend, { type: "buffering", isBuffering: true });
+    send(friend, { type: "leave" });
+    expect(playback(host)?.status).toBe("playing");
+  });
+});
+
+const press = (connection: FakeConnection, type: "play" | "pause", positionSec = 60) =>
+  send(connection, { type, positionSec, baseVersion: playback(connection)!.version });
+const ready = (connection: FakeConnection) =>
+  connection
+    .last("members")!
+    .members.filter((m) => m.ready)
+    .map((m) => m.name);
+
+/** Three people, a minute into the movie. Ali's app is 0.2.0. */
+function threeWatching() {
+  roomWithVideo();
+  const old = join("third_member", "Ali");
+  const joinShowing = (id: string, name: string, host: boolean) => {
+    const connection = new FakeConnection();
+    send(connection, {
+      type: "join",
+      inviteToken: secrets.inviteToken,
+      memberId: id,
+      name,
+      ...(host && { hostKey: secrets.hostKey }),
+      protocolVersion: PROTOCOL_VERSION,
+      showsReady: true,
+    });
+    return connection;
+  };
+  const host = joinShowing("host_member", "Omar", true);
+  const friend = joinShowing("friend_member", "Sara", false);
+  send(host, { type: "play", positionSec: 0, baseVersion: playback(host)!.version });
+  now += 60_000;
+  for (const c of [host, friend, old]) send(c, { type: "ping", clientTime: now });
+  return { host, friend, old, joinShowing };
+}
+
+describe("resuming together", () => {
+  it("goes on only when everyone has pressed play, from where it was paused", () => {
+    const { host, friend, old } = threeWatching();
+    press(friend, "pause");
+    expect(playback(host)).toMatchObject({ status: "paused", lastAction: { kind: "pause", name: "Sara" } });
+    const version = playback(host)!.version;
+
+    // Whoever paused has to be ready too, and pressing twice counts once.
+    press(host, "play", 61);
+    press(host, "play", 61);
+    // At the same moment, before hearing of the other's.
+    press(old, "play", 59);
+    expect(playback(host)).toMatchObject({ status: "paused", version });
+    expect(ready(friend)).toEqual(["Omar", "Ali"]);
+
+    now += 5000;
+    press(friend, "play");
+    expect(playback(host)).toMatchObject({
+      status: "playing",
+      positionSec: 60,
+      updatedAt: now,
+      lastAction: { kind: "play", name: "Sara" },
+    });
+    expect(ready(friend)).toEqual([]);
+  });
+
+  it("starts a new movie by itself, but not one that was stopped", () => {
+    const { host, friend, old } = threeWatching();
+    send(friend, { type: "stop", baseVersion: playback(friend)!.version });
+    now += 1000;
+    press(host, "play", 0);
+    expect(playback(host)?.status).toBe("idle");
+    press(friend, "play", 0);
+    press(old, "play", 0);
+    expect(playback(host)).toMatchObject({ status: "playing", positionSec: 0 });
+  });
+
+  it("takes back a yes with pause, and keeps it through a seek", () => {
+    const { host, friend, old } = threeWatching();
+    press(host, "pause");
+    press(host, "play");
+    press(friend, "play");
+    send(friend, { type: "seek", positionSec: 30, baseVersion: playback(friend)!.version });
+    expect(ready(host)).toEqual(["Omar", "Sara"]);
+    press(host, "pause");
+    expect(ready(host)).toEqual(["Sara"]);
+    press(old, "play");
+    expect(playback(host)?.status).toBe("paused");
+    press(host, "play");
+    expect(playback(host)).toMatchObject({ status: "playing", positionSec: 30 });
+  });
+
+  it("asks someone who joins during the pause too, and not someone who left", () => {
+    const { host, friend, old, joinShowing } = threeWatching();
+    press(host, "pause");
+    const late = joinShowing("late_member", "Mona", false);
+    for (const c of [host, friend, old]) press(c, "play");
+    expect(playback(host)?.status).toBe("paused");
+    send(late, { type: "leave" });
+    expect(playback(host)).toMatchObject({ status: "playing", lastAction: { kind: "resume" } });
+  });
+
+  it("waits for a copy that's still loading once everyone is ready", () => {
+    const { host, friend, old } = threeWatching();
+    press(host, "pause");
+    send(friend, { type: "buffering", isBuffering: true });
+    for (const c of [host, friend, old]) press(c, "play");
+    expect(playback(host)?.status).toBe("waiting");
+    send(friend, { type: "buffering", isBuffering: false });
+    expect(playback(host)?.status).toBe("playing");
+  });
+
+  it("lets one person alone press play and go on", () => {
+    const host = join("host_member", "Omar", true);
+    send(host, { type: "setSource", source: { kind: "url", url: URL_A }, rightsConfirmed: false });
+    press(host, "play", 0);
+    now += 1000;
+    press(host, "pause", 1);
+    press(host, "play", 1);
+    expect(playback(host)?.status).toBe("playing");
+  });
+
+  it("says in words who is ready to an app that can't show it, and only to that one", () => {
+    const { host, friend, old } = threeWatching();
+    press(old, "pause");
+    press(host, "play");
+    expect(old.last("error")?.message).toBe("Omar is ready. Press play when you are too.");
+    press(old, "play");
+    expect(old.last("error")?.message).toBe("You're ready. Waiting for Sara to press play.");
+    press(friend, "play");
+    // Nothing left to say.
+    const said = old.sent.filter((m) => m.type === "error").map((m) => m.message);
+    expect(said.slice(-2)).toEqual(["You're ready. Waiting for Sara to press play.", ""]);
+    expect(host.last("error")).toBeUndefined();
+  });
+});
+
+describe("a connection that drops", () => {
+  it("stops the movie for everyone, and goes on by itself when they're back in a moment", () => {
+    const { host, friend, old, joinShowing } = threeWatching();
     room.disconnect(friend);
-    expect(playback(host)!.status).toBe("playing");
+    expect(playback(host)).toMatchObject({
+      status: "waiting",
+      positionSec: 60,
+      lastAction: { kind: "wait", name: "Sara" },
+    });
+    expect(old.last("error")?.message).toBe("Waiting for Sara to connect again.");
+    // Nobody can go on without them.
+    for (const c of [host, old]) press(c, "play");
+    expect(playback(host)?.status).toBe("waiting");
+    now += 5000;
+    joinShowing("friend_member", "Sara", false);
+    expect(playback(host)).toMatchObject({ status: "playing", positionSec: 60, updatedAt: now });
+    expect(old.last("error")?.message).toBe("");
+  });
+
+  it("stays paused when they're gone longer, and everyone presses play once they're back", () => {
+    const { host, friend, old, joinShowing } = threeWatching();
+    room.disconnect(friend);
+    vi.advanceTimersByTime(RECONNECT_GRACE_MS + 1);
+    expect(playback(host)).toMatchObject({ status: "paused", positionSec: 60, lastAction: { kind: "wait", name: "Sara" } });
+    expect(host.last("members")?.members[1]).toMatchObject({ name: "Sara", connected: false });
+    press(host, "play");
+    press(old, "play");
+    expect(playback(host)?.status).toBe("paused");
+    const back = joinShowing("friend_member", "Sara", false);
+    expect(playback(host)?.status).toBe("paused");
+    press(back, "play");
+    expect(playback(host)?.status).toBe("playing");
+  });
+
+  it("lets the host remove them, and the rest accept and go on", () => {
+    const { host, friend, old } = threeWatching();
+    room.disconnect(friend);
+    vi.advanceTimersByTime(RECONNECT_GRACE_MS + 1);
+    send(old, { type: "kick", memberId: "friend_member" });
+    expect(old.last("error")?.message).toMatch(/host/);
+    send(host, { type: "kick", memberId: "friend_member" });
+    expect(playback(host)?.status).toBe("paused");
+    press(host, "play");
+    press(old, "play");
+    expect(playback(host)?.status).toBe("playing");
+  });
+
+  it("pauses for the rest to accept when they're removed right away", () => {
+    const { host, friend, old } = threeWatching();
+    room.disconnect(friend);
+    send(host, { type: "kick", memberId: "friend_member" });
+    expect(playback(host)).toMatchObject({ status: "paused", lastAction: { kind: "pause", name: "Omar" } });
+    press(host, "play");
+    press(old, "play");
+    expect(playback(host)?.status).toBe("playing");
+  });
+
+  it("lets anyone remove a host who is gone, and the host can come back as the host", () => {
+    const { host, friend, old, joinShowing } = threeWatching();
+    room.disconnect(host);
+    send(friend, { type: "kick", memberId: "host_member" });
+    expect(friend.last("members")?.members.map((m) => m.name)).toEqual(["Sara", "Ali"]);
+    press(friend, "play");
+    press(old, "play");
+    expect(playback(friend)?.status).toBe("playing");
+    const back = joinShowing("host_member", "Omar", true);
+    expect(back.last("joined")?.isHost).toBe(true);
+    send(friend, { type: "kick", memberId: "host_member" });
+    expect(friend.last("error")?.message).toMatch(/host/);
+  });
+
+  it("doesn't start a new movie without someone who is gone", () => {
+    const { host, friend } = threeWatching();
+    room.disconnect(friend);
+    vi.advanceTimersByTime(RECONNECT_GRACE_MS + 1);
+    send(host, { type: "setSource", source: { kind: "url", url: "https://example.com/b.mp4" }, rightsConfirmed: false });
+    press(host, "play", 0);
+    expect(playback(host)).toMatchObject({ status: "paused", positionSec: 0, lastAction: { kind: "wait", name: "Sara" } });
+  });
+
+  it("counts closing the app as leaving", () => {
+    const { host, friend } = threeWatching();
+    room.disconnect(friend, true);
+    expect(playback(host)?.status).toBe("playing");
+    expect(host.last("members")?.members.map((m) => m.name)).toEqual(["Omar", "Ali"]);
+  });
+
+  it("empties the room at the same spot when everyone's dropped and nobody came back", () => {
+    const { host, friend, old } = threeWatching();
+    room.disconnect(friend);
+    vi.advanceTimersByTime(RECONNECT_GRACE_MS + 1);
+    send(old, { type: "leave" });
+    room.disconnect(host);
+    expect(hooks.onEmpty).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(RECONNECT_GRACE_MS + 1);
+    expect(room.memberCount).toBe(0);
+    expect(hooks.onEmpty).toHaveBeenCalledOnce();
+    expect(hooks.save.mock.lastCall![0].playback).toMatchObject({ status: "paused", positionSec: 60 });
   });
 });
 
@@ -305,11 +559,11 @@ describe("leaving and reconnecting", () => {
     expect(room.memberCount).toBe(2);
   });
 
-  it("removes a member who doesn't come back, and reports an empty room", () => {
+  it("keeps the seat of a member who doesn't come back, and reports an empty room", () => {
     const { host, friend } = roomWithVideo();
     room.disconnect(friend);
     vi.advanceTimersByTime(RECONNECT_GRACE_MS + 1);
-    expect(host.last("members")?.members.map((m) => m.name)).toEqual(["Omar"]);
+    expect(host.last("members")?.members.map((m) => m.name)).toEqual(["Omar", "Sara"]);
     room.disconnect(host);
     vi.advanceTimersByTime(RECONNECT_GRACE_MS + 1);
     expect(hooks.onEmpty).toHaveBeenCalledOnce();
@@ -475,14 +729,14 @@ describe("restarts", () => {
     expect(back.last("chat")?.message.id).toBe(2);
   });
 
-  it("doesn't stay waiting for someone who is gone", () => {
+  it("is paused after a restart while it waited for someone", () => {
     const { host, friend } = roomWithVideo();
     send(host, { type: "play", positionSec: 0, baseVersion: playback(host)!.version });
     send(friend, { type: "buffering", isBuffering: true });
     const saved = hooks.save.mock.calls.at(-1)![0];
     expect(saved.playback.status).toBe("waiting");
     room = new RoomCore(secrets, hooks, () => now, { state: saved, chat: [] });
-    expect(join("host_member", "Omar", true).last("joined")?.playback.status).toBe("playing");
+    expect(join("host_member", "Omar", true).last("joined")?.playback.status).toBe("paused");
   });
 });
 
@@ -496,7 +750,7 @@ function pass(ms: number, ...pinging: FakeConnection[]) {
 }
 
 describe("connections that die without closing", () => {
-  it("stops waiting for a buffering member who went silent, and lets their connection go", () => {
+  it("shows a buffering member who went silent as gone, and lets their connection go", () => {
     const { host, friend } = roomWithVideo();
     send(host, { type: "play", positionSec: 0, baseVersion: 1 });
     send(friend, { type: "buffering", isBuffering: true });
@@ -505,14 +759,14 @@ describe("connections that die without closing", () => {
     pass(SILENCE_MS - 1000, host);
     expect(playback(host)?.status).toBe("waiting");
     pass(6000, host);
-    expect(playback(host)?.status).toBe("playing");
+    expect(playback(host)?.status).toBe("waiting");
     expect(friend.closed).toBe(true);
     // Closed like any dropped connection, so an app that is still there connects again.
     expect(friend.last("closed")).toBeUndefined();
     expect(host.last("members")?.members[1]).toMatchObject({ name: "Sara", connected: false });
 
     pass(RECONNECT_GRACE_MS, host);
-    expect(host.last("members")?.members.map((m) => m.name)).toEqual(["Omar"]);
+    expect(playback(host)?.status).toBe("paused");
   });
 
   it("keeps a quiet member who still pings", () => {
@@ -537,65 +791,6 @@ describe("connections that die without closing", () => {
     expect(room.memberCount).toBe(0);
     expect(hooks.onEmpty).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
-  });
-});
-
-describe("carrying on without someone", () => {
-  function waitingForFriend() {
-    const r = roomWithVideo();
-    send(r.host, { type: "play", positionSec: 0, baseVersion: 1 });
-    now += 60_000;
-    send(r.friend, { type: "buffering", isBuffering: true });
-    return r;
-  }
-
-  it("plays on from the same spot when anyone says so, until they catch up", () => {
-    const { host, friend } = waitingForFriend();
-    const third = join("third_member", "Ali");
-    now += 5000;
-    send(third, { type: "skipWaiting" });
-    expect(playback(host)).toMatchObject({ status: "playing", positionSec: 60, lastAction: { kind: "play", name: "Ali" } });
-
-    // Still loading: seeks and pauses don't bring the wait back.
-    send(friend, { type: "buffering", isBuffering: true });
-    send(host, { type: "pause", positionSec: 61, baseVersion: 99 });
-    send(host, { type: "play", positionSec: 61, baseVersion: 99 });
-    expect(playback(host)?.status).toBe("playing");
-
-    // Caught up: from now on the room waits for them again.
-    send(friend, { type: "buffering", isBuffering: false });
-    send(friend, { type: "buffering", isBuffering: true });
-    expect(playback(host)?.status).toBe("waiting");
-  });
-
-  it("still waits for someone else who starts loading", () => {
-    const { host } = waitingForFriend();
-    send(host, { type: "skipWaiting" });
-    const third = join("third_member", "Ali");
-    send(third, { type: "buffering", isBuffering: true });
-    expect(playback(host)?.status).toBe("waiting");
-  });
-
-  it("does nothing when the room isn't waiting, and starts over with a new movie", () => {
-    const { host, friend } = waitingForFriend();
-    send(host, { type: "skipWaiting" });
-    const version = playback(host)!.version;
-    send(host, { type: "skipWaiting" });
-    expect(playback(host)!.version).toBe(version);
-
-    send(host, { type: "setSource", source: { kind: "url", url: URL_A }, rightsConfirmed: false });
-    send(friend, { type: "buffering", isBuffering: true });
-    send(host, { type: "play", positionSec: 0, baseVersion: 99 });
-    expect(playback(host)?.status).toBe("waiting");
-  });
-
-  it("doesn't wait for a copy that can't be played, and shows everyone", () => {
-    const { host, friend } = waitingForFriend();
-    send(friend, { type: "buffering", isBuffering: false, failed: true });
-    expect(playback(host)?.status).toBe("playing");
-    expect(host.last("members")?.members[1]).toMatchObject({ failed: true, buffering: false });
-    send(friend, { type: "buffering", isBuffering: false });
-    expect(host.last("members")?.members[1]?.failed).toBe(false);
   });
 });
 

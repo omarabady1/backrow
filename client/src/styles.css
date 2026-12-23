@@ -298,17 +298,10 @@ dialog.sheet form { margin-top: 16px; display: grid; gap: 12px; }
 .switch input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 2px; }
 .sheet-close { position: absolute; right: 14px; top: 14px; }
 
-/* ---------- lobby (home, take a seat, end of party) ----------
-   The still spans the full width at its own 16:9 (every file is cut to 16:9, so it shows whole),
-   behind the bar; the task sits on a frosted panel over its right side and scrolls on its own. */
-.lobby-page { position: relative; isolation: isolate; min-height: 100vh; }
-.still { position: absolute; top: 0; left: 0; width: 100%; height: min(56.25vw, 100vh); z-index: -1; overflow: hidden; background: #000; }
-.still img { display: block; width: 100%; height: 100%; object-fit: cover; }
-/* Darken the top for the bar, and fade the bottom into the page so a long panel runs on into black. */
-.still::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), transparent 16%, transparent 72%, #000); }
-.still figcaption { position: absolute; z-index: 1; left: var(--pad); bottom: 28px; font-size: var(--fs-small); color: #d0d0d0; background: rgba(0, 0, 0, 0.6); padding: 4px 10px; border-radius: 999px; }
-.lobby { display: flex; justify-content: flex-end; align-items: center; min-height: calc(100vh - var(--bar)); padding: 0 var(--pad) var(--pad); }
-.panel { width: min(560px, 100%); background: rgba(14, 14, 14, 0.58); -webkit-backdrop-filter: blur(28px) saturate(1.3); backdrop-filter: blur(28px) saturate(1.3); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); border-radius: var(--radius-card); padding: 52px 48px; display: flex; flex-direction: column; justify-content: center; gap: 28px; }
+/* ---------- lobby (take a seat, end of party) ---------- */
+.lobby-page { min-height: 100vh; }
+.lobby { display: flex; justify-content: center; align-items: center; min-height: calc(100vh - var(--bar)); padding: 0 var(--pad) var(--pad); }
+.panel { width: min(560px, 100%); background: #0e0e0e; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); border-radius: var(--radius-card); padding: 52px 48px; display: flex; flex-direction: column; justify-content: center; gap: 28px; }
 .panel h1 { font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -0.02em; }
 .panel .lede { color: var(--muted); font-size: 16px; line-height: 24px; margin-top: 10px; max-width: 46ch; }
 .panel form { display: grid; gap: 14px; max-width: 440px; }
@@ -324,14 +317,12 @@ dialog.sheet form { margin-top: 16px; display: grid; gap: 12px; }
   .screen { aspect-ratio: 16 / 9; flex: none; }
   .now-showing { display: none; }
   .chat { min-height: 440px; }
-  .lobby { display: block; min-height: 0; padding: calc(56.25vw - var(--bar) - 48px) 16px 16px; }
-  .still figcaption { bottom: auto; top: calc(56.25vw - 48px - 36px); }
+  .lobby { display: block; min-height: 0; padding: 16px; }
   .panel { width: auto; padding: 32px 22px; }
 }
 @media (max-width: 640px) {
   .bar { padding: 0 16px; gap: 10px; }
   .bar .crumb .slash, .conn, .bar .hide-sm, .bar:has(.crumb) .mark-name { display: none; }
-  .still figcaption { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: calc(100% - 20px); left: 10px; }
   .deck { padding: 36px 14px 14px; }
   .controls .icon-btn.skip, .vol-track { display: none; }
   .subs-menu { right: 8px; width: calc(100% - 16px); bottom: 100px; }

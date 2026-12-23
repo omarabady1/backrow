@@ -592,7 +592,6 @@ function Room({
                   ? room.members.filter((m) => m.buffering && m.connected && m.id !== room.memberId).map((m) => m.name)
                   : []
               }
-              skipWaiting={() => client.send({ type: "skipWaiting" })}
               chooseSource={chooseSource}
             />
             <Toast action={playback?.lastAction ?? null} version={playback?.version ?? 0} />
@@ -793,7 +792,6 @@ function ScreenOverlay({
   openHost,
   loading,
   waitingFor,
-  skipWaiting,
   chooseSource,
 }: {
   isHost: boolean;
@@ -809,8 +807,6 @@ function ScreenOverlay({
   loading: boolean;
   /** Friends the room is paused for while they load. */
   waitingFor: string[];
-  /** Carry on without them. */
-  skipWaiting: () => void;
   /** For the host, when the movie came from browsing. */
   chooseSource: (() => void) | null;
 }) {
@@ -906,11 +902,6 @@ function ScreenOverlay({
       <div className="loading" role="status">
         <span className="spinner" aria-hidden="true" />
         <p>{!loading && waitingFor.length > 0 ? `Waiting for ${listNames(waitingFor)} to catch up` : <span className="sr-only">Loading</span>}</p>
-        {!loading && waitingFor.length > 0 && (
-          <button className="btn btn-out" onClick={skipWaiting}>
-            Keep watching without {waitingFor.length === 1 ? waitingFor[0] : "them"}
-          </button>
-        )}
       </div>
     );
   }

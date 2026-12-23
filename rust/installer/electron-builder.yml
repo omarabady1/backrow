@@ -1,0 +1,25 @@
+# BackRow-Setup.exe, made by electron-builder as BackRow 0.2.0's was, though nothing in it is
+# Electron: Windows and the update inside 0.2.0 then take it for the next version of the same app.
+# See scripts/make-installer.ps1.
+appId: com.omarabady.backrow
+productName: BackRow
+# electron-builder asks for one. It isn't downloaded.
+electronVersion: 45.6.1
+directories:
+  output: out
+  buildResources: .
+win:
+  target: nsis
+  icon: icon.ico
+  # A fixed name, so the website's "latest" download link never changes.
+  artifactName: BackRow-Setup.exe
+nsis:
+  oneClick: true
+  perMachine: false
+  packElevateHelper: false
+  include: installer.nsh
+publish:
+  provider: github
+  owner: omarabady1
+  repo: backrow
+  releaseType: release
