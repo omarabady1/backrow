@@ -9,6 +9,9 @@ separate from the released BackRow app and doesn't touch its settings, downloads
 Open `backrow-player.exe`, with `libmpv-2.dll` in the same folder. Windows warns about it because
 it isn't signed: More info, then Run anyway.
 
+`Test party.cmd` beside it opens two windows, you and a friend with separate settings, for trying a
+party on one PC.
+
 - **Browse:** Home, Movies, Shows and Anime, or search. The lists come from addons; Cinemeta is
   there from the start, and Addons adds others by their link. They're this app's own: addons from
   the released app have to be added again.
