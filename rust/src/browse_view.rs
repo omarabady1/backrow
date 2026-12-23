@@ -56,7 +56,7 @@ pub fn browsing(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     if let Some(open) = &browse.open {
         screen = screen.child(title_page(browse, open, width, height));
     }
-    screen = screen.child(sources_drawer(browse.sources.as_ref(), width, height));
+    screen = screen.child(sources_drawer(browse, width, height));
     if browse.managing.is_some() {
         screen = screen.child(addons_page(browse, width, height));
     }
@@ -1183,14 +1183,17 @@ const SOURCES_WIDE: f32 = 580.0;
 
 /// Where to watch a title from: a ticket for each source, in a panel that comes in from the side.
 /// The rights and the button stay in view under them.
-pub fn sources_drawer(sources: Option<&Sources>, width: f32, height: f32) -> El {
+pub fn sources_drawer(browse: &Browse, width: f32, height: f32) -> El {
     let wide = if width < 760.0 { width } else { SOURCES_WIDE };
     drawer(
-        "sources-over",
+        format!("sources-over-{}", browse.sources_shown),
         (width, height),
         wide,
         |ui: &mut Ui| ui.close_sources(),
-        sources.map(|sources| sources_panel(sources, wide)),
+        browse
+            .sources
+            .as_ref()
+            .map(|sources| sources_panel(sources, wide)),
     )
 }
 

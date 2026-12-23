@@ -1247,7 +1247,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     if let Some(panel) = &ui.browse.panel {
         root = root.child(episodes_panel(panel, width, height));
     }
-    root = root.child(sources_drawer(ui.browse.sources.as_ref(), width, height));
+    root = root.child(sources_drawer(&ui.browse, width, height));
     if ui.host_tools {
         root = root.child(host_sheet(ui, width, height));
     }
