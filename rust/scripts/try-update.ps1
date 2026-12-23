@@ -25,6 +25,21 @@ $helper = "$PSScriptRoot\old-app.mjs"
 $version = (Select-String -Path "$Setup\latest.yml" -Pattern '^version: (.+)$').Matches[0].Groups[1].Value
 if (Test-Path $old) { throw "BackRow is on this PC already" }
 
+# If BackRow closed by itself, Windows wrote down why.
+$began = Get-Date
+$dumps = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\BackRow.exe"
+New-Item $dumps -Force | Out-Null
+Set-ItemProperty $dumps DumpFolder "$Pictures\dumps"
+trap {
+  $said = @{ LogName = "Application"; ProviderName = "Application Error", "Windows Error Reporting", "Application Hang"; StartTime = $began }
+  Get-WinEvent -FilterHashtable $said -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "Windows says: $($_.Message)" }
+  $debugger = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+  Get-ChildItem "$Pictures\dumps" -Filter *.dmp -ErrorAction SilentlyContinue | ForEach-Object {
+    if (Test-Path $debugger) { & $debugger -z $_.FullName -c ".ecxr; kn 40; ~*kn 12; q" | ForEach-Object { Write-Host "dump: $_" } }
+  }
+  break
+}
+
 function Check($what, $is) {
   if (-not $is) { throw "Not so: $what" }
   Write-Host "OK: $what"
