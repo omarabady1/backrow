@@ -14,9 +14,10 @@ use crate::widgets::*;
 use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
 
 const WIDE: f32 = 400.0;
-const INSIDE: f32 = WIDE - 32.0;
+const INSIDE: f32 = WIDE - 2.0 * AROUND;
+const AROUND: f32 = 14.0;
 /// Everything in the menu but the list.
-const FIXED: f32 = 330.0;
+const FIXED: f32 = 336.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -144,13 +145,7 @@ pub fn track_menu(ui: &Ui, height: f32) -> El {
     let is_on = subtitles.movie.choice != Choice::Off;
     let head = row()
         .center_y()
-        .child(
-            text("Subtitles")
-                .font(style(16.0, 600.0))
-                .color(ink::text())
-                .role("heading")
-                .grow(1.0),
-        )
+        .child(row().grow(1.0).child(loud("Subtitles", 26.0)))
         .child(quiet("Add a file", |ui: &mut Ui, tx: &mut Tx| {
             ui.pick_subtitles(tx);
         }))
@@ -190,8 +185,8 @@ pub fn track_menu(ui: &Ui, height: f32) -> El {
         .pin(None, None, Some(PAD), Some(82.0))
         .w(WIDE)
         .max_h(height - 82.0 - 12.0)
-        .padding(16.0)
-        .gap(12.0)
+        .padding(AROUND)
+        .gap(10.0)
         .radius(12.0)
         .fill(ink::page())
         .label("Subtitles")
@@ -215,10 +210,15 @@ pub fn track_menu(ui: &Ui, height: f32) -> El {
     card.child(
         col()
             .key("subtitle-settings")
-            .gap(6.0)
+            .px(14.0)
+            .py(8.0)
+            .gap(2.0)
+            .radius(ROUND)
+            .fill(ink::waiting())
             .child(timing(ui))
             .child(look_fields(ui)),
     )
+    .transition(rises(24.0))
 }
 
 fn note(line: impl Into<String>, color: Color) -> El {
@@ -249,7 +249,9 @@ fn file_list(ui: &Ui) -> El {
         let none = "This file has no subtitles of its own. Try Arabic or English.";
         return col().child(note(none, ink::muted()));
     }
-    col().children(lines.into_iter().map(|line| subtitle_row(ui, line)))
+    col()
+        .gap(4.0)
+        .children(lines.into_iter().map(|line| subtitle_row(ui, line)))
 }
 
 fn online_list(ui: &Ui, language: Language) -> El {
@@ -280,7 +282,7 @@ fn online_list(ui: &Ui, language: Language) -> El {
     };
     let friends = ui.has_company();
     col()
-        .gap(2.0)
+        .gap(4.0)
         .children(lines.into_iter().map(|line| subtitle_row(ui, line)))
         .children(state.map(|state| state.key("search-state")))
         .children(from_there.then(|| {
@@ -299,7 +301,7 @@ fn online_list(ui: &Ui, language: Language) -> El {
 }
 
 fn sound_list(ui: &Ui) -> El {
-    col().children(in_file(ui, "audio").map(|track| {
+    col().gap(4.0).children(in_file(ui, "audio").map(|track| {
         let id = track.id;
         let codec = track.codec.as_deref().map(str::to_uppercase);
         line_row(
@@ -344,14 +346,20 @@ fn line_row(
         .role("radio")
         .label(name.to_string())
         .w(INSIDE)
-        .px(12.0)
-        .py(8.0)
+        .px(14.0)
+        .py(9.0)
         .gap(10.0)
         .center_y()
-        .radius(12.0);
+        .radius(ROUND)
+        .fill(ink::waiting());
+    let (strong, soft) = if on {
+        (ink::page(), ink::deep())
+    } else {
+        (ink::text(), ink::muted())
+    };
     slot(
         line,
-        on.then(|| chosen("subtitle-line", 12.0, ink::raised())),
+        on.then(|| chosen("subtitle-line", ROUND, ink::pink())),
     )
     .child(
         col()
@@ -360,25 +368,21 @@ fn line_row(
             .min_w(0.0)
             .child(
                 text(name.to_string())
-                    .font(style(14.0, if on { 600.0 } else { 400.0 }))
-                    .color(ink::text())
+                    .font(style(14.0, if on { 700.0 } else { 500.0 }))
+                    .color(strong)
                     .dir_by_paragraph()
                     .truncate(),
             )
             .children((!meta.is_empty()).then(|| {
                 text(meta.join(" · "))
                     .font(style(12.0, 400.0))
-                    .color(ink::muted())
+                    .color(soft)
                     .truncate()
             })),
     )
-    .children(state.map(|state| {
-        match state {
-            "" => draw(icon::CHECK, 16.0, false, ink::text()),
-            state => text(state.to_string())
-                .font(style(12.0, 400.0))
-                .color(ink::muted()),
-        }
+    .children(state.map(|state| match state {
+        "" => draw(icon::CHECK, 16.0, false, strong),
+        state => text(state.to_string()).font(style(12.0, 400.0)).color(soft),
     }))
     .help(name.to_string())
     .on_press(press)
@@ -458,8 +462,7 @@ pub fn look_fields(ui: &Ui) -> El {
         segmented(key, labels.collect(), move |ui, i| {
             let mut look = ui.s.subtitles.look;
             set(&mut look, values[i]);
-            ui.s.subtitles.look = look;
-            ui.send(Command::SubtitleLook(look));
+            ui.set_look(look);
         })
         .w(228.0)
     }

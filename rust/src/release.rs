@@ -26,6 +26,7 @@ patterns! {
     ENDING = r"(?i)\.([a-z0-9]{2,4})$";
     GROUP = r"^\s*\[([^\]]*)\]";
     QUALITY = r"(?i)\b(2160p|1080p|720p|576p|540p|480p|4k|uhd|web[- ]?dl|web[- ]?rip|web|blu[- ]?ray|bd[- ]?rip|br[- ]?rip|hd[- ]?rip|hdtv|dvd[- ]?rip|remux|x264|x265|h ?264|h ?265|hevc)\b";
+    SHARPNESS = r"(?i)\b(2160p|4k|uhd|1440p|1080p|720p|576p|540p|480p|360p)\b";
     SEASON_EPISODE = r"(?i)\bS(\d{1,2}) ?-? ?E(\d{1,4})(?:\D|$)";
     CROSS = r"(?i)\b(\d{1,2})x(\d{2,4})\b";
     IN_WORDS = r"(?i)\bSeason (\d{1,2}) ?-? ?Episode (\d{1,4})\b";
@@ -40,6 +41,15 @@ patterns! {
     TV = r"(?i)\b(hdtv|pdtv|dsr)\b";
     DVD = r"(?i)\bdvd([- ]?rip)?\b";
     GROUP_LAST = r"(?i)[^\s-]-([a-z0-9]{2,20})(?:\[[^\]]*\])?(?:\.[a-z0-9]{2,4})?$";
+}
+
+/// How sharp the picture is, from what an addon or a file name says: "4K", "1080p".
+pub fn sharpness(words: &str) -> Option<&'static str> {
+    let found = SHARPNESS.find(words)?.as_str().to_lowercase();
+    ["1440p", "1080p", "720p", "576p", "540p", "480p", "360p"]
+        .into_iter()
+        .find(|known| *known == found)
+        .or(Some("4K"))
 }
 
 fn number(text: &str) -> Option<u32> {
@@ -209,6 +219,14 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn sharpness_is_read_from_names() {
+        assert_eq!(sharpness("Films\n1080P | Restored"), Some("1080p"));
+        assert_eq!(sharpness("Charade.1963.2160p.UHD.mkv"), Some("4K"));
+        assert_eq!(sharpness("Films 4k HDR"), Some("4K"));
+        assert_eq!(sharpness("Charade (1963)"), None);
     }
 
     #[test]

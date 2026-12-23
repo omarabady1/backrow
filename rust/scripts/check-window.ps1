@@ -51,7 +51,7 @@ function Try-Player($name, $video, $movie = "clip.mkv") {
 }
 
 # Clicks this far from the middle of the window.
-function Click($app, $right, $down) {
+function Click($app, $right, $down, $rest = $true) {
   $sides = New-Object int[] 4
   [Check.Window]::GetClientRect($app.MainWindowHandle, $sides) | Out-Null
   $corner = New-Object Check.Window+Point
@@ -61,7 +61,27 @@ function Click($app, $right, $down) {
   Start-Sleep -Milliseconds 1500
   [Check.Window]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
   [Check.Window]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
-  Start-Sleep -Milliseconds 400
+  if ($rest) { Start-Sleep -Milliseconds 400 }
+}
+
+# Clicks a selector, and shows the moments after it below each other, to see its highlight slide.
+function Slide($app, $name, $right, $down) {
+  Click $app $right $down $false
+  $at = [System.Windows.Forms.Cursor]::Position
+  $size = New-Object System.Drawing.Size 260, 40
+  $bitmap = New-Object System.Drawing.Bitmap $size.Width, ($size.Height * 16)
+  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+  $since = [System.Diagnostics.Stopwatch]::StartNew()
+  $times = 0..15 | ForEach-Object {
+    $graphics.CopyFromScreen($at.X - 200, $at.Y - 20, 0, ($size.Height * $_), $size)
+    $since.ElapsedMilliseconds
+    Start-Sleep -Milliseconds 15
+  }
+  $bytes = New-Object System.IO.MemoryStream
+  $bitmap.Save($bytes, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+  Write-Host "$name after $times ms"
+  Write-Host "picture $name $([Convert]::ToBase64String($bytes.ToArray()))"
+  $graphics.Dispose(); $bitmap.Dispose()
 }
 
 # Opens the browsing screens, and the page of the title on top.
@@ -84,7 +104,18 @@ function Try-Browsing($name, $video) {
   Click $app 446 -294
   Start-Sleep 2
   Picture "$name-settings"
-  # Out of the settings, and into joining a party.
+  # Down to how subtitles look.
+  [Check.Window]::SetCursorPos(400, 400) | Out-Null
+  [Check.Window]::mouse_event(0x800, 0, 0, 4294962296, [UIntPtr]::Zero)
+  Start-Sleep 2
+  Slide $app "$name-slide" 400 85
+  Picture "$name-settings-end"
+  # Out of the settings, and through the addons into joining a party.
+  Click $app 446 -294
+  Start-Sleep 1
+  Click $app 376 -296
+  Start-Sleep 2
+  Picture "$name-addons"
   Click $app 446 -294
   Start-Sleep 1
   Click $app 265 -296

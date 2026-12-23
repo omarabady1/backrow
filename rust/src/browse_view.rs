@@ -1,13 +1,14 @@
 //! The browsing screens: rows of posters, search, a title's page, and the sheets over them.
 
-use crate::addon_parse::{Card, Details, Episode, StreamSource, Streams};
+use crate::addon_parse::{Card, Details, Episode, Stream, StreamSource, Streams};
 use crate::addons::{AddonInfo, Found, MAX_SEARCH_LENGTH, Row};
-use crate::browse::{Browse, OpenTitle, SEARCH, SourceAddon, Sources, TITLE, row_key};
+use crate::browse::{Browse, Managing, OpenTitle, SEARCH, SourceAddon, Sources, TITLE, row_key};
 use crate::catalog::{Category, kind_name, row_title, season_name, seasons};
 use crate::join_view::{join_page, past_sheet};
 use crate::pictures::{Picture, Size};
 use crate::playing::is_playing;
 use crate::protocol::Source;
+use crate::release::sharpness;
 use crate::ui::Ui;
 use crate::widgets::*;
 use rune::{
@@ -59,7 +60,7 @@ pub fn browsing(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         screen = screen.child(sources_sheet(sources, width, height));
     }
     if browse.managing.is_some() {
-        screen = screen.child(addons_sheet(browse, width, height));
+        screen = screen.child(addons_page(browse, width, height));
     }
     if let Some(party) = &ui.past {
         screen = screen.child(past_sheet(ui, party, width, height));
@@ -296,6 +297,11 @@ fn category(browse: &Browse, width: f32, height: f32) -> El {
     page
 }
 
+/// How a picture that was waited for comes in.
+fn fades_in() -> Transition {
+    Transition::opacity().springs(rune::tok::motion::pair::REFLOW)
+}
+
 /// A picture filling its box, or `instead` when there's none to show.
 pub fn picture(
     browse: &Browse,
@@ -308,13 +314,21 @@ pub fn picture(
         _ => Picture::None,
     };
     match found {
-        Picture::Here(pixels) => el()
-            .key("picture")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .pixels_fit(&pixels, size.fit())
-            .a11y_hidden(),
+        Picture::Here { pixels, is_new } => {
+            let here = el()
+                .key("picture")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .pixels_fit(&pixels, size.fit())
+                .a11y_hidden();
+            // One that was waited for fades in. One that's here already is there from the start.
+            if is_new {
+                here.transition(fades_in())
+            } else {
+                here
+            }
+        }
         Picture::OnItsWay => el(),
         Picture::None => instead(),
     }
@@ -829,7 +843,7 @@ fn title_page(browse: &Browse, open: &OpenTitle, width: f32, height: f32) -> El 
         ))
         .child(body);
     let close = |ui: &mut Ui| ui.browse.open = None;
-    el().key("title-page")
+    steps_back(el().key("title-page"))
         .absolute(0.0, 0.0)
         .size(width, height)
         .fill(ink::page())
@@ -854,11 +868,6 @@ fn title_page(browse: &Browse, open: &OpenTitle, width: f32, height: f32) -> El 
 
 /// How the cover travels between its row and the page.
 const COVER: rune::Spring = rune::tok::motion::REFLOW;
-
-/// Comes up from this far below as it fades in.
-fn rises(far: f32) -> Transition {
-    Transition::offset(0.0, far).combined(Transition::opacity())
-}
 
 /// The wide picture behind a title's name, dark where the words are.
 fn title_picture(browse: &Browse, address: Option<&str>, width: f32, height: f32) -> El {
@@ -1129,7 +1138,7 @@ pub fn sheet(
 ) -> El {
     let panel = col()
         .key(key)
-        .w((width - 32.0).min(520.0))
+        .w((width - 32.0).min(540.0))
         .max_h(height - 48.0)
         .radius(12.0)
         .fill(ink::page())
@@ -1137,9 +1146,15 @@ pub fn sheet(
         .child(
             col()
                 .key(format!("{key}-body"))
-                .padding(22.0)
+                .padding(28.0)
                 .gap(16.0)
-                .child(loud(title, 30.0).pr(36.0))
+                .child(
+                    loud(
+                        title,
+                        loud_size(title, (width - 88.0).min(440.0), 2.0, 40.0),
+                    )
+                    .pr(36.0),
+                )
                 .children(body)
                 .scroll(ScrollSpec::default())
                 .shrink()
@@ -1147,17 +1162,12 @@ pub fn sheet(
         )
         .child(icon_button(icon::CLOSE, "Close", false, close).pin(
             None,
-            Some(14.0),
-            Some(14.0),
+            Some(20.0),
+            Some(20.0),
             None,
         ))
-        .modal(true, close);
-    el().key(format!("{key}-over"))
-        .absolute(0.0, 0.0)
-        .size(width, height)
-        .fill(ink::dimmed())
-        .center()
-        .child(panel)
+        .transition(rises(48.0));
+    over(format!("{key}-over"), (width, height), true, close, panel)
 }
 
 pub fn words(line: impl Into<String>, color: Color) -> El {
@@ -1168,40 +1178,116 @@ pub fn words(line: impl Into<String>, color: Color) -> El {
         .wrap()
 }
 
+// ---- choosing a source ----
+
+/// How wide the panel with the sources is. A small window it fills.
+const SOURCES_WIDE: f32 = 580.0;
+
+/// Where to watch a title from: a ticket for each source, in a panel that comes in from the side.
+/// The rights and the button stay in view under them.
 pub fn sources_sheet(sources: &Sources, width: f32, height: f32) -> El {
-    let mut body = Vec::new();
     let close = |ui: &mut Ui| ui.close_sources();
-    if sources.playing.is_some() {
-        body.push(words(
-            "Another source carries on from where you are, for everyone.",
-            ink::muted(),
-        ));
-    }
-    match &sources.addons {
-        None => body.push(words("Looking for sources…", ink::muted())),
-        Some(addons) if addons.is_empty() => body.push(words(
-            "None of your addons supplies video for this. Close this and use a file on your PC, or \
-             add an addon that does under Addons.",
-            ink::muted(),
-        )),
-        Some(addons) => body.push(
+    let wide = if width < 760.0 { width } else { SOURCES_WIDE };
+    let pad = 24.0;
+    let inside = wide - 2.0 * pad;
+    let title = &sources.watch.title;
+    let what = if sources.playing.is_some() {
+        "Another source carries on from where you are, for everyone."
+    } else {
+        "Choose where to watch it from."
+    };
+    let head = col()
+        .key("sources-head")
+        .px(pad)
+        .pt(22.0)
+        .pb(16.0)
+        .gap(4.0)
+        .child(
+            loud(title, loud_size(title, inside - 52.0, 2.0, 44.0))
+                .max_lines(3)
+                .pr(52.0),
+        )
+        .child(words(what, ink::muted()).font(style(15.0, 400.0)));
+    let list = match &sources.addons {
+        None => vec![words("Looking for sources…", ink::muted()).key("looking")],
+        Some(addons) if addons.is_empty() => vec![no_sources(sources.playing.is_some())],
+        Some(addons) => addons
+            .iter()
+            .enumerate()
+            .map(|(i, addon)| source_group(sources, i, addon))
+            .collect(),
+    };
+    let any = !matches!(&sources.addons, Some(addons) if addons.is_empty());
+    let panel = col()
+        .key("sources-sheet")
+        .absolute(width - wide, 0.0)
+        .size(wide, height)
+        .fill(ink::page())
+        .label(title.clone())
+        .child(head)
+        .child(
             col()
                 .key("sources")
-                .gap(18.0)
-                .max_h((height * 0.46).min(420.0))
+                .w(wide)
+                .grow(1.0)
+                .shrink()
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
-                .children(
-                    addons
-                        .iter()
-                        .enumerate()
-                        .map(|(i, addon)| source_group(sources, i, addon)),
+                .child(
+                    col()
+                        .key("source-groups")
+                        .px(pad)
+                        .pb(pad)
+                        .gap(22.0)
+                        .children(list),
                 ),
-        ),
-    }
-    if let Some(source) = sources.chosen_source() {
-        let torrent = matches!(source, StreamSource::Torrent { .. });
-        body.push(check_box(
+        )
+        .children(any.then(|| sources_foot(sources, wide, pad)))
+        .child(
+            icon_button(icon::CLOSE, "Close", false, close)
+                .pin(None, Some(20.0), Some(20.0), None)
+                .fill(ink::raised()),
+        )
+        .transition(Transition::offset(wide, 0.0));
+    over("sources-over".into(), (width, height), true, close, panel)
+}
+
+fn no_sources(is_playing: bool) -> El {
+    let what = "None of your addons supplies video for this. You can play a file from your PC, or \
+                add an addon that has it.";
+    let ways = row()
+        .flex_wrap()
+        .gaps(8.0, 8.0)
+        .child(pill(
+            "Use a file on your PC",
+            true,
+            |ui: &mut Ui, tx: &mut Tx| {
+                ui.close_sources();
+                ui.open_for_title(tx);
+            },
+        ))
+        .child(pill("Open addons", false, |ui: &mut Ui| {
+            ui.close_sources();
+            ui.browse.manage();
+        }));
+    block("no-sources")
+        .child(words(what, ink::text()).font(style(15.0, 400.0)))
+        // The addons open over the browsing screens only.
+        .children((!is_playing).then_some(ways))
+}
+
+/// The rights, what's happening, and the button that starts it.
+fn sources_foot(sources: &Sources, wide: f32, pad: f32) -> El {
+    let chosen = sources.chosen_source();
+    let torrent = matches!(chosen, Some(StreamSource::Torrent { .. }));
+    let mut foot = col()
+        .key("sources-foot")
+        .w(wide)
+        .px(pad)
+        .py(18.0)
+        .gap(14.0)
+        .fill(ink::waiting())
+        .child(check_box(
             "I have the rights to share and watch this",
             sources.rights,
             |ui: &mut Ui| {
@@ -1210,101 +1296,58 @@ pub fn sources_sheet(sources: &Sources, width: f32, height: f32) -> El {
                 }
             },
         ));
-        if sources.trying.is_some() && torrent {
-            body.push(words(
-                "This can take a minute or more when few people share it. You can choose another source \
-                 meanwhile.",
+    if sources.trying.is_some() && torrent {
+        foot = foot.child(
+            words(
+                "This can take a minute or more when few people share it. You can choose another \
+                 source meanwhile.",
                 ink::muted(),
-            ));
-        }
-        if let Some(problem) = &sources.problem {
-            body.push(words(problem.clone(), ink::warning()).key("problem"));
-        }
-        let ready = sources.rights && sources.trying.is_none();
-        let label = match (sources.trying, torrent) {
-            (None, _) => "Play",
-            (Some(_), true) => "Finding people sharing it…",
-            (Some(_), false) => "Opening it…",
-        };
-        let play = pill(label, ready, |ui: &mut Ui| ui.play_source())
-            .key("play-source")
-            .opacity(if ready { 1.0 } else { 0.6 });
-        body.push(row().child(play));
+            )
+            .key("patience"),
+        );
     }
-    sheet(
-        "sources-sheet",
-        &sources.watch.title,
-        (width, height),
-        close,
-        body,
+    if let Some(problem) = &sources.problem {
+        foot = foot.child(words(problem.clone(), ink::warning()).key("problem"));
+    }
+    let ready = chosen.is_some() && sources.rights && sources.trying.is_none();
+    let label = match (chosen, sources.trying, torrent) {
+        (None, ..) => "Choose a source to play",
+        (_, None, _) => "Play",
+        (_, Some(_), true) => "Finding people sharing it…",
+        (_, Some(_), false) => "Opening it…",
+    };
+    foot.child(
+        pill(label, true, |ui: &mut Ui| ui.play_source())
+            .key("play-source")
+            .h(52.0)
+            .opacity(if ready { 1.0 } else { 0.45 }),
     )
 }
 
 fn source_group(sources: &Sources, addon_at: usize, addon: &SourceAddon) -> El {
-    let quiet = |line: String| words(line, ink::muted()).font(style(13.0, 400.0));
-    let group = col().key(format!("addon-{addon_at}")).gap(4.0).child(
+    let quiet = |line: String| words(line, ink::muted()).font(style(14.0, 400.0));
+    let group = col().key(format!("addon-{addon_at}")).gap(8.0).child(
         text(addon.name.clone())
-            .font(style(13.0, 500.0))
-            .color(ink::faint())
-            .pb(4.0),
+            .key("addon-name")
+            .font(style(14.0, 700.0))
+            .color(ink::muted())
+            .dir_by_paragraph()
+            .truncate(),
     );
     let Streams {
         streams,
         unplayable,
     } = match &addon.answer {
-        None => return group.child(quiet(format!("Asking {}…", addon.name))),
-        Some(Err(problem)) => return group.child(quiet(problem.clone())),
+        None => return group.child(quiet("Looking…".into()).key("asking")),
+        Some(Err(problem)) => return group.child(quiet(problem.clone()).key("failed")),
         Some(Ok(answer)) => answer,
     };
-    let mut group = group.children(streams.iter().enumerate().map(|(i, stream)| {
-        let at = (addon_at, i);
-        let on = sources.chosen == Some(at);
-        let playing = sources
-            .playing
-            .as_ref()
-            .is_some_and(|source| is_playing(&stream.from, source));
-        let what = match stream.from {
-            StreamSource::Torrent { .. } => "Torrent",
-            StreamSource::Url(_) => "Direct",
-        };
-        let line = row()
-            .key(format!("source-{addon_at}-{i}"))
-            .role("radio")
-            .label(stream.name.clone())
-            .px(12.0)
-            .py(10.0)
-            .gap(12.0)
-            .items_start()
-            .radius(12.0);
-        let line = slot(line, on.then(|| chosen("source", 12.0, ink::raised())))
-            .child(
-                el().size(16.0, 16.0)
-                    .mt(2.0)
-                    .center()
-                    .radius(8.0)
-                    .border(1.5, if on { ink::text() } else { ink::faint() })
-                    .children(on.then(|| el().size(8.0, 8.0).radius(4.0).fill(ink::text()))),
-            )
-            .child(
-                col()
-                    .grow(1.0)
-                    .shrink()
-                    .min_w(0.0)
-                    .gap(2.0)
-                    .child(words(stream.name.clone(), ink::text()).font(style(14.0, 500.0)))
-                    .children(stream.description.clone().map(quiet)),
-            )
-            .child(if playing {
-                tag("Playing")
-            } else {
-                text(what).font(style(13.0, 400.0)).color(ink::faint())
-            });
-        if playing {
-            return line;
-        }
-        line.hover_fill(ink::raised())
-            .on_press(move |ui: &mut Ui| ui.choose_source(at))
-    }));
+    let mut group = group.children(
+        streams
+            .iter()
+            .enumerate()
+            .map(|(i, stream)| source_ticket(sources, (addon_at, i), stream)),
+    );
     if streams.is_empty() && *unplayable == 0 {
         group = group.child(quiet("Nothing for this one.".into()));
     }
@@ -1322,134 +1365,230 @@ fn source_group(sources: &Sources, addon_at: usize, addon: &SourceAddon) -> El {
     group
 }
 
-fn addons_sheet(browse: &Browse, width: f32, height: f32) -> El {
+/// A source, as a ticket with how sharp it is on its stub. The chosen one is pink.
+fn source_ticket(sources: &Sources, at: (usize, usize), stream: &Stream) -> El {
+    const STUB: f32 = 92.0;
+    let on = sources.chosen == Some(at);
+    let playing = sources
+        .playing
+        .as_ref()
+        .is_some_and(|source| is_playing(&stream.from, source));
+    let what = match stream.from {
+        StreamSource::Torrent { .. } => "Torrent",
+        StreamSource::Url(_) => "Direct",
+    };
+    let about = stream.description.as_deref().unwrap_or_default();
+    let sharp = sharpness(&stream.name).or_else(|| sharpness(about));
+    let (strong, soft, dashes) = if on {
+        (ink::page(), ink::deep(), Color::srgb(0xe79a94))
+    } else {
+        (ink::text(), ink::muted(), ink::raised_hover())
+    };
+    // Addons break names over lines to fit a narrow list.
+    let name = stream.name.lines().map(str::trim).collect::<Vec<_>>();
+    let line = row()
+        .key(format!("source-{}-{}", at.0, at.1))
+        .role("radio")
+        .label(name.join(" "))
+        .min_h(64.0)
+        .radius(ROUND)
+        .fill(ink::waiting());
+    let stub = match sharp {
+        Some(sharp) => loud(sharp, 27.0).color(strong),
+        None => draw(icon::PLAY, 22.0, true, strong),
+    };
+    let line = slot(line, on.then(|| chosen("source", ROUND, ink::pink())))
+        .child(el().key("stub").w(STUB).center().child(stub))
+        .child(tear(dashes).pin(Some(STUB), Some(9.0), None, Some(9.0)))
+        .child(
+            col()
+                .key("about")
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .pl(20.0)
+                .pr(16.0)
+                .py(14.0)
+                .gap(3.0)
+                .child(
+                    row()
+                        .gap(12.0)
+                        .items_start()
+                        .child(
+                            words(name.join(" "), strong)
+                                .font(style(15.0, 700.0))
+                                .grow(1.0)
+                                .shrink()
+                                .min_w(0.0),
+                        )
+                        .child(
+                            text(if playing { "Playing now" } else { what })
+                                .font(style(13.0, 600.0).lh(21.0))
+                                .color(soft),
+                        ),
+                )
+                .children(stream.description.clone().map(|about| {
+                    words(about, soft)
+                        .font(style(13.5, 400.0).lh(20.0))
+                        .wrap_anywhere()
+                })),
+        );
+    if playing {
+        return line.hover_fill(ink::waiting());
+    }
+    line.on_press(move |ui: &mut Ui| ui.choose_source(at))
+}
+
+// ---- addons ----
+
+/// A page over everything: its name in large letters, and the way out in the corner.
+pub fn whole_page(
+    key: &'static str,
+    label: &'static str,
+    (width, height): (f32, f32),
+    close: fn(&mut Ui),
+    content: El,
+) -> El {
+    steps_back(el().key(key))
+        .absolute(0.0, 0.0)
+        .size(width, height)
+        .fill(ink::page())
+        .label(label)
+        .child(
+            col()
+                .key(format!("{key}-scroll"))
+                .size(width, height)
+                .items_center()
+                .scroll(ScrollSpec::default())
+                .child(content.key(format!("{key}-content")).pt(26.0).pb(PAD)),
+        )
+        .child(icon_close(close).size(44.0, 44.0))
+        .transition(rises(48.0))
+        .modal(false, close)
+}
+
+/// The addons: one to add by its link, what they are, and the ones there are.
+fn addons_page(browse: &Browse, width: f32, height: f32) -> El {
     let close = |ui: &mut Ui| ui.browse.managing = None;
     let Some(managing) = &browse.managing else {
         return el();
     };
+    let whole = (width - 2.0 * PAD).min(1080.0);
+    let two = width >= 900.0;
+    let left = if two { 372.0 } else { whole };
+    let right = if two { whole - left - 8.0 } else { whole };
+    let about = block("addons-about").child(words(
+        "Addons supply the lists, search and movie details you browse, and some supply video. Each \
+         one's server sees your IP address and what you look up there. Only add ones you trust, and \
+         only watch what you have the rights to.",
+        ink::muted(),
+    ));
+    let beside = col()
+        .key("addons-left")
+        .w(left)
+        .gap(8.0)
+        .child(new_addon(managing, left))
+        // In a small window the addons come before the small print.
+        .children(two.then(|| about.clone()));
+    let list = col()
+        .key("addon-list")
+        .w(right)
+        .gap(8.0)
+        .children(match &managing.addons {
+            Some(addons) => addons
+                .iter()
+                .map(|addon| addon_block(browse, addon))
+                .collect(),
+            None => vec![words("Loading…", ink::muted()).enter_delay(0.4)],
+        });
+    let parts = if two { row().items_start() } else { col() };
+    let content = col()
+        .w(whole)
+        .gap(18.0)
+        .child(loud("Addons", 56.0).pr(60.0))
+        .child(
+            parts
+                .key("addons-parts")
+                .gap(8.0)
+                .child(beside)
+                .child(list)
+                .children((!two).then_some(about)),
+        );
+    whole_page("addons-page", "Addons", (width, height), close, content)
+}
+
+/// The pink block that takes an addon's link.
+fn new_addon(managing: &Managing, wide: f32) -> El {
     let add = |ui: &mut Ui, _: &mut Tx| ui.browse.add_addon();
-    let ready = !managing.busy && !managing.link.text.trim().is_empty();
-    let label = if managing.busy && !managing.link.text.trim().is_empty() {
+    let typed = !managing.link.text.trim().is_empty();
+    let ready = !managing.busy && typed;
+    let label = if managing.busy && typed {
         "Checking…"
     } else {
         "Add"
     };
-    let link = text_field(
-        "Add one by its link",
-        rune::text_input(&managing.link, style(14.0, 400.0))
-            .single_line()
-            .color(ink::text())
-            .placeholder("https://…/manifest.json", ink::faint())
-            .on_edit_opt(|ui: &mut Ui| {
-                ui.browse
-                    .managing
-                    .as_mut()
-                    .map(|managing| &mut managing.link)
-            })
-            .key("addon-link")
-            .label("Add one by its link")
-            .on_submit(add),
-        Some(
-            pill(label, ready, add)
-                .key("add-addon")
-                .opacity(if ready { 1.0 } else { 0.5 }),
-        ),
-    );
-    let mut body = vec![
-        words(
-            "Addons supply the lists, search and movie details you browse, and some supply video. Each \
-             one's server sees your IP address and what you look up there. Only add ones you trust, and \
-             only watch what you have the rights to.",
-            ink::muted(),
-        ),
-        link,
-        words(
-            "For AIOMetadata, finish its setup page first, then paste the link it gives you.",
-            ink::faint(),
+    let link = rune::text_input(&managing.link, style(15.0, 600.0))
+        .single_line()
+        .color(ink::page())
+        .placeholder("https://…/manifest.json", Color::srgb(0x8c6361))
+        .on_edit_opt(|ui: &mut Ui| {
+            ui.browse
+                .managing
+                .as_mut()
+                .map(|managing| &mut managing.link)
+        })
+        .key("addon-link")
+        .label("The addon's link")
+        .on_submit(add);
+    let title = "Add one by its link";
+    block("new-addon")
+        .fill(ink::pink())
+        .child(loud(title, loud_size(title, wide - 48.0, 1.0, 34.0)).color(ink::page()))
+        .child(
+            row().gap(8.0).child(boxed(link, 50.0)).child(
+                button(label, Paint::Red, add)
+                    .key("add-addon")
+                    .h(50.0)
+                    .opacity(if ready { 1.0 } else { 0.5 }),
+            ),
         )
-        .font(style(12.0, 400.0)),
-    ];
-    if let Some(problem) = &managing.problem {
-        body.push(words(problem.clone(), ink::warning()).key("problem"));
-    }
-    if let Some(addons) = &managing.addons {
-        body.push(
-            col()
-                .key("addon-list")
-                .pt(8.0)
-                .gap(18.0)
-                .children(addons.iter().map(|addon| addon_row(browse, addon))),
-        );
-    }
-    sheet("addons-sheet", "Addons", (width, height), close, body)
+        .children(managing.problem.as_ref().map(|problem| {
+            words(problem.clone(), ink::deep())
+                .font(style(14.5, 600.0))
+                .key("problem")
+        }))
+        .child(
+            words(
+                "For AIOMetadata, finish its setup page first, then paste the link it gives you.",
+                ink::deep(),
+            )
+            .key("hint"),
+        )
 }
 
-fn addon_row(browse: &Browse, addon: &AddonInfo) -> El {
+fn addon_block(browse: &Browse, addon: &AddonInfo) -> El {
+    let strength = if addon.enabled { 1.0 } else { 0.5 };
     let initial = || {
         let first: String = addon.name.chars().take(1).collect();
-        el().w_full()
-            .h_full()
-            .center()
-            .child(text(first).font(style(14.0, 600.0)).color(ink::muted()))
+        el().w_full().h_full().center().child(loud(&first, 26.0))
     };
-    let small = |line: &str, color: Color| words(line, color).font(style(13.0, 400.0)).pt(4.0);
-    let about = col()
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .child(
-            text(addon.name.clone())
-                .font(style(14.0, 500.0))
-                .color(ink::text()),
-        )
-        .child(
-            text(if addon.built_in {
-                "Comes with BackRow".into()
-            } else {
-                addon.host.clone()
-            })
-            .font(style(12.0, 400.0))
-            .color(ink::faint())
-            .truncate(),
-        )
-        .children(
-            (!addon.description.is_empty())
-                .then(|| small(&addon.description, ink::muted()).max_lines(3)),
-        )
-        .children(
-            addon
-                .problem
-                .as_ref()
-                .map(|problem| small(problem, ink::warning())),
-        )
-        .children(
-            addon
-                .has_streams
-                .then(|| small("Supplies video sources.", ink::muted())),
-        );
-    let remove = (!addon.built_in).then(|| {
-        let id = addon.id.clone();
-        text("Remove")
-            .key("remove")
-            .font(style(13.0, 500.0))
-            .color(ink::muted())
-            .radius(12.0)
-            .hover_fill(ink::raised())
-            .px(10.0)
-            .py(3.0)
-            .label(format!("Remove {}", addon.name))
-            .on_press(move |ui: &mut Ui| ui.browse.remove_addon(id.clone()))
-    });
+    let host = if addon.built_in {
+        "Comes with BackRow".into()
+    } else {
+        addon.host.clone()
+    };
     let (id, on) = (addon.id.clone(), addon.enabled);
-    row()
-        .key(format!("addon-{}", addon.id))
-        .gap(12.0)
-        .items_start()
+    let head = row()
+        .key("addon-head")
+        .gap(16.0)
+        .center_y()
         .child(
-            el().size(40.0, 40.0)
-                .radius(10.0)
-                .clip_rounded(10.0)
+            el().key("logo")
+                .size(52.0, 52.0)
+                .radius(ROUND)
+                .clip_rounded(ROUND)
                 .fill(ink::raised())
+                .opacity(strength)
                 .child(picture(
                     browse,
                     addon.logo.as_deref(),
@@ -1457,15 +1596,73 @@ fn addon_row(browse: &Browse, addon: &AddonInfo) -> El {
                     initial,
                 )),
         )
-        .child(about)
-        .children(remove)
+        .child(
+            col()
+                .key("addon-name")
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .opacity(strength)
+                .child(
+                    text(addon.name.clone())
+                        .font(style(17.0, 700.0))
+                        .color(ink::text())
+                        .truncate(),
+                )
+                // One that never answered only has its address for a name.
+                .children((host != addon.name).then(|| {
+                    text(host)
+                        .font(style(13.5, 400.0))
+                        .color(ink::faint())
+                        .truncate()
+                })),
+        )
         .child(switch(
             &format!("Use {}", addon.name),
             on,
             move |ui: &mut Ui| {
                 ui.browse.set_addon(id.clone(), !on);
             },
-        ))
+        ));
+    let remove = (!addon.built_in).then(|| {
+        let id = addon.id.clone();
+        quiet("Remove", move |ui: &mut Ui| {
+            ui.browse.remove_addon(id.clone());
+        })
+        .label(format!("Remove {}", addon.name))
+        .mr(-10.0)
+    });
+    let foot = (addon.has_streams || remove.is_some()).then(|| {
+        row()
+            .key("addon-foot")
+            .min_h(30.0)
+            .center_y()
+            .children(addon.has_streams.then(|| tag("Supplies video")))
+            .child(el().grow(1.0))
+            .children(remove)
+    });
+    col()
+        .key(format!("addon-{}", addon.id))
+        .px(20.0)
+        .pt(20.0)
+        .pb(if foot.is_some() { 12.0 } else { 20.0 })
+        .gap(10.0)
+        .radius(ROUND)
+        .fill(ink::waiting())
+        .child(head)
+        .children((!addon.description.is_empty()).then(|| {
+            words(addon.description.clone(), ink::muted())
+                .key("description")
+                .max_lines(3)
+                .opacity(strength)
+        }))
+        .children(
+            addon
+                .problem
+                .as_ref()
+                .map(|problem| words(problem.clone(), ink::warning()).key("problem")),
+        )
+        .children(foot)
 }
 
 pub fn line_across() -> El {

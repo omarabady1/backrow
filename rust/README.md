@@ -21,7 +21,7 @@ party on one PC.
 - **Shows:** the list button in the player has every season and episode of the show. The arrows
   beside it change the source, and carry on from the same spot. Both are for the host.
 - **With friends:** every movie gets a room of its own, with an 8-digit invite code at the top; a click
-  copies it. The faces beside it open the list of who's here, which also has the link, for friends on
+  copies it. The seats beside it open the row of who's here, which also has the link, for friends on
   BackRow 0.2.0 or a room server that doesn't know codes yet. Join a party takes either, and lists the parties you were in: rejoin one, start a closed one again, or read its
   chat. The room is a normal one, so friends can be in this app or in BackRow 0.2.0. Host tools ends
   the party; the cross by a name removes them.
@@ -47,6 +47,7 @@ party on one PC.
 
 Keys: Space or K play and pause, ← → (J L) jump 10 seconds, for everyone. Just for you: ↑ ↓
 volume, M mute, F full screen, C subtitles, [ and ] subtitle timing, T chat, Escape to leave it.
+Full screen closes the chat and the row of people, and leaving it brings them back.
 
 The line above the buttons says how the movie is decoded and shown. On Windows it should say
 "shown by graphics card". For a torrent, it says how much is here, how fast it's coming and from how

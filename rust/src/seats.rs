@@ -21,8 +21,25 @@ const HEADS: [&str; 5] = [
     "M100 8a31 33 0 0 1 31 33q0 22-13 39h-36q-13-17-13-39a31 33 0 0 1 31-33z\
      M120 14q34-10 42 24q4 24-10 44q-2-26-24-38z",
 ];
-/// Always the same head for the same person.
-pub fn head_of(id: &str) -> usize {
+
+/// How tall a seat is, for its width.
+pub const SEAT_TALL: f32 = 0.84;
+
+/// The head of everyone in a row, in order. It's always the same one for the same person, unless
+/// someone before them has it.
+pub fn heads<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<usize> {
+    let mut heads: Vec<usize> = Vec::new();
+    for id in ids {
+        let first = head_of(id) % HEADS.len();
+        let free = (0..HEADS.len())
+            .map(|i| (first + i) % HEADS.len())
+            .find(|head| !heads.contains(head));
+        heads.push(free.unwrap_or(first));
+    }
+    heads
+}
+
+fn head_of(id: &str) -> usize {
     id.bytes()
         .fold(7u32, |hash, b| hash.wrapping_mul(31).wrapping_add(b.into())) as usize
 }
@@ -47,5 +64,19 @@ pub fn seat(head: Option<usize>, pink: bool, width: f32) -> El {
              M162 168v-18q0-14 14-14h6q14 0 14 14v18z",
             arms,
         );
-    canvas(shape).size(width, width * 0.84).a11y_hidden()
+    canvas(shape).size(width, width * SEAT_TALL).a11y_hidden()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn people_in_a_row_look_different_while_there_are_enough_heads() {
+        let ids: Vec<String> = (0..7).map(|i| format!("someone-{i}")).collect();
+        let row = heads(ids.iter().map(String::as_str));
+        let first: std::collections::HashSet<_> = row[..HEADS.len()].iter().collect();
+        assert_eq!((row.len(), first.len()), (7, HEADS.len()));
+        assert_eq!(row[0], heads([ids[0].as_str()].into_iter())[0]);
+    }
 }

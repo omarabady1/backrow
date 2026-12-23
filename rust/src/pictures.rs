@@ -16,6 +16,9 @@ const MAX_DECODED_BYTES: usize = 120 * 1024 * 1024;
 /// A picture that didn't come is asked for again after this.
 const TRY_AGAIN: Duration = Duration::from_secs(60);
 
+/// A picture is new for this long after it came: longer than its fade.
+const FADES: Duration = Duration::from_secs(1);
+
 /// The size a kind of picture is drawn at, in points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Size {
@@ -50,14 +53,19 @@ pub type Arrived = (Want, Option<Vec<u8>>);
 
 pub enum Picture {
     OnItsWay,
-    Here(Pixels),
+    Here {
+        pixels: Pixels,
+        /// It was waited for, and came just now.
+        is_new: bool,
+    },
     /// Show the name instead.
     None,
 }
 
 enum Kept {
     Asked,
-    Image(Image),
+    /// With when it was first ready to show, once it is.
+    Image(Image, Option<Instant>),
     Failed(Instant),
 }
 
@@ -123,12 +131,12 @@ impl Pictures {
         }
     }
 
-    /// The picture at an address, or None in its place while it's on its way.
     /// Whether pictures became ready to show since this was last asked.
     pub fn any_new(&self) -> bool {
         self.decoded.swap(false, Ordering::AcqRel)
     }
 
+    /// The picture at an address, asked for if it isn't here.
     pub fn get(&self, address: &str, size: Size) -> Picture {
         let now = self.drawn.get() + 1;
         self.drawn.set(now);
@@ -138,10 +146,13 @@ impl Pictures {
             *drawn = now;
             match what {
                 Kept::Asked => return Picture::OnItsWay,
-                Kept::Image(image) if image.error().is_some() => return Picture::None,
-                Kept::Image(image) => {
+                Kept::Image(image, _) if image.error().is_some() => return Picture::None,
+                Kept::Image(image, ready) => {
                     return match image.size() {
-                        Some([_, height]) if height > 0 => Picture::Here(image.pixels().clone()),
+                        Some([_, height]) if height > 0 => Picture::Here {
+                            pixels: image.pixels().clone(),
+                            is_new: ready.get_or_insert_with(Instant::now).elapsed() < FADES,
+                        },
                         _ => Picture::OnItsWay,
                     };
                 }
@@ -166,7 +177,7 @@ impl Pictures {
         let what = match bytes {
             Some(bytes) => {
                 let (points, fit) = (want.1.points(), want.1.fit());
-                Kept::Image(self.cache.load_resized(bytes, points, scale, fit))
+                Kept::Image(self.cache.load_resized(bytes, points, scale, fit), None)
             }
             None => Kept::Failed(Instant::now()),
         };
@@ -178,7 +189,7 @@ impl Pictures {
 /// Lets go of the pictures not drawn for longest.
 fn make_room(kept: &mut HashMap<Want, (Kept, u64)>) {
     let bytes = |what: &Kept| match what {
-        Kept::Image(image) => image.decoded_bytes(),
+        Kept::Image(image, _) => image.decoded_bytes(),
         _ => 0,
     };
     let mut total: usize = kept.values().map(|(what, _)| bytes(what)).sum();
@@ -187,7 +198,7 @@ fn make_room(kept: &mut HashMap<Want, (Kept, u64)>) {
     }
     let mut oldest: Vec<_> = kept
         .iter()
-        .filter(|(_, (what, _))| matches!(what, Kept::Image(_)))
+        .filter(|(_, (what, _))| matches!(what, Kept::Image(..)))
         .map(|(want, (what, drawn))| (*drawn, want.clone(), bytes(what)))
         .collect();
     oldest.sort_unstable_by_key(|(drawn, ..)| *drawn);

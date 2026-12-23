@@ -3,8 +3,8 @@
 use crate::ui::Ui;
 use rune::tok::TextStyle;
 use rune::{
-    Color, Cursor, Direction, Drag, El, Family, LineCap, Phase, Shape, TextEdit, Transition,
-    canvas, col, el, row, text, text_input,
+    Color, Cursor, Direction, Drag, El, Family, LineCap, Phase, PointerButton, Shape, TextEdit,
+    Transition, canvas, col, el, row, text, text_input,
 };
 
 /// BackRow's colours, the website's at night: one dark wine ground, red to press and for playback,
@@ -395,6 +395,77 @@ pub fn notice(title: &str, body: &str, action: Option<El>) -> El {
         .children(action.map(|a| el().pt(8.0).child(a)))
 }
 
+/// A flat dark block, as the website's pages are laid out in.
+pub fn block(key: &'static str) -> El {
+    col()
+        .key(key)
+        .padding(24.0)
+        .gap(14.0)
+        .radius(ROUND)
+        .fill(ink::waiting())
+}
+
+/// A white box with an ink edge, for a field on pink.
+pub fn boxed(edit: El, tall: f32) -> El {
+    row()
+        .h(tall)
+        .grow(1.0)
+        .min_w(0.0)
+        .center_y()
+        .radius(ROUND)
+        .border(3.0, ink::page())
+        .fill(Color::srgb(0xffffff))
+        .child(edit.px(16.0).py(8.0).grow(1.0))
+}
+
+/// The dashes along which a ticket tears, down its left side.
+pub fn tear(color: Color) -> El {
+    col()
+        .key("tear")
+        .w(3.0)
+        .gap(5.0)
+        .clip_y()
+        .a11y_hidden()
+        .children((0..90).map(|i| el().key(format!("dash-{i}")).size(3.0, 7.0).fill(color)))
+}
+
+/// Comes up from this far below as it fades in, and leaves the same way.
+pub fn rises(far: f32) -> Transition {
+    Transition::offset(0.0, far).combined(Transition::opacity())
+}
+
+/// Lets the mouse's back button step back from here. Whatever covers the window needs its own,
+/// because what's under it doesn't hear the mouse.
+pub fn steps_back(el: El) -> El {
+    el.on_button(|ui: &mut Ui, button, _| button == PointerButton::Back && ui.step_back())
+}
+
+/// A panel over the window, which is dimmed behind it. `outside`: a press beside it closes it too.
+/// The panel says where it is, or it's in the middle.
+pub fn over(
+    key: String,
+    (width, height): (f32, f32),
+    outside: bool,
+    close: impl Fn(&mut Ui) + Clone + 'static,
+    panel: El,
+) -> El {
+    let press = close.clone();
+    steps_back(el().key(key))
+        .absolute(0.0, 0.0)
+        .size(width, height)
+        .fill(ink::dimmed())
+        .center()
+        .clip_x()
+        .on_background_press(move |ui: &mut Ui| {
+            if outside {
+                press(ui);
+            }
+        })
+        .modal(false, close)
+        .child(panel.on_background_press(|_: &mut Ui| ()))
+        .transition(Transition::opacity())
+}
+
 /// A line with a knob. `set` gets how far along it was dragged, from 0 to 1.
 pub fn slider(
     key: &'static str,
@@ -491,6 +562,7 @@ pub fn check_box<M>(label: &'static str, on: bool, press: impl rune::IntoPressHa
                 .center()
                 .radius(6.0)
                 .fill(if on { ink::accent() } else { ink::raised() })
+                .border(1.5, if on { ink::accent() } else { ink::faint() })
                 .children(on.then(|| draw(icon::CHECK, 14.0, false, ink::text()))),
         )
         .child(text(label).font(style(14.0, 400.0)).color(ink::text()))

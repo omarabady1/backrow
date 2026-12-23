@@ -172,18 +172,6 @@ fn on_ticket(
         .on_edit(lens)
 }
 
-fn boxed(edit: El, tall: f32) -> El {
-    row()
-        .h(tall)
-        .grow(1.0)
-        .min_w(0.0)
-        .center_y()
-        .radius(ROUND)
-        .border(3.0, ink::page())
-        .fill(Color::srgb(0xffffff))
-        .child(edit.px(16.0).py(8.0).grow(1.0))
-}
-
 fn your_parties(ui: &Ui) -> El {
     let shown = if ui.all_parties {
         ui.parties.len()

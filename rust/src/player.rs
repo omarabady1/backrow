@@ -606,7 +606,11 @@ pub fn done_by(ui: &Ui, lately: bool, width: f32) -> Option<El> {
     let room = ui.s.room.as_ref()?;
     let playback = room.playback.as_ref()?;
     let action = playback.last_action.as_ref()?;
-    let who = action.name.as_deref().unwrap_or("someone");
+    // Set apart, so that an Arabic name at the start doesn't turn the English line around.
+    let who = format!(
+        "\u{2068}{}\u{2069}",
+        action.name.as_deref().unwrap_or("someone")
+    );
     let at = format_time(action.position_sec);
     let asks = room.asks_everyone();
     let stays = asks || (action.kind == "pause" && playback.status == Status::Paused);

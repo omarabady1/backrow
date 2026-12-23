@@ -16,14 +16,15 @@ use crate::player_panels::{
 use crate::playing::{PlayingTitle, Watch};
 use crate::protocol::{TitleRef, spaced};
 use crate::settings_view::settings_page;
-use crate::subtitles::{self, Choice, OFFSET_STEP_SEC};
+use crate::subtitles::{self, Choice, Look, OFFSET_STEP_SEC};
 use crate::torrents::{TorrentFile, VIDEO_EXTENSIONS};
 use crate::video::Video;
 use crate::widgets::*;
 use rune::{
-    Color, Cursor, Cx, El, FileDialogOptions, Key, KeyEvent, PointerButton, PointerEvent,
-    ScrollSpec, TextEdit, Tx, Waker, col, el, row, text,
+    Color, Cursor, Cx, El, FileDialogOptions, Key, KeyEvent, PointerEvent, ScrollSpec, TextEdit,
+    Tx, Waker, col, el, row, text,
 };
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -36,6 +37,8 @@ const NOTICE_SHOWS: Duration = Duration::from_secs(8);
 const ENDED_SHOWS: Duration = Duration::from_secs(4);
 /// How long it says who paused or moved the movie.
 const DONE_SHOWS: Duration = Duration::from_secs(4);
+/// What the player says this soon after it was asked for something is the answer.
+const ANSWER_SHOWS: Duration = Duration::from_millis(500);
 /// "Copied" shows this long.
 const COPIED_SHOWS: Duration = Duration::from_secs(2);
 /// How long a line about subtitles or volume shows.
@@ -123,6 +126,15 @@ pub struct Ui {
     pub chat_open: bool,
     /// The list of who's in the room, above the chat.
     pub people_open: bool,
+    /// How the person wants subtitles to look, once they've said so here.
+    look: Option<Look>,
+    /// When the player was last asked for something.
+    asked: Cell<Option<Instant>>,
+    /// Whether the window fills the screen, as it was when it was last drawn.
+    fills_screen: Cell<bool>,
+    /// Whether the chat and the people were open before the window filled the screen. They close
+    /// for that, and come back after it.
+    before_full: Option<(bool, bool)>,
     /// The room that's opening is for friends, so it starts with the list and its invite.
     expects_friends: bool,
     pub tracks_open: bool,
@@ -204,6 +216,10 @@ impl Ui {
             rights: false,
             chat_open: false,
             people_open: false,
+            look: None,
+            asked: Cell::new(None),
+            fills_screen: Cell::new(false),
+            before_full: None,
             expects_friends: false,
             tracks_open: false,
             scrub: None,
@@ -221,6 +237,7 @@ impl Ui {
     }
 
     pub fn send(&self, command: Command) {
+        self.asked.set(Some(Instant::now()));
         if let Some(engine) = &self.engine {
             engine.send(command);
         }
@@ -238,6 +255,13 @@ impl Ui {
         let part = CONTROLS_TAKE / self.height.max(1.0);
         let part = if self.controls { part.min(0.3) } else { 0.0 };
         self.send(Command::LiftSubtitles(f64::from(part)));
+    }
+
+    /// Changes how subtitles look. It shows at once, also while the player is still at it.
+    pub fn set_look(&mut self, look: Look) {
+        self.look = Some(look);
+        self.s.subtitles.look = look;
+        self.send(Command::SubtitleLook(look));
     }
 
     pub fn window_height(&self) -> f32 {
@@ -482,6 +506,27 @@ impl Ui {
         }
     }
 
+    /// Closes the chat and the people when the window fills the screen, and puts them back as they
+    /// were after it. Whether that just happened.
+    fn follow_window(&mut self, tx: &mut Tx) -> bool {
+        match (self.fills_screen.get(), self.before_full) {
+            (true, None) => {
+                self.before_full = Some((self.chat_open, self.people_open));
+                tx.blur();
+                (self.chat_open, self.people_open) = (false, false);
+                true
+            }
+            (false, Some(before)) => {
+                self.before_full = None;
+                (self.chat_open, self.people_open) = before;
+                // The chat comes back without taking the keys.
+                tx.blur();
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Whether the list of people is on screen. A small window has room for it or the chat.
     pub fn shows_people(&self) -> bool {
         self.people_open && (!self.chat_open || fits_both(self.height))
@@ -640,7 +685,7 @@ impl Ui {
     }
 
     /// One step back: out of a sheet, a title, the search or the movie. Whether there was one.
-    fn step_back(&mut self) -> bool {
+    pub fn step_back(&mut self) -> bool {
         let at_start = self.at_start();
         let browse = &mut self.browse;
         if self.question.is_some() {
@@ -771,6 +816,9 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
         return news;
     };
     let before = std::mem::replace(&mut ui.s, engine.snapshot());
+    if let Some(look) = ui.look {
+        ui.s.subtitles.look = look;
+    }
     let on_screen = ui.movie_on_screen();
     if let Some(video) = &mut ui.video {
         video.attach(ui.s.swapchain);
@@ -828,7 +876,12 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
         // What shows for a moment fades, though it goes by itself.
         tx.animated();
     }
-    news || passed || ui.s.number != before.number
+    if lately(ui.asked.get(), ANSWER_SHOWS) && ui.scrub.is_none() {
+        // The player's answer to a press moves as the press itself does.
+        tx.animated();
+    }
+    let resized = ui.follow_window(tx);
+    news || passed || resized || ui.s.number != before.number
 }
 
 /// Whether there was anything new to show.
@@ -836,9 +889,10 @@ fn take_in_browsing(ui: &mut Ui, tx: &mut Tx) -> bool {
     ui.browse.scale = tx.scale();
     let has_details = |ui: &Ui| ui.browse.open.as_ref().is_some_and(|o| o.details.is_some());
     let had_details = has_details(ui);
-    let arrived = ui.browse.take_in();
-    if has_details(ui) != had_details {
-        // They ease in under the title's name.
+    let pictures = ui.browse.pictures_came();
+    let arrived = ui.browse.take_in() || pictures;
+    if pictures || has_details(ui) != had_details {
+        // Pictures fade in, and details ease in under the title's name.
         tx.animated();
     }
     let searched = ui.browse.found.0.clone();
@@ -917,10 +971,15 @@ fn follow_party(ui: &mut Ui, before: &Snapshot, tx: &mut Tx) {
         (ui.invited, ui.done) = (false, None);
         let expects = std::mem::take(&mut ui.expects_friends) && ui.s.room.is_some();
         (ui.chat_open, ui.people_open) = (false, expects);
+        ui.before_full = ui.before_full.map(|_| (false, expects));
     }
     let company = |s: &Snapshot| s.room.as_ref().is_some_and(|room| room.here() > 1);
     if company(&ui.s) && (is_new || !company(before)) {
-        (ui.chat_open, ui.people_open) = (true, true);
+        match &mut ui.before_full {
+            // Not over a movie that fills the screen.
+            Some(before) => *before = (true, true),
+            None => (ui.chat_open, ui.people_open) = (true, true),
+        }
     }
     let version = |s: &Snapshot| Some(s.room.as_ref()?.playback.as_ref()?.version);
     let (now, last) = (version(&ui.s), version(before));
@@ -1019,8 +1078,8 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
             for file in files {
                 ui.open_path(file.clone(), None);
             }
-        })
-        .on_button(|ui: &mut Ui, button, _| button == PointerButton::Back && ui.step_back());
+        });
+    let root = steps_back(root);
     if let Some(why) = &ui.broken {
         return root.fill(ink::page()).center().child(notice(
             "The player couldn't start",
@@ -1029,6 +1088,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         ));
     }
 
+    ui.fills_screen.set(cx.is_full_screen());
     let mut screen = el()
         .key("screen")
         .absolute(0.0, 0.0)
@@ -1065,12 +1125,15 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         }
     }
     if let Some(finding) = &ui.s.finding {
-        return root.child(over(finding_card(ui, finding, height), width, height));
+        let cancel = |ui: &mut Ui| ui.send(Command::CancelTorrent);
+        let card = finding_card(ui, finding, height);
+        return root.child(over("finding".into(), (width, height), false, cancel, card));
     }
-    let question = ui
-        .question
-        .as_ref()
-        .map(|question| over(question_card(ui, question), width, height));
+    let question = ui.question.as_ref().map(|question| {
+        let close = |ui: &mut Ui| ui.question = None;
+        let card = question_card(ui, question);
+        over("asking".into(), (width, height), true, close, card)
+    });
     if ui.at_start() {
         return root.children(question);
     }
@@ -1141,6 +1204,7 @@ fn toast(line: &str, width: f32) -> El {
 }
 
 fn size_changed(ui: &mut Ui, rect: [f32; 4], tx: &mut Tx) {
+    ui.follow_window(tx);
     if ui.height != rect[3] {
         ui.height = rect[3];
         ui.lift_subtitles();
@@ -1158,19 +1222,9 @@ fn size_changed(ui: &mut Ui, rect: [f32; 4], tx: &mut Tx) {
     }
 }
 
-/// A card in the middle, with what's under it dimmed.
-fn over(card: El, width: f32, height: f32) -> El {
-    el().key("over")
-        .absolute(0.0, 0.0)
-        .size(width, height)
-        .fill(ink::dimmed())
-        .center()
-        .child(card)
-}
-
 /// Opening a torrent: waiting for its file list, then picking a movie from it.
 fn finding_card(ui: &Ui, finding: &Finding, height: f32) -> El {
-    let title = |label: &str| loud(label, 30.0);
+    let title = |label: &str| loud(label, 34.0);
     let name = text(finding.name.clone())
         .key("torrent-name")
         .font(style(14.0, 400.0))
@@ -1187,7 +1241,7 @@ fn finding_card(ui: &Ui, finding: &Finding, height: f32) -> El {
         .gap(18.0)
         .radius(12.0)
         .fill(ink::page())
-        .modal(false, |ui: &mut Ui| ui.send(Command::CancelTorrent));
+        .transition(rises(48.0));
     let Some(videos) = &finding.videos else {
         return card
             .child(
@@ -1216,33 +1270,31 @@ fn finding_card(ui: &Ui, finding: &Finding, height: f32) -> El {
     let choice = |video: &TorrentFile| {
         let index = video.index;
         let on = picked == Some(index);
-        row()
+        let (strong, soft) = if on {
+            (ink::page(), ink::deep())
+        } else {
+            (ink::text(), ink::muted())
+        };
+        let line = row()
             .key(format!("video-{index}"))
-            .h(40.0)
-            .px(12.0)
-            .gap(10.0)
+            .role("radio")
+            .h(44.0)
+            .px(16.0)
+            .gap(12.0)
             .center_y()
-            .radius(10.0)
-            .hover_fill(ink::raised())
-            .child(el().size(7.0, 7.0).radius(3.5).fill(if on {
-                ink::accent()
-            } else {
-                ink::clear()
-            }))
+            .radius(ROUND)
+            .fill(ink::waiting());
+        slot(line, on.then(|| chosen("video", ROUND, ink::pink())))
             .child(
                 text(video.name.clone())
-                    .font(style(14.0, if on { 600.0 } else { 400.0 }))
-                    .color(if on { ink::text() } else { ink::muted() })
+                    .font(style(14.5, if on { 700.0 } else { 500.0 }))
+                    .color(strong)
                     .dir_by_paragraph()
                     .grow(1.0)
                     .min_w(0.0)
                     .truncate(),
             )
-            .child(
-                text(size(video.size))
-                    .font(style(13.0, 400.0))
-                    .color(ink::faint()),
-            )
+            .child(text(size(video.size)).font(style(13.0, 400.0)).color(soft))
             .on_press(move |ui: &mut Ui| ui.picked = Some(index))
     };
     let rights = check_box(
@@ -1251,7 +1303,7 @@ fn finding_card(ui: &Ui, finding: &Finding, height: f32) -> El {
         |ui: &mut Ui| ui.rights = !ui.rights,
     );
     let ready = ui.rights;
-    let play = pill("Play", ready, move |ui: &mut Ui| {
+    let play = pill("Play", true, move |ui: &mut Ui| {
         if let Some(index) = picked.filter(|_| ui.rights) {
             (ui.picked, ui.rights) = (None, false);
             let mut playing = ui.own_room();
@@ -1273,6 +1325,7 @@ fn finding_card(ui: &Ui, finding: &Finding, height: f32) -> El {
     .child(
         col()
             .key("videos")
+            .gap(4.0)
             .children(videos.iter().map(choice))
             .scroll(ScrollSpec::default())
             .max_h((height - 300.0).clamp(80.0, 360.0))

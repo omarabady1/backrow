@@ -4,7 +4,7 @@
 use crate::engine::{Command, RoomView};
 use crate::player::{UNDER_TOP, chat_part, heard, side_pad};
 use crate::protocol::{Member, Source, Status};
-use crate::seats::{head_of, seat};
+use crate::seats::{SEAT_TALL, heads, seat};
 use crate::ui::{Copied, Question, Ui};
 use crate::widgets::*;
 use rune::{Align, El, ScrollSpec, Transition, Tx, col, el, row, text};
@@ -13,13 +13,16 @@ use rune::{Align, El, ScrollSpec, Transition, Tx, col, el, row, text};
 pub const SIDE_WIDTH: f32 = 340.0;
 const AROUND: f32 = 18.0;
 const GAP: f32 = 14.0;
-/// This many sit in a row of the panel. Seats nobody took yet fill the first one.
+/// This many sit in a row of the panel.
 const IN_A_ROW: usize = 4;
 const BETWEEN: f32 = 8.0;
 const PLACE: f32 = (SIDE_WIDTH - 2.0 * AROUND - 3.0 * BETWEEN) / IN_A_ROW as f32;
 /// A seat with a name and how they're doing under it.
 const PLACE_TALL: f32 = 110.0;
 const HEAD: f32 = 34.0;
+/// With no more than this many, their seats are larger.
+const FEW: usize = 3;
+const LARGE_PLACE: f32 = 90.0;
 /// Less than this and the chat is no use.
 const LEAST_CHAT: f32 = 160.0;
 /// This many seats show at the top.
@@ -96,9 +99,15 @@ fn head(title: &str, beside: Option<El>, close: &'static str, press: fn(&mut Ui,
         .child(icon_button(icon::CLOSE, close, false, press))
 }
 
+/// Everyone in the room, each with the head they have here.
+fn everyone(room: &RoomView) -> impl Iterator<Item = (&Member, usize)> {
+    let heads = heads(room.members.iter().map(|m| m.id.as_str()));
+    room.members.iter().zip(heads)
+}
+
 /// The seats of who's here. Pressing them opens the list.
 pub fn faces(ui: &Ui, room: &RoomView) -> El {
-    let here: Vec<&Member> = room.members.iter().filter(|m| m.connected).collect();
+    let here: Vec<_> = everyone(room).filter(|(m, _)| m.connected).collect();
     let open = ui.shows_people() && ui.browse.panel.is_none();
     let count = format!("{} here", here.len());
     row()
@@ -116,7 +125,7 @@ pub fn faces(ui: &Ui, room: &RoomView) -> El {
         .children(
             here.iter()
                 .take(MOST_SEATS)
-                .map(|m| seat(Some(head_of(&m.id)), false, 28.0).key(format!("face-{}", m.id))),
+                .map(|(m, head)| seat(Some(*head), false, 28.0).key(format!("face-{}", m.id))),
         )
         .child(
             text(count)
@@ -137,9 +146,14 @@ fn people_part(ui: &Ui, room: &RoomView, most: f32) -> El {
     )
     .key("copy-link")
     .help("For friends on BackRow 0.2.0, which only knows links");
-    let empty = IN_A_ROW.saturating_sub(room.members.len());
+    let large_tall = PLACE_TALL + (LARGE_PLACE - PLACE) * SEAT_TALL;
+    let place = if room.members.len() <= FEW && large_tall <= most {
+        (LARGE_PLACE, large_tall)
+    } else {
+        (PLACE, PLACE_TALL)
+    };
     let rows = room.members.len().div_ceil(IN_A_ROW).max(1) as f32;
-    let tall = rows * (PLACE_TALL + BETWEEN) - BETWEEN;
+    let tall = rows * (place.1 + BETWEEN) - BETWEEN;
     // With more people than fit, half a row shows that there's more.
     let shown = if tall > most {
         most.clamp(PLACE_TALL, PLACE_TALL * 1.5 + BETWEEN)
@@ -171,14 +185,7 @@ fn people_part(ui: &Ui, room: &RoomView, most: f32) -> El {
                     row()
                         .flex_wrap()
                         .gaps(BETWEEN, BETWEEN)
-                        .children(room.members.iter().map(|m| person(room, m)))
-                        .children((0..empty).map(|i| {
-                            el().key(format!("empty-{i}"))
-                                .size(PLACE, PLACE_TALL)
-                                .opacity(0.3)
-                                .child(seat(None, false, PLACE))
-                                .a11y_hidden()
-                        })),
+                        .children(everyone(room).map(|(m, head)| person(room, m, head, place))),
                 )
                 .scroll(ScrollSpec::default()),
         )
@@ -265,7 +272,8 @@ fn about(room: &RoomView, member: &Member, state: &str) -> String {
     parts.join(" · ")
 }
 
-fn person(room: &RoomView, member: &Member) -> El {
+/// `place`: how wide and tall there's room for.
+fn person(room: &RoomView, member: &Member, head: usize, (wide, tall): (f32, f32)) -> El {
     let (state, holds_up) = member_state(room, member);
     let about = about(room, member, &state);
     let me = member.id == room.member_id;
@@ -286,19 +294,19 @@ fn person(room: &RoomView, member: &Member) -> El {
             .on_press(move |ui: &mut Ui| ui.ask(question.clone()))
     });
     // Whoever is cut off leaves an empty seat.
-    let head = member.connected.then(|| head_of(&member.id));
+    let head = member.connected.then_some(head);
     col()
         .key(format!("p-{}", member.id))
-        .size(PLACE, PLACE_TALL)
+        .size(wide, tall)
         .items_center()
         .opacity(if member.connected { 1.0 } else { 0.6 })
         .help(about)
-        .child(seat(head, holds_up, PLACE))
+        .child(seat(head, holds_up, wide))
         .child(
             text(if me { "You" } else { &member.name }.to_string())
                 .key("name")
                 .pt(4.0)
-                .max_w(PLACE)
+                .max_w(wide)
                 .font(style(13.5, 700.0).lh(18.0))
                 .color(ink::text())
                 .dir_by_paragraph()
@@ -307,7 +315,7 @@ fn person(room: &RoomView, member: &Member) -> El {
         .child(
             text(state)
                 .key("state")
-                .max_w(PLACE)
+                .max_w(wide)
                 .font(style(12.0, 400.0).lh(14.0))
                 .color(if holds_up {
                     ink::warning()
@@ -329,15 +337,15 @@ pub fn who_is_ready(room: &RoomView) -> El {
     let ready = |m: &Member| m.connected && m.ready == Some(true);
     let count = room.members.iter().filter(|m| ready(m)).count();
     let gone: Vec<&Member> = room.members.iter().filter(|m| !m.connected).collect();
-    let places = room.members.iter().map(|m| {
+    let places = everyone(room).map(|(m, head)| {
         let is_ready = ready(m);
-        let head = m.connected.then(|| head_of(&m.id));
+        let head = m.connected.then_some(head);
         col()
             .key(format!("ready-{}", m.id))
             .w(READY_SEAT + 12.0)
             .items_center()
             .child(
-                el().size(READY_SEAT, READY_SEAT * 0.84)
+                el().size(READY_SEAT, READY_SEAT * SEAT_TALL)
                     .child(
                         seat(head, false, READY_SEAT)
                             .key("ready-seat")

@@ -215,7 +215,12 @@ impl Browse {
         for update in updates {
             update(self);
         }
-        any | self.pictures.as_ref().is_some_and(Pictures::any_new)
+        any
+    }
+
+    /// Whether pictures came since the last time this was asked.
+    pub fn pictures_came(&self) -> bool {
+        self.pictures.as_ref().is_some_and(Pictures::any_new)
     }
 
     // ---- the lists ----
@@ -634,6 +639,15 @@ impl Browse {
     }
 
     pub fn set_addon(&mut self, id: String, enabled: bool) {
+        // Shown at once. The list that comes back says how it went.
+        let managing = self.managing.as_mut().filter(|managing| !managing.busy);
+        let shown = managing.and_then(|managing| {
+            let addons = managing.addons.as_mut()?;
+            addons.iter_mut().find(|addon| addon.id == id)
+        });
+        if let Some(addon) = shown {
+            addon.enabled = enabled;
+        }
         self.change_addons(move |addons| addons.set_enabled(&id, enabled), |_| ());
     }
 }

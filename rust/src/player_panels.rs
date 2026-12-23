@@ -242,6 +242,7 @@ fn small_card(title: &str, beside: Option<String>) -> El {
         .gap(12.0)
         .radius(ROUND)
         .fill(ink::page())
+        .transition(rises(24.0))
         .on_background_press(|_: &mut Ui| ())
         .child(
             row()
@@ -652,8 +653,8 @@ pub fn question_card(ui: &Ui, question: &Question) -> El {
         .gap(16.0)
         .radius(12.0)
         .fill(ink::page())
-        .child(loud(&title, 28.0))
-        .child(words(what, ink::muted()))
+        .child(loud(&title, loud_size(&title, 352.0, 2.0, 36.0)))
+        .child(words(what, ink::muted()).font(style(15.0, 400.0)))
         .child(
             row()
                 .gap(8.0)
@@ -668,7 +669,7 @@ pub fn question_card(ui: &Ui, question: &Question) -> El {
                     |ui: &mut Ui| ui.question = None,
                 )),
         )
-        .modal(true, |ui: &mut Ui| ui.question = None)
+        .transition(rises(48.0))
 }
 
 /// A movie that now waits for an answer, after leaving its party.
