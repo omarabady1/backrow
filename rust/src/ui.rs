@@ -308,7 +308,11 @@ impl Ui {
     /// Closes what the player's buttons opened, by a press beside it.
     fn close_menus(&mut self) {
         (self.tracks_open, self.download_open) = (false, false);
-        // The second of two presses in a row lands on the movie.
+        self.pass_over_press();
+    }
+
+    /// Whatever covered the movie is closing: a second press in a row isn't meant for the movie.
+    fn pass_over_press(&mut self) {
         (self.pressed, self.to_toggle) = (Some(Instant::now()), false);
     }
 
@@ -695,7 +699,9 @@ impl Ui {
 
     pub fn close_sources(&mut self) {
         self.stop_trying();
-        self.browse.sources = None;
+        if self.browse.sources.take().is_some() {
+            self.pass_over_press();
+        }
     }
 
     pub fn choose_source(&mut self, at: (usize, usize)) {

@@ -1,6 +1,10 @@
-//! Keeps the desktop from showing for a moment when the window fills the screen (Windows).
+//! Keeps the desktop from showing for a moment when the window starts or stops filling the screen.
+//!
+//! Windows drops a window's picture when its title bar and borders go or come back, and shows what
+//! is behind the window until the next picture is drawn. So for that moment a black window stands
+//! right behind this one.
 
-/// Called before the window starts or stops filling the screen, on the UI thread.
+/// Called on the UI thread, before the window starts or stops filling the screen.
 #[cfg(not(windows))]
 pub fn about_to_change(_filling: bool) {}
 
@@ -16,7 +20,7 @@ mod windows {
     type Handle = *mut c_void;
 
     #[repr(C)]
-    #[derive(Default)]
+    #[derive(Clone, Copy, Default)]
     struct Rect {
         left: i32,
         top: i32,
@@ -36,7 +40,6 @@ mod windows {
     #[link(name = "user32")]
     unsafe extern "system" {
         fn GetActiveWindow() -> Handle;
-        fn SetClassLongPtrW(window: Handle, index: i32, value: isize) -> usize;
         fn CreateWindowExW(
             ex_style: u32,
             class: *const u16,
@@ -60,6 +63,7 @@ mod windows {
             height: i32,
             flags: u32,
         ) -> i32;
+        fn GetWindowRect(window: Handle, rect: *mut Rect) -> i32;
         fn MonitorFromWindow(window: Handle, flags: u32) -> Handle;
         fn GetMonitorInfoW(monitor: Handle, info: *mut Monitor) -> i32;
         fn ShowWindow(window: Handle, how: i32) -> i32;
@@ -73,67 +77,74 @@ mod windows {
         fn UpdateWindow(window: Handle) -> i32;
     }
 
-    #[link(name = "gdi32")]
-    unsafe extern "system" {
-        fn GetStockObject(which: i32) -> Handle;
-    }
-
     #[link(name = "dwmapi")]
     unsafe extern "system" {
-        fn DwmSetWindowAttribute(window: Handle, which: u32, value: *const i32, size: u32) -> i32;
         fn DwmFlush() -> i32;
     }
 
-    thread_local! {
-        static CURTAIN: Cell<Handle> = const { Cell::new(null_mut()) };
-    }
+    const WS_POPUP: u32 = 0x8000_0000;
+    /// A `Static` window filled with black.
+    const SS_BLACKRECT: u32 = 4;
+    /// Neither in the taskbar nor among the windows Alt+Tab goes through.
+    const WS_EX_TOOLWINDOW: u32 = 0x80;
+    const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+    const SWP_NOACTIVATE: u32 = 0x10;
+    const SWP_SHOWWINDOW: u32 = 0x40;
+    const SW_HIDE: i32 = 0;
+    const MONITOR_DEFAULTTONEAREST: u32 = 2;
 
-    unsafe extern "system" fn curtain_away(window: Handle, _: u32, id: usize, _: u32) {
-        unsafe {
-            KillTimer(window, id);
-            ShowWindow(window, 0);
-        }
+    /// How long the black window stays. The picture is back within a tenth of a second or so.
+    const STAYS_MS: u32 = 600;
+
+    thread_local! {
+        static BACKDROP: Cell<Handle> = const { Cell::new(null_mut()) };
+        /// Where the window was before it filled the screen.
+        static WAS_AT: Cell<Rect> = const { Cell::new(Rect { left: 0, top: 0, right: 0, bottom: 0 }) };
     }
 
     pub fn about_to_change(filling: bool) {
-        // For the trial on Windows: which of the remedies to use.
-        let ways = std::env::var("BACKROW_FULL").unwrap_or_default();
+        // SAFETY: plain calls about this thread's own windows, with pointers to live locals.
         unsafe {
             let window = GetActiveWindow();
             if window.is_null() {
                 return;
             }
-            if ways.contains('b') {
-                SetClassLongPtrW(window, -10, GetStockObject(4) as isize);
-            }
-            if ways.contains('t') {
-                DwmSetWindowAttribute(window, 3, &1, 4);
-            }
-            if ways.contains('c') && filling {
-                curtain(window);
+            let at = if filling {
+                let mut was_at = Rect::default();
+                GetWindowRect(window, &mut was_at);
+                WAS_AT.set(was_at);
+                let mut monitor = Monitor {
+                    size: size_of::<Monitor>() as u32,
+                    ..Monitor::default()
+                };
+                GetMonitorInfoW(
+                    MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+                    &mut monitor,
+                );
+                monitor.whole
+            } else {
+                WAS_AT.get()
+            };
+            if at.right > at.left {
+                put_behind(window, at);
             }
         }
     }
 
-    /// A black window as large as the screen, right behind this one.
-    unsafe fn curtain(window: Handle) {
+    /// Shows the black window at `at`, right behind `window`.
+    ///
+    /// # Safety
+    /// `window` must be a window of this thread.
+    unsafe fn put_behind(window: Handle, at: Rect) {
+        // SAFETY: the class name ends in a zero, and the black window lives as long as the app.
         unsafe {
-            let mut monitor = Monitor {
-                size: size_of::<Monitor>() as u32,
-                ..Monitor::default()
-            };
-            if GetMonitorInfoW(MonitorFromWindow(window, 2), &mut monitor) == 0 {
-                return;
-            }
-            let mut curtain = CURTAIN.get();
-            if curtain.is_null() {
+            if BACKDROP.get().is_null() {
                 let class: Vec<u16> = "Static\0".encode_utf16().collect();
-                // A tool window that never takes the focus; a popup, filled with black.
-                curtain = CreateWindowExW(
-                    0x0800_0080,
+                BACKDROP.set(CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                     class.as_ptr(),
                     null(),
-                    0x8000_0004,
+                    WS_POPUP | SS_BLACKRECT,
                     0,
                     0,
                     0,
@@ -142,16 +153,27 @@ mod windows {
                     null_mut(),
                     null_mut(),
                     null(),
-                );
-                CURTAIN.set(curtain);
+                ));
             }
-            let at = &monitor.whole;
+            let backdrop = BACKDROP.get();
+            if backdrop.is_null() {
+                return;
+            }
             let (width, height) = (at.right - at.left, at.bottom - at.top);
-            // Shown without being activated.
-            SetWindowPos(curtain, window, at.left, at.top, width, height, 0x50);
-            UpdateWindow(curtain);
+            let how = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+            SetWindowPos(backdrop, window, at.left, at.top, width, height, how);
+            UpdateWindow(backdrop);
+            // It has to be on screen before the window's own picture goes.
             DwmFlush();
-            SetTimer(curtain, 1, 600, curtain_away);
+            SetTimer(backdrop, 1, STAYS_MS, put_away);
+        }
+    }
+
+    unsafe extern "system" fn put_away(backdrop: Handle, _: u32, timer: usize, _: u32) {
+        // SAFETY: Windows calls this with the window and timer from `put_behind`.
+        unsafe {
+            KillTimer(backdrop, timer);
+            ShowWindow(backdrop, SW_HIDE);
         }
     }
 }

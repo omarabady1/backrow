@@ -13,7 +13,7 @@ use rune::{Color, Cursor, Direction, El, Phase, ScrollSpec, Transition, Tx, col,
 use std::time::{Duration, Instant};
 
 /// With the chat closed, a new message shows over the movie this long.
-pub const MESSAGE_SHOWS: Duration = Duration::from_secs(3);
+pub const MESSAGE_SHOWS: Duration = Duration::from_millis(3400);
 pub const BAR_HEIGHT: f32 = 124.0;
 /// How long finding people for a torrent is nothing unusual.
 const STILL_LOOKING: Duration = Duration::from_secs(90);

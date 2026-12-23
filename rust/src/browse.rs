@@ -804,3 +804,72 @@ impl Sources {
         Some(&answer.as_ref().ok()?.streams.get(stream)?.from)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::addon_parse::{Stream, StreamSource};
+
+    #[test]
+    fn the_list_of_sources_has_a_line_for_everything() {
+        let stream = |name: &str| Stream {
+            name: name.into(),
+            description: None,
+            group: None,
+            from: StreamSource::Url(format!("https://films.test/{name}")),
+        };
+        let addon = |id: &str, answer| SourceAddon {
+            id: id.into(),
+            name: id.into(),
+            answer,
+        };
+        let some = |streams, unplayable| {
+            Some(Ok(Streams {
+                streams,
+                unplayable,
+            }))
+        };
+        let sources = Sources {
+            watch: Watch {
+                kind: "movie".into(),
+                id: "tt1".into(),
+                title: "Charade".into(),
+                show: None,
+            },
+            addons: Some(vec![
+                addon("two", some(vec![stream("a"), stream("b")], 0)),
+                addon("odd", some(vec![stream("c")], 3)),
+                addon("empty", some(vec![], 0)),
+                addon("asking", None),
+                addon("down", Some(Err("Didn't answer.".into()))),
+            ]),
+            chosen: None,
+            like: None,
+            playing: None,
+            rights: false,
+            trying: None,
+            problem: None,
+            opened: Instant::now(),
+            in_place: false,
+        };
+        let keys: Vec<_> = (0..sources.rows()).map(|i| sources.row_key(i)).collect();
+        assert_eq!(
+            keys,
+            [
+                "addon-0",
+                "source-0-0",
+                "source-0-1",
+                "addon-1",
+                "source-1-0",
+                "note-1",
+                "addon-2",
+                "note-2",
+                "addon-3",
+                "note-3",
+                "addon-4",
+                "note-4",
+            ]
+        );
+        assert!(sources.row(sources.rows()).is_none());
+    }
+}
