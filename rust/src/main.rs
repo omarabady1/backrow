@@ -71,7 +71,10 @@ fn player_options() -> Vec<(String, String)> {
         ("hr-seek", "yes"),
         // The engine picks the subtitles.
         ("sub-auto", "no"),
+        // The engine turns subtitles on. When mpv may pick, it picks as the engine would.
         ("sid", "no"),
+        ("slang", "ara,ar,eng,en"),
+        ("subs-fallback", "no"),
         // After a jump, the line that's being said shows too.
         ("demuxer-mkv-subtitle-preroll", "yes"),
         ("sub-font-size", "38"),

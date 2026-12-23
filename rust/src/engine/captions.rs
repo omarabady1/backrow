@@ -210,6 +210,18 @@ impl Worker {
         captions.movie = movie;
     }
 
+    /// Whether the subtitles will likely be the movie's own, as far as can be told before it's open.
+    pub(super) fn has_subtitles_inside(&self) -> bool {
+        let beside = || {
+            let movie = self.media.own_file.as_deref();
+            movie.is_some_and(|movie| !subtitles::beside(movie).is_empty())
+        };
+        match self.view.subtitles.movie.choice {
+            Choice::File { .. } => true,
+            _ => self.captions.automatic && !beside(),
+        }
+    }
+
     /// The movie is open, so its own tracks are known.
     pub(super) fn start_subtitles(&mut self) {
         let json = self.mpv.text("track-list").unwrap_or_default();

@@ -1029,6 +1029,13 @@ impl Worker {
         self.mpv
             .set("cache", if arrives { "yes" } else { "auto" })
             .ok();
+        // A track that's turned on once the movie is open misses the line that's being said.
+        let sid = if self.has_subtitles_inside() {
+            "auto"
+        } else {
+            "no"
+        };
+        self.mpv.set("sid", sid).ok();
         if let Err(e) = self.mpv.command(&["loadfile", address]) {
             self.media.failed = true;
             self.notice(format!("Couldn't open it: {e}"));

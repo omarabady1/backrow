@@ -57,7 +57,8 @@ function Click($app, $right, $down) {
   $corner = New-Object Check.Window+Point
   [Check.Window]::ClientToScreen($app.MainWindowHandle, [ref]$corner) | Out-Null
   [Check.Window]::SetCursorPos($corner.X + $sides[2] / 2 + $right, $corner.Y + $sides[3] / 2 + $down) | Out-Null
-  Start-Sleep -Milliseconds 400
+  # The player's buttons come up when the mouse moves, which takes a while with no graphics card.
+  Start-Sleep -Milliseconds 1500
   [Check.Window]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
   [Check.Window]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
   Start-Sleep -Milliseconds 400
