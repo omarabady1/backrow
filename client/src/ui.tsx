@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { lobbyStill } from "./stills";
 
 /** The BackRow mark: the screen in red, a front row in grey, and the back row lit. */
 export function Mark() {
@@ -39,14 +38,10 @@ export function nameColor(id: string): string {
   return `hsl(${hueFor(id)} 70% 82%)`;
 }
 
-/** The lobby used outside a room: a film still across the full width, the task on a frosted panel over it. */
+/** The lobby used outside a room: the task on a panel in the middle. */
 export function Lobby({ children }: { children: ReactNode }) {
   return (
     <div className="lobby-page">
-      <figure className="still">
-        <img src={lobbyStill.src} alt={lobbyStill.alt} />
-        <figcaption title={lobbyStill.copyright}>{lobbyStill.film}</figcaption>
-      </figure>
       <header className="bar">
         <Mark />
       </header>

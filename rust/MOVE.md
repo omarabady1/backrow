@@ -73,4 +73,4 @@ it does, so nothing gets lost on the way: `[x]` is here, `[ ]` isn't yet.
 - [ ] The new website goes live with the release (Omar's choice). A server deploy before then has to
       leave it out: from b2f481d, or a commit built on it without `website-split-screen`
 
-Left out on purpose: the film stills of the old first screen, which is gone. The website keeps its own.
+Left out on purpose: the film stills of the old first screen, which is gone. The website has none either.
