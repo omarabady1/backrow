@@ -26,6 +26,7 @@ mod playing;
 mod protocol;
 mod release;
 mod room;
+mod seats;
 mod settings_view;
 mod subtitle_search;
 mod subtitles;

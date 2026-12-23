@@ -221,6 +221,7 @@ fn talk(
         name: who.name.clone(),
         host_key: who.host_key.clone(),
         protocol_version: PROTOCOL_VERSION,
+        shows_ready: true,
     };
     if send(&mut socket, &join).is_err() {
         return End::Dropped;

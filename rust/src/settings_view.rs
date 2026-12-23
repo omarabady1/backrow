@@ -162,11 +162,12 @@ pub fn limits(ui: &Ui) -> El {
         .flex_wrap()
         .gaps(6.0, 6.0)
         .children(all.into_iter().map(|limit| {
-            pill(&limit_name(limit), limit == now, move |ui: &mut Ui| {
+            let pick = move |ui: &mut Ui| {
                 ui.change_settings(|settings| settings.download_limit = limit);
-            })
-            .h(30.0)
-            .px(12.0)
+            };
+            choice("limit", &limit_name(limit), limit == now, pick)
+                .h(30.0)
+                .px(12.0)
         }))
 }
 

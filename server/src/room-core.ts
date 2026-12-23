@@ -50,7 +50,10 @@ export interface SavedRoomState {
   settings: RoomSettings;
 }
 
-/** How long a dropped member keeps their place before they count as having left. */
+/**
+ * How long the movie carries on by itself once a dropped member is back. After that it stays
+ * paused, and everyone presses play again.
+ */
 export const RECONNECT_GRACE_MS = 30_000;
 /** A stale action (older baseVersion) arriving this soon after a change is dropped. */
 export const CONFLICT_WINDOW_MS = 500;
@@ -67,12 +70,25 @@ export const CHAT_HISTORY_LIMIT = 500;
 interface MemberEntry {
   member: Member;
   connection: Connection | null;
+  /** Runs while a dropped member may still be back in a moment. */
   graceTimer: ReturnType<typeof setTimeout> | null;
   /** When this member's app last sent anything. */
   heardAt: number;
   silenceMs: number;
-  /** Someone chose to carry on without them; the room doesn't wait for them until they catch up. */
-  skipped: boolean;
+  /** Their app shows who is ready and who isn't. Older ones get a line of text instead. */
+  showsReady: boolean;
+  /** The line an older app shows now. */
+  note: string;
+}
+
+/** "Sara", "Sara and Ali", "Sara, Ali and Mona". */
+function listNames(names: string[]): string {
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/** Whether the movie can't play for the room as this member is now. */
+function holdsUp(member: Member): boolean {
+  return !member.connected || member.buffering || (member.failed ?? false);
 }
 
 /** Compares secrets without leaking where they differ through timing. */
@@ -88,7 +104,8 @@ export class RoomCore {
   /** Which member each joined connection belongs to. */
   private readonly memberOf = new Map<Connection, string>();
   private playback: PlaybackState;
-  private settings: RoomSettings = { waitForBuffering: true };
+  /** Always so: nobody watches without the others. Apps up to 0.2.0 still show it as a switch. */
+  private readonly settings: RoomSettings = { waitForBuffering: true };
   private chat: ChatMessage[] = [];
   private nextChatId = 1;
   /** Subtitle files members downloaded for the playing movie, so others needn't download them. */
@@ -121,11 +138,10 @@ export class RoomCore {
     if (source && !source.kind) {
       this.playback = { ...this.playback, source: { kind: "url", url: (source as { url: string }).url } };
     }
-    this.settings = saved?.state?.settings ?? this.settings;
     this.chat = saved?.chat.slice(-CHAT_HISTORY_LIMIT) ?? [];
     this.nextChatId = (this.chat.at(-1)?.id ?? 0) + 1;
-    // Nobody is connected after a restart, so nobody can be buffering.
-    if (this.playback.status === "waiting") this.playback = { ...this.playback, status: "playing", updatedAt: now() };
+    // Nobody is connected after a restart, so there's nobody to wait for: everyone presses play again.
+    if (this.playback.status === "waiting") this.playback = { ...this.playback, status: "paused", updatedAt: now() };
   }
 
   connect(connection: Connection): void {
@@ -149,22 +165,48 @@ export class RoomCore {
     this.handle(entry, message);
   }
 
-  disconnect(connection: Connection): void {
+  /** left: the app was closed, rather than cut off. */
+  disconnect(connection: Connection, left = false): void {
     const memberId = this.memberOf.get(connection);
     this.memberOf.delete(connection);
     const entry = memberId ? this.members.get(memberId) : undefined;
     if (!entry || entry.connection !== connection) return;
+    if (left) return this.remove(entry.member.id);
 
     entry.connection = null;
     entry.member.connected = false;
-    entry.graceTimer = setTimeout(() => this.remove(entry.member.id), RECONNECT_GRACE_MS);
-    // Someone who has dropped out shouldn't hold the room while they're gone.
-    this.setBuffering(entry.member, false);
+    entry.member.buffering = false;
+    entry.graceTimer = setTimeout(() => this.graceOver(entry), RECONNECT_GRACE_MS);
+    this.waitFor(entry.member);
     this.broadcastMembers();
     if (this.memberOf.size === 0) this.stopSilenceCheck();
   }
 
-  /** Lets go of connections that died without closing, so nobody waits for someone who is gone. */
+  /** A dropped member isn't back yet. They keep their seat, and the movie stays paused. */
+  private graceOver(entry: MemberEntry): void {
+    entry.graceTimer = null;
+    if (this.clearIfDeserted()) return;
+    entry.member.ready = false;
+    if (this.playback.status === "waiting") this.pauseFor(entry.member);
+    this.broadcastMembers();
+  }
+
+  /** Everyone's connection dropped and nobody came back: the room is empty. */
+  private clearIfDeserted(): boolean {
+    for (const { connection, graceTimer } of this.members.values()) if (connection || graceTimer) return false;
+    this.members.clear();
+    // Hold the spot, so whoever comes back (days later) starts where they left.
+    if (this.playback.status === "playing" || this.playback.status === "waiting") {
+      this.setPlayback(
+        { status: "paused", positionSec: expectedPosition(this.playback, this.now()) },
+        { kind: "empty", member: null },
+      );
+    }
+    this.hooks.onEmpty();
+    return true;
+  }
+
+  /** Lets go of connections that died without closing, so everyone sees who is gone. */
   private dropSilent(): void {
     for (const { connection, heardAt, silenceMs } of [...this.members.values()]) {
       if (!connection || this.now() - heardAt < silenceMs) continue;
@@ -200,6 +242,7 @@ export class RoomCore {
     const outdated = (join.protocolVersion ?? 0) < PROTOCOL_VERSION;
     const heardAt = this.now();
     const silenceMs = join.protocolVersion === undefined ? OLD_APP_SILENCE_MS : SILENCE_MS;
+    const showsReady = join.showsReady ?? false;
     if (entry) {
       // Reconnect, or the same person opening a second tab: the newest socket wins.
       if (entry.graceTimer) clearTimeout(entry.graceTimer);
@@ -210,8 +253,8 @@ export class RoomCore {
         entry.connection.close();
       }
       entry.connection = connection;
-      entry.member = { ...entry.member, name: join.name, isHost, connected: true, buffering: false, outdated };
-      Object.assign(entry, { heardAt, silenceMs });
+      entry.member = { ...entry.member, name: join.name, isHost, connected: true, buffering: false, failed: false, outdated };
+      Object.assign(entry, { heardAt, silenceMs, showsReady, note: "" });
     } else {
       entry = {
         member: {
@@ -221,6 +264,7 @@ export class RoomCore {
           connected: true,
           buffering: false,
           failed: false,
+          ready: false,
           outdated,
           stats: null,
           copy: null,
@@ -229,7 +273,8 @@ export class RoomCore {
         graceTimer: null,
         heardAt,
         silenceMs,
-        skipped: false,
+        showsReady,
+        note: "",
       };
       this.members.set(join.memberId, entry);
     }
@@ -254,6 +299,9 @@ export class RoomCore {
       connection.send({ type: "error", message: "Your BackRow is out of date. Close it and open it again to update." });
     }
     this.broadcastMembers();
+    // Someone the room was waiting for may be back.
+    this.carryOn();
+    this.resumeIfAllReady(entry.member);
   }
 
   private handle(entry: MemberEntry, message: Exclude<ClientMessage, { type: "join" | "ping" }>): void {
@@ -266,15 +314,14 @@ export class RoomCore {
         return this.control(member, message);
       case "buffering":
         member.failed = message.failed ?? false;
-        // Caught up: the room waits for them again next time.
-        if (!message.isBuffering) entry.skipped = false;
-        this.setBuffering(member, message.isBuffering);
+        member.buffering = message.isBuffering;
+        if (holdsUp(member)) this.waitFor(member);
+        else this.carryOn();
         return this.broadcastMembers();
       case "skipWaiting":
+        // A button in apps up to 0.2.0.
         if (this.playback.status !== "waiting") return;
-        for (const e of this.members.values()) if (e.member.connected && e.member.buffering) e.skipped = true;
-        // "play", not a new kind of action: apps before protocol 5 only know the kinds they shipped with.
-        return this.setPlayback({ status: "playing" }, { kind: "play", member });
+        return this.tell(entry, "BackRow waits for everyone now. The host can remove someone who can't carry on.");
       case "chat":
         return this.addChat(member, message.text);
       case "setSource":
@@ -291,7 +338,6 @@ export class RoomCore {
           entry.member.stats = null;
           entry.member.copy = null;
           entry.member.failed = false;
-          entry.skipped = false;
         }
         // Subtitles belong to a movie: a new one starts with none.
         if (this.subtitles.length > 0) {
@@ -320,14 +366,15 @@ export class RoomCore {
         return this.broadcastMembers();
       case "setWaitForBuffering":
         if (!this.requireHost(member)) return;
-        this.settings = { waitForBuffering: message.enabled };
-        this.hooks.save({ playback: this.playback, settings: this.settings });
-        this.broadcast({ type: "settings", settings: this.settings });
-        if (!message.enabled) this.resumeIfReady();
+        // A switch in apps up to 0.2.0: it goes back on.
+        this.sendTo(member.id, { type: "settings", settings: this.settings });
+        if (!message.enabled) this.tell(entry, "BackRow waits for everyone now, so this stays on.");
         return;
       case "kick":
-        if (!this.requireHost(member) || message.memberId === member.id) return;
-        return this.kick(message.memberId);
+        // With the host gone, anyone can, so a dropped host doesn't leave the others stuck.
+        if (this.hostIsHere() && !this.requireHost(member)) return;
+        if (message.memberId === member.id) return;
+        return this.kick(message.memberId, member);
       case "endRoom":
         if (!this.requireHost(member)) return;
         return this.end();
@@ -367,29 +414,41 @@ export class RoomCore {
 
   private control(member: Member, action: ControlAction): void {
     const now = this.now();
+    const { status, lastAction } = this.playback;
+    const stopped = status === "paused" || status === "idle";
+    // A movie that was just picked starts by itself. Any other time, everyone has to be ready.
+    const isAnswer = action.type === "play" && stopped && lastAction?.kind !== "source";
     const stale = action.baseVersion < this.playback.version;
-    if (stale && now - this.playback.updatedAt < CONFLICT_WINDOW_MS) return;
+    if (stale && !isAnswer && now - this.playback.updatedAt < CONFLICT_WINDOW_MS) return;
     if (!this.playback.source && action.type !== "stop") {
       return this.sendTo(member.id, { type: "error", message: "No video loaded yet" });
     }
 
     switch (action.type) {
       case "play":
-        return this.setPlayback(
-          { status: this.someoneBuffering() ? "waiting" : "playing", positionSec: action.positionSec },
-          { kind: "play", member },
-        );
+        if (isAnswer) {
+          member.ready = true;
+          this.resumeIfAllReady(member);
+          // Still waiting for someone.
+          if (member.ready) this.broadcastMembers();
+          return;
+        }
+        // Already on its way.
+        if (!stopped) return;
+        return this.start(member, action.positionSec);
       case "pause":
+        if (status === "paused") {
+          // Not ready after all.
+          member.ready = false;
+          return this.broadcastMembers();
+        }
         return this.setPlayback(
           { status: "paused", positionSec: action.positionSec },
           { kind: "pause", member },
         );
       case "seek":
         return this.setPlayback(
-          {
-            status: this.playback.status === "idle" ? "paused" : this.playback.status,
-            positionSec: action.positionSec,
-          },
+          { status: status === "idle" ? "paused" : status, positionSec: action.positionSec },
           { kind: "seek", member },
         );
       case "stop":
@@ -397,31 +456,49 @@ export class RoomCore {
     }
   }
 
-  private setBuffering(member: Member, buffering: boolean): void {
-    if (member.buffering === buffering) return;
-    member.buffering = buffering;
-    if (buffering && this.someoneBuffering() && this.playback.status === "playing") {
-      this.setPlayback(
-        { status: "waiting", positionSec: expectedPosition(this.playback, this.now()) },
-        { kind: "wait", member },
-      );
-    } else if (!buffering) {
-      this.resumeIfReady();
-    }
+  /** Plays, once nobody holds the room up. member: whoever pressed play last, if anyone. */
+  private start(member: Member | null, positionSec = this.playback.positionSec): void {
+    const gone = [...this.members.values()].find((e) => !e.connection && !e.graceTimer);
+    if (gone) return this.pauseFor(gone.member, positionSec);
+    this.setPlayback(
+      { status: this.someoneHoldsUp() ? "waiting" : "playing", positionSec },
+      { kind: member ? "play" : "resume", member },
+    );
   }
 
-  private resumeIfReady(): void {
-    if (this.playback.status === "waiting" && !this.someoneBuffering()) {
+  /** After a pause, the movie goes on only when every person in the room has pressed play. */
+  private resumeIfAllReady(last: Member | null): void {
+    if (this.members.size === 0) return;
+    for (const { member } of this.members.values()) if (!member.ready || !member.connected) return;
+    this.start(last);
+  }
+
+  private waitFor(member: Member): void {
+    if (this.playback.status !== "playing") return;
+    this.setPlayback(
+      { status: "waiting", positionSec: expectedPosition(this.playback, this.now()) },
+      { kind: "wait", member },
+    );
+  }
+
+  /** Stays paused for someone who is gone, until they're back (or removed) and everyone is ready. */
+  private pauseFor(member: Member, positionSec = this.playback.positionSec): void {
+    this.setPlayback({ status: "paused", positionSec }, { kind: "wait", member });
+  }
+
+  /** Ends the wait, once nobody holds the room up. */
+  private carryOn(): void {
+    if (this.playback.status === "waiting" && !this.someoneHoldsUp()) {
       this.setPlayback({ status: "playing" }, { kind: "resume", member: null });
     }
   }
 
-  private someoneBuffering(): boolean {
-    if (!this.settings.waitForBuffering) return false;
-    for (const { member, skipped } of this.members.values()) {
-      if (member.connected && member.buffering && !skipped) return true;
-    }
-    return false;
+  private someoneHoldsUp(): boolean {
+    return this.memberList().some(holdsUp);
+  }
+
+  private hostIsHere(): boolean {
+    return this.memberList().some((m) => m.isHost && m.connected);
   }
 
   private setPlayback(
@@ -443,6 +520,37 @@ export class RoomCore {
     this.playback = next;
     this.hooks.save({ playback: next, settings: this.settings });
     this.broadcast({ type: "state", playback: next });
+    // Being ready is about this pause. Moving to another spot doesn't change that.
+    const ready = this.memberList().filter((m) => m.ready);
+    if (action.kind === "seek" || ready.length === 0) return this.updateNotes();
+    for (const member of ready) member.ready = false;
+    this.broadcastMembers();
+  }
+
+  /** What an app that doesn't show who is ready says instead. */
+  private noteFor(member: Member): string {
+    const others = this.memberList().filter((m) => m.id !== member.id);
+    const names = (members: Member[]) => listNames(members.map((m) => m.name));
+    const gone = others.filter((m) => !m.connected);
+    const { status, source } = this.playback;
+    if (!source) return "";
+    if (gone.length > 0 && status !== "playing") return `Waiting for ${names(gone)} to connect again.`;
+    if (status === "waiting" || status === "playing") return "";
+    if (member.ready) return `You're ready. Waiting for ${names(others.filter((m) => !m.ready))} to press play.`;
+    const ready = others.filter((m) => m.ready);
+    if (ready.length === 0) return "";
+    return `${names(ready)} ${ready.length === 1 ? "is" : "are"} ready. Press play when you are too.`;
+  }
+
+  private updateNotes(): void {
+    for (const entry of this.members.values()) if (!entry.showsReady) this.tell(entry, this.noteFor(entry.member));
+  }
+
+  /** Shows a line in this person's app until the next one. An empty line takes it away. */
+  private tell(entry: MemberEntry, note: string): void {
+    if (entry.note === note) return;
+    entry.note = note;
+    entry.connection?.send({ type: "error", message: note });
   }
 
   private addChat(member: Member, text: string): void {
@@ -466,13 +574,17 @@ export class RoomCore {
     return false;
   }
 
-  private kick(memberId: string): void {
+  private kick(memberId: string, by: Member): void {
     const entry = this.members.get(memberId);
     if (!entry) return;
     if (entry.connection) {
       entry.connection.send({ type: "closed", reason: "kicked" });
       this.memberOf.delete(entry.connection);
       entry.connection.close();
+    }
+    // The room was waiting for them: the rest press play when they're ready to go on.
+    if (this.playback.status === "waiting" && holdsUp(entry.member)) {
+      this.setPlayback({ status: "paused" }, { kind: "pause", member: by });
     }
     this.remove(memberId);
   }
@@ -495,18 +607,13 @@ export class RoomCore {
     if (!entry) return;
     if (entry.graceTimer) clearTimeout(entry.graceTimer);
     this.members.delete(memberId);
-    this.setBuffering(entry.member, false);
-    this.broadcastMembers();
+    if (entry.connection) this.memberOf.delete(entry.connection);
     if (this.memberOf.size === 0) this.stopSilenceCheck();
-    if (this.members.size > 0) return;
-    // Nobody is watching: hold the spot, so whoever comes back (days later) starts where they left.
-    if (this.playback.status === "playing" || this.playback.status === "waiting") {
-      this.setPlayback(
-        { status: "paused", positionSec: expectedPosition(this.playback, this.now()) },
-        { kind: "empty", member: null },
-      );
-    }
-    this.hooks.onEmpty();
+    if (this.clearIfDeserted()) return;
+    this.broadcastMembers();
+    // They may have been the only one the others were waiting for.
+    this.carryOn();
+    this.resumeIfAllReady(null);
   }
 
   private reject(connection: Connection, reason: CloseReason): void {
@@ -520,6 +627,7 @@ export class RoomCore {
 
   private broadcastMembers(): void {
     this.broadcast({ type: "members", members: this.memberList() });
+    this.updateNotes();
   }
 
   private sendTo(memberId: string, message: ServerMessage): void {

@@ -3,11 +3,12 @@
 use crate::browse_view::{PAD, heading, known_name, line_across, sheet, words};
 use crate::parties::Party;
 use crate::player::{address_field, message};
-use crate::protocol::MAX_NAME_LENGTH;
+use crate::protocol::{MAX_NAME_LENGTH, typed_code};
+use crate::seats::seat;
 use crate::sync::{ago, format_time};
 use crate::ui::{Question, Ui};
 use crate::widgets::*;
-use rune::{Color, El, ScrollSpec, Shape, TextEdit, Tx, canvas, col, el, row, text, text_input};
+use rune::{Color, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
 
 /// The bar on top, and the space under it.
 const TOP: f32 = 68.0 + 26.0;
@@ -89,6 +90,24 @@ fn ticket(ui: &Ui, wide: f32) -> El {
     let code = on_ticket(&ui.invite, "0000 0000", 24.0, |ui| &mut ui.invite)
         .key("invite")
         .label("Invite code")
+        .on_input_change(|ui: &mut Ui, _: &mut Tx| {
+            if let Some((code, caret)) = typed_code(&ui.invite.text, ui.invite.focus) {
+                ui.invite.amend_text(code);
+                ui.invite.set_caret(caret);
+            }
+        })
+        .on_input_key(|ui: &mut Ui, e: &KeyEvent, _: &mut Tx| {
+            // The space comes back by itself, so Delete takes the digit after it.
+            let edit = &mut ui.invite;
+            let space = edit
+                .text
+                .get(edit.focus..)
+                .is_some_and(|rest| rest.starts_with(' '));
+            if e.key == Key::Delete && edit.anchor == edit.focus && space {
+                edit.set_caret(edit.focus + 1);
+            }
+            false
+        })
         .on_submit(join);
     let going = if ui.s.finding_party {
         "Joining…"
@@ -240,57 +259,20 @@ fn start_your_own(ui: &Ui) -> El {
 
 // ---- the seats ----
 
-/// Heads from behind, on a square 200 wide with the neck at about 80. They're the website's.
-const HEADS: [&str; 5] = [
-    // Short hair.
-    "M100 6a32 34 0 0 1 32 34q0 24-14 40h-36q-14-16-14-40a32 34 0 0 1 32-34z",
-    // A bun.
-    "M100 16a30 32 0 0 1 30 32q0 18-12 32h-36q-12-14-12-32a30 32 0 0 1 30-32z\
-     M83 13a17 13 0 1 1 34 0a17 13 0 1 1-34 0z",
-    // A scarf.
-    "M100 4a36 38 0 0 1 36 40q2 24 14 42h-100q12-18 14-42a36 38 0 0 1 36-40z",
-    // Headphones.
-    "M100 14a30 32 0 0 1 30 32q0 20-12 34h-36q-12-14-12-34a30 32 0 0 1 30-32z\
-     M61 46a39 40 0 0 1 78 0h-9a30 32 0 0 0-60 0z\
-     M56 40q0-6 6-6h10v32h-10q-6 0-6-6z\
-     M128 34h10q6 0 6 6v20q0 6-6 6h-10z",
-    // A ponytail.
-    "M100 8a31 33 0 0 1 31 33q0 22-13 39h-36q-13-17-13-39a31 33 0 0 1 31-33z\
-     M120 14q34-10 42 24q4 24-10 44q-2-26-24-38z",
-];
 const SEAT: f32 = 150.0;
 
 /// The front row along the bottom of the window, every seat taken and one of them pink.
 fn seats(width: f32) -> El {
     let count = ((width - 40.0) / (SEAT + 24.0)).floor().max(3.0) as usize;
-    let seat = |i: usize| {
-        let pink = i == count / 2;
-        let (back, pad, arms) = if pink {
-            (ink::pink(), ink::accent_text(), Color::srgb(0xe0444b))
-        } else {
-            (ink::accent(), Color::srgb(0xe0444b), ink::deep())
-        };
-        let shape = Shape::new()
-            .view_box(200.0, 168.0)
-            .fill_svg(HEADS[(i * 3) % HEADS.len()], ink::pink())
-            .fill_svg("M28 168V104q0-44 44-44h56q44 0 44 44V168z", back)
-            .fill_svg("M46 168V108q0-30 30-30h48q30 0 30 30V168z", pad)
-            .fill_svg(
-                "M4 168v-18q0-14 14-14h6q14 0 14 14v18z\
-                 M162 168v-18q0-14 14-14h6q14 0 14 14v18z",
-                arms,
-            );
-        canvas(shape)
-            .key(format!("seat-{i}"))
-            .size(SEAT, SEAT * 0.84)
-    };
     row()
         .key("seats")
         .w(width)
         .px(20.0)
         .justify_around()
         .a11y_hidden()
-        .children((0..count).map(seat))
+        .children(
+            (0..count).map(|i| seat(Some(i * 3), i == count / 2, SEAT).key(format!("seat-{i}"))),
+        )
 }
 
 // ---- parties this PC was in ----
@@ -421,7 +403,7 @@ pub fn past_sheet(ui: &Ui, party: &Party, width: f32, height: f32) -> El {
             .gap(12.0)
             .max_h((height * 0.4).min(360.0))
             .scroll(ScrollSpec::default())
-            .children(party.chat.iter().map(|m| message(m, false)))
+            .children(party.chat.iter().map(|m| message(m, false, true)))
     });
     sheet(
         "past-sheet",

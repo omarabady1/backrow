@@ -72,13 +72,24 @@ export type ControlAction =
   | { type: "stop"; baseVersion: number };
 
 export type ClientMessage =
-  /** protocolVersion: what this app speaks. Missing from apps before protocol 5. */
-  | { type: "join"; inviteToken: string; memberId: string; name: string; hostKey?: string; protocolVersion?: number }
+  /**
+   * protocolVersion: what this app speaks. Missing from apps before protocol 5.
+   * showsReady: this app shows who is ready to resume (Member.ready), so the room needn't say it in words.
+   */
+  | {
+      type: "join";
+      inviteToken: string;
+      memberId: string;
+      name: string;
+      hostKey?: string;
+      protocolVersion?: number;
+      showsReady?: boolean;
+    }
   | { type: "ping"; clientTime: number }
   | ControlAction
-  /** failed: this copy can't be played at all, so the room shouldn't wait for it. */
+  /** failed: this copy can't be played at all. The room waits until it can, or this person is out. */
   | { type: "buffering"; isBuffering: boolean; failed?: boolean }
-  /** Carry on without whoever the room is waiting for, until they catch up (anyone can). */
+  /** Only from apps up to 0.2.0, which could carry on without someone. The room no longer does. */
   | { type: "skipWaiting" }
   | { type: "chat"; text: string }
   /** positionSec: where to start, when it takes over from another source of the same movie. */
@@ -86,7 +97,9 @@ export type ClientMessage =
   | { type: "stats"; stats: MemberStats | null }
   /** Which copy of the playing movie this member watches; null while they have none yet. */
   | { type: "copy"; copy: MemberCopy | null }
+  /** Only from apps up to 0.2.0. The room always waits for everyone. */
   | { type: "setWaitForBuffering"; enabled: boolean }
+  /** Removes someone (the host, or anyone while the host isn't connected). */
   | { type: "kick"; memberId: string }
   | { type: "endRoom" }
   /** This member is leaving for good (not a dropped connection): the room lets them go at once. */
@@ -158,6 +171,11 @@ export interface Member {
   buffering: boolean;
   /** Their copy can't be played on their PC. (Missing from servers before protocol 5.) */
   failed?: boolean;
+  /**
+   * Pressed play since the movie was paused. It goes on once everyone has. (Missing from servers
+   * where one person pressing play is enough.)
+   */
+  ready?: boolean;
   /** Their app is older than the room server. (Missing from servers before protocol 5.) */
   outdated?: boolean;
   stats: MemberStats | null;
@@ -176,7 +194,7 @@ export interface ChatMessage {
 }
 
 export interface RoomSettings {
-  /** Pause everyone while any member is buffering. */
+  /** Always true. Apps up to 0.2.0 still show it as a switch. */
   waitForBuffering: boolean;
 }
 
@@ -360,6 +378,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       if (!id(d.inviteToken) || !id(d.memberId) || !text(d.name, MAX_NAME_LENGTH)) return null;
       if (d.hostKey !== undefined && !id(d.hostKey)) return null;
       if (d.protocolVersion !== undefined && !version(d.protocolVersion)) return null;
+      if (d.showsReady !== undefined && typeof d.showsReady !== "boolean") return null;
       return {
         type: "join",
         inviteToken: d.inviteToken,
@@ -367,6 +386,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
         name: d.name.trim(),
         ...(d.hostKey !== undefined && { hostKey: d.hostKey as string }),
         ...(d.protocolVersion !== undefined && { protocolVersion: d.protocolVersion }),
+        ...(d.showsReady !== undefined && { showsReady: d.showsReady }),
       };
     case "ping":
       return finite(d.clientTime) ? { type: "ping", clientTime: d.clientTime } : null;

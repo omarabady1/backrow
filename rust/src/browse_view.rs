@@ -1,6 +1,6 @@
 //! The browsing screens: rows of posters, search, a title's page, and the sheets over them.
 
-use crate::addon_parse::{Card, Episode, StreamSource, Streams};
+use crate::addon_parse::{Card, Details, Episode, StreamSource, Streams};
 use crate::addons::{AddonInfo, Found, MAX_SEARCH_LENGTH, Row};
 use crate::browse::{Browse, OpenTitle, SEARCH, SourceAddon, Sources, TITLE, row_key};
 use crate::catalog::{Category, kind_name, row_title, season_name, seasons};
@@ -11,8 +11,8 @@ use crate::protocol::Source;
 use crate::ui::Ui;
 use crate::widgets::*;
 use rune::{
-    Align, Color, Cx, El, GrowthSpec, IntersectionSpec, Key, KeyEvent, ScrollSpec, Shape, Tx,
-    canvas, col, el, row, text,
+    Align, Color, Cx, El, GrowthSpec, IntersectionSpec, Key, KeyEvent, ScrollSpec, Shape,
+    Transition, Tx, canvas, col, el, row, text,
 };
 use std::f32::consts::FRAC_PI_2;
 use std::rc::Rc;
@@ -134,14 +134,13 @@ fn bar(ui: &Ui, width: f32) -> El {
     let tight = width < 800.0;
     let tab = |category: Category| {
         let on = browse.category == category && !searching && !ui.joining;
-        row()
+        let tab = row()
             .key(format!("tab-{}", category.name()))
             .h(44.0)
             .px(if tight { 9.0 } else { 14.0 })
             .center()
-            .radius(ROUND)
-            .fill(if on { ink::raised() } else { ink::clear() })
-            .hover_fill(ink::raised())
+            .radius(ROUND);
+        slot(tab, on.then(|| chosen("tabs", ROUND, ink::raised())))
             .child(
                 text(category.name())
                     .font(style(15.0, 600.0))
@@ -321,25 +320,6 @@ pub fn picture(
     }
 }
 
-/// The wide picture behind a title, fading into the page.
-fn backdrop(browse: &Browse, address: Option<&str>, width: f32, height: f32) -> El {
-    el().key("backdrop")
-        .absolute(0.0, 0.0)
-        .size(width, height)
-        .clip_y()
-        .child(
-            picture(browse, address, Size::Backdrop, el)
-                .surface_anchor(Align::Center, Align::Start),
-        )
-        // Not a mask: Rune leaves those out on a PC without a graphics card.
-        .child(
-            el().key("fade")
-                .absolute(0.0, height * 0.35)
-                .size(width, height * 0.65)
-                .gradient(ink::clear(), ink::page()),
-        )
-}
-
 /// One title from the first list: its name as large as fits, and its picture in the dark beside it.
 fn featured(browse: &Browse, card: &Card, width: f32, height: f32) -> El {
     let tall = (height * 0.54).clamp(320.0, 480.0).round();
@@ -395,7 +375,7 @@ fn featured(browse: &Browse, card: &Card, width: f32, height: f32) -> El {
                 )
                 .child(
                     pill("Watch it", true, move |ui: &mut Ui| {
-                        ui.browse.open_title(open.clone());
+                        ui.browse.open_title(open.clone(), None);
                     })
                     .h(48.0)
                     .px(22.0),
@@ -503,7 +483,7 @@ fn shelf(browse: &Browse, row_: &Arc<Row>, name_addon: bool, width: f32) -> Opti
                         .shelves
                         .get(&build)
                         .and_then(|shelf| shelf.titles.get(i));
-                    card.map_or_else(el, |card| poster(&ui.browse, card, POSTER))
+                    card.map_or_else(el, |card| poster(&ui.browse, card, POSTER, &build))
                 },
             )
             .virtual_rows_append_only()
@@ -544,7 +524,8 @@ fn shelf(browse: &Browse, row_: &Arc<Row>, name_addon: bool, width: f32) -> Opti
     })
 }
 
-fn poster(browse: &Browse, card: &Card, width: f32) -> El {
+/// `place`: the row it's in, since a title can be in several.
+fn poster(browse: &Browse, card: &Card, width: f32, place: &str) -> El {
     let label = match &card.year {
         Some(year) => format!("{} ({year})", card.name),
         None => card.name.clone(),
@@ -561,20 +542,31 @@ fn poster(browse: &Browse, card: &Card, width: f32) -> El {
         )
     };
     let open = card.clone();
+    let place = format!("{place}/{}", card.id);
+    let from = browse.open.as_ref().and_then(|open| open.from.as_ref());
+    let frame = || {
+        el().size(width, width * 1.5)
+            .radius(PICTURE_ROUND)
+            .fill(ink::waiting())
+    };
+    let cover = if from == Some(&place) {
+        // It's up on the title's page.
+        frame().key("gone")
+    } else {
+        frame()
+            .key("cover")
+            .clip_rounded(PICTURE_ROUND)
+            .child(picture(browse, card.poster.as_deref(), Size::Poster, blank).group_scale(1.04))
+            // The same cover is on the title's page, so it moves there and back.
+            .matched(place.clone())
+            .matched_motion(COVER)
+    };
     col()
         .w(width)
         .label(label.clone())
         .help_when_descendant_truncated("name", label, None)
         .hover_group()
-        .child(
-            el().size(width, width * 1.5)
-                .radius(PICTURE_ROUND)
-                .clip_rounded(PICTURE_ROUND)
-                .fill(ink::waiting())
-                .child(
-                    picture(browse, card.poster.as_deref(), Size::Poster, blank).group_scale(1.04),
-                ),
-        )
+        .child(cover)
         .child(
             text(card.name.clone())
                 .key("name")
@@ -589,7 +581,9 @@ fn poster(browse: &Browse, card: &Card, width: f32) -> El {
                 .font(style(13.0, 400.0))
                 .color(ink::faint()),
         )
-        .on_press(move |ui: &mut Ui| ui.browse.open_title(open.clone()))
+        .on_press(move |ui: &mut Ui| {
+            ui.browse.open_title(open.clone(), Some(place.clone()));
+        })
 }
 
 /// The titles found of one kind.
@@ -627,9 +621,9 @@ fn search_results(browse: &Browse, width: f32) -> El {
                 move |ui: &Ui, i| {
                     let line = the_found(ui, group).chunks(columns).nth(i);
                     row().gap(GAP).pb(22.0).children(
-                        line.unwrap_or_default()
-                            .iter()
-                            .map(|card| poster(&ui.browse, card, each).key(card.id.clone())),
+                        line.unwrap_or_default().iter().map(|card| {
+                            poster(&ui.browse, card, each, SEARCH).key(card.id.clone())
+                        }),
                     )
                 },
             );
@@ -665,155 +659,300 @@ fn search_results(browse: &Browse, width: f32) -> El {
 
 // ---- a title's page ----
 
+/// The page of one title: its cover and name over its picture, and what's known of it under them.
+/// The cover comes up from the poster that was pressed, and the rest rises after it.
 fn title_page(browse: &Browse, open: &OpenTitle, width: f32, height: f32) -> El {
     let card = open.shown();
     let details = open
         .details
         .as_ref()
         .and_then(|details| details.as_ref().ok());
-    let wide = (width - 3.0 * PAD).min(794.0);
-    let line = |line: String| {
-        text(line)
-            .font(style(14.0, 400.0))
-            .color(ink::muted())
-            .dir_by_paragraph()
-            .wrap()
+    let small = width < 900.0 || height < 620.0;
+    let cover_wide: f32 = if small { 140.0 } else { 200.0 };
+    let cover_tall = cover_wide * 1.5;
+    let between = if small { 20.0 } else { 32.0 };
+    let whole = (width - 2.0 * PAD).min(1240.0);
+    let words_wide = (whole - cover_wide - between).min(860.0);
+    let tall = (height * 0.62).clamp(300.0, 580.0).round();
+
+    let blank = || {
+        el().w_full().h_full().padding(14.0).center().child(
+            text(card.name.clone())
+                .font(style(15.0, 600.0))
+                .color(ink::muted())
+                .align(Align::Center)
+                .wrap()
+                .max_lines(5)
+                .max_w(cover_wide - 28.0),
+        )
     };
-    let mut body = col()
-        .w(wide)
-        .ml(2.0 * PAD)
-        .pt((height * 0.34).min(320.0))
-        .gap(16.0)
-        .items_start()
-        .child(
-            loud(&card.name, loud_size(&card.name, wide, 2.0, 84.0))
-                .key("title-name")
-                .max_w(wide),
+    let cover = el()
+        .key("title-cover")
+        .size(cover_wide, cover_tall)
+        .radius(PICTURE_ROUND)
+        .clip_rounded(PICTURE_ROUND)
+        .fill(ink::waiting())
+        .child(picture(browse, card.poster.as_deref(), Size::Poster, blank))
+        .transition(rises(120.0));
+    let cover = match &open.from {
+        Some(place) => cover.matched(place.clone()).matched_motion(COVER),
+        None => cover,
+    };
+
+    let mut about = row().key("facts").flex_wrap().gaps(12.0, 6.0).center_y();
+    if let Some(rating) = details.and_then(|d| d.imdb_rating.as_ref()) {
+        about = about.child(
+            text(format!("IMDb {rating}"))
+                .key("rating")
+                .font(style(14.0, 700.0))
+                .color(ink::page())
+                .px(9.0)
+                .py(3.0)
+                .radius(4.0)
+                .fill(ink::pink()),
         );
-    let rating = details
-        .and_then(|d| d.imdb_rating.as_ref())
-        .map(|rating| format!("IMDb {rating}"));
+    }
+    let genres = details.map(|d| d.genres.join(", "));
     let facts: Vec<String> = [
         card.year.clone(),
         details.and_then(|d| d.runtime.clone()),
-        rating,
+        genres.filter(|genres| !genres.is_empty()),
     ]
     .into_iter()
     .flatten()
     .collect();
-    if !facts.is_empty() {
-        body = body.child(line(facts.join(" · ")).key("facts"));
-    }
-    if let Some(details) = details.filter(|d| !d.genres.is_empty()) {
-        body = body.child(
-            row()
-                .key("genres")
-                .flex_wrap()
-                .gaps(6.0, 6.0)
-                .children(details.genres.iter().map(|g| tag(g))),
-        );
-    }
-    if let Some(story) = &card.description {
-        body = body.child(
-            text(story.clone())
-                .key("story")
-                .font(style(16.0, 400.0).lh(25.0))
-                .color(ink::muted())
-                .max_w(600.0)
-                .dir_by_paragraph()
-                .wrap(),
-        );
-    }
-    match &open.details {
-        None => {
-            body = body.child(
-                line("Loading the details…".into())
-                    .key("loading")
-                    .enter_delay(0.4),
-            )
-        }
-        Some(Err(problem)) => {
-            body = body.child(line(problem.clone()).key("problem").color(ink::warning()))
-        }
-        Some(Ok(_)) => {}
-    }
+    about = about.child(
+        text(facts.join(" · "))
+            .key("facts-line")
+            .font(style(15.0, 600.0))
+            .color(ink::text())
+            .dir_by_paragraph()
+            .wrap(),
+    );
+
     let next = browse.next_episode();
     let play = match next {
         Some(episode) => format!("Play S{} E{}", episode.season, episode.episode),
         None => "Play".into(),
     };
-    let play = details.map(|_| {
-        pill(&play, true, |ui: &mut Ui| {
+    let big = |button: El| button.h(48.0).px(22.0);
+    let is_ready = details.is_some();
+    // Its place is kept while the details are on their way.
+    let play = (!matches!(open.details, Some(Err(_)))).then(|| {
+        big(pill(&play, true, |ui: &mut Ui| {
             let next = ui.browse.next_episode();
             if let Some(watch) = ui.browse.watch(next) {
                 ui.browse.find_sources(watch, None, None);
             }
-        })
+        }))
         .key("play-title")
+        .opacity(if is_ready { 1.0 } else { 0.5 })
     });
-    let hint = if next.is_some() {
-        "Play an episode from an addon, or pick one on your PC. Watch alone, or invite friends at any point."
-    } else {
-        "Play it from an addon, or pick it on your PC. Watch alone, or invite friends at any point."
-    };
+    let buttons = row()
+        .key("start")
+        .flex_wrap()
+        .gaps(8.0, 8.0)
+        .children(play)
+        .child(big(pill(
+            "Use a file on your PC",
+            false,
+            |ui: &mut Ui, tx: &mut Tx| ui.open_for_title(tx),
+        )));
+    let most = if small { 52.0 } else { 88.0 };
+    let words_part = col()
+        .key("words")
+        .w(words_wide)
+        .gap(if small { 12.0 } else { 16.0 })
+        .items_start()
+        .child(
+            loud(&card.name, loud_size(&card.name, words_wide, 2.0, most))
+                .key("title-name")
+                .max_w(words_wide)
+                .max_lines(3)
+                .transition(rises(48.0))
+                .enter_delay(0.06),
+        )
+        .child(about.transition(rises(48.0)).enter_delay(0.11))
+        .child(buttons.transition(rises(48.0)).enter_delay(0.16));
+
+    let mut body = col()
+        .key("title-body")
+        .w(whole)
+        .ml(PAD)
+        .pt((tall - cover_tall * 0.86).max(BAR + 12.0))
+        .pb(PAD)
+        .gap(28.0)
+        .child(
+            row()
+                .key("title-top")
+                .gap(between)
+                .items_end()
+                .child(cover)
+                .child(words_part),
+        );
+    if let Some(Err(problem)) = &open.details {
+        body = body.child(
+            text(problem.clone())
+                .key("problem")
+                .font(style(15.0, 500.0))
+                .color(ink::warning())
+                .wrap(),
+        );
+    }
     body = body.child(
-        col()
-            .key("start")
-            .gap(8.0)
-            .child(row().gap(10.0).children(play).child(pill(
-                "Use a file on your PC",
-                details.is_none(),
-                |ui: &mut Ui, tx: &mut Tx| ui.open_for_title(tx),
-            )))
-            .child(
-                text(hint)
-                    .font(style(13.0, 400.0))
-                    .color(ink::faint())
-                    .wrap(),
-            ),
+        title_blocks(card.description.as_deref(), details, whole)
+            .transition(rises(64.0))
+            .enter_delay(0.2),
     );
     if let Some(details) = details {
-        let people = |key: &'static str, what: &'static str, names: &[String]| {
-            (!names.is_empty()).then(|| {
-                row()
-                    .key(key)
-                    .w(wide.min(600.0))
-                    .gap(12.0)
-                    .child(
-                        text(what)
-                            .font(style(14.0, 400.0))
-                            .color(ink::faint())
-                            .w(84.0),
-                    )
-                    .child(line(names.join(", ")).grow(1.0).min_w(0.0))
-            })
-        };
-        let directors = if details.directors.len() > 1 {
-            "Directors"
-        } else {
-            "Director"
-        };
-        body = body
-            .children(people("directors", directors, &details.directors))
-            .children(people("cast", "Cast", &details.cast));
         if !details.episodes.is_empty() {
-            body = body.child(episodes(open, &details.episodes, wide));
+            body = body.child(episodes(open, &details.episodes, whole));
         }
-        let from = format!("Details from {}", details.addon_name);
-        body = body.child(text(from).font(style(12.0, 400.0)).color(ink::faint()));
+        let from = format!(
+            "Details from {}. Watch alone, or invite friends at any point.",
+            details.addon_name
+        );
+        body = body.child(
+            text(from)
+                .key("from")
+                .font(style(13.0, 400.0))
+                .color(ink::faint())
+                .wrap(),
+        );
     }
-    let tall = (height * 0.62).min(600.0);
     let content = el()
-        .child(backdrop(browse, card.background.as_deref(), width, tall))
+        .child(title_picture(
+            browse,
+            card.background.as_deref(),
+            width,
+            tall,
+        ))
         .child(body);
+    let close = |ui: &mut Ui| ui.browse.open = None;
     el().key("title-page")
         .absolute(0.0, 0.0)
         .size(width, height)
         .fill(ink::page())
         .label(card.name.clone())
         .child(scrolling(TITLE, width, height, content))
-        .child(icon_close(|ui: &mut Ui| ui.browse.open = None))
-        .modal(false, |ui: &mut Ui| ui.browse.open = None)
+        .child(
+            icon_button(icon::LEFT, "Back", false, close)
+                .absolute(PAD, 18.0)
+                .size(44.0, 44.0)
+                .fill(ink::raised())
+                .hover_fill(ink::raised_hover()),
+        )
+        // It leaves the way it came: down, while the cover goes back to its row.
+        .transition(Transition {
+            removal: Transition::offset(0.0, 90.0)
+                .combined(Transition::opacity())
+                .removal,
+            ..Transition::opacity()
+        })
+        .modal(false, close)
+}
+
+/// How the cover travels between its row and the page.
+const COVER: rune::Spring = rune::tok::motion::REFLOW;
+
+/// Comes up from this far below as it fades in.
+fn rises(far: f32) -> Transition {
+    Transition::offset(0.0, far).combined(Transition::opacity())
+}
+
+/// The wide picture behind a title's name, dark where the words are.
+fn title_picture(browse: &Browse, address: Option<&str>, width: f32, height: f32) -> El {
+    let shade = |angle: f32, stops: [(f32, Color); 2]| {
+        el().absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .linear_gradient(angle, stops)
+    };
+    el().key("backdrop")
+        .absolute(0.0, 0.0)
+        .size(width, height)
+        .clip_y()
+        .child(
+            picture(browse, address, Size::Backdrop, el)
+                .surface_anchor(Align::Center, Align::Start),
+        )
+        // Not a mask: Rune leaves those out on a PC without a graphics card.
+        .child(
+            shade(
+                FRAC_PI_2,
+                [(0.1, ink::page().alpha(0.82)), (0.75, ink::clear())],
+            )
+            .key("side-fade"),
+        )
+        .child(
+            el().key("fade")
+                .absolute(0.0, height * 0.3)
+                .size(width, height * 0.7)
+                .gradient(ink::clear(), ink::page()),
+        )
+}
+
+/// What the title is about, and beside it on red who made it.
+fn title_blocks(story: Option<&str>, details: Option<&Details>, width: f32) -> El {
+    let beside = width >= 760.0;
+    let people = |key: &'static str, what: &'static str, names: &[String]| {
+        (!names.is_empty()).then(|| {
+            col()
+                .key(key)
+                .gap(3.0)
+                .child(text(what).font(style(13.5, 600.0)).color(ink::muted()))
+                .child(
+                    text(names.join(", "))
+                        .font(style(16.0, 700.0).lh(23.0))
+                        .color(ink::text())
+                        .dir_by_paragraph()
+                        .wrap(),
+                )
+        })
+    };
+    let made = details.and_then(|details| {
+        let made = [
+            people("directors", "Directed by", &details.directors),
+            people("cast", "With", &details.cast),
+        ];
+        let block = col()
+            .key("made")
+            .padding(24.0)
+            .gap(16.0)
+            .radius(ROUND)
+            .fill(ink::accent());
+        let any = made.iter().any(Option::is_some);
+        any.then(|| block.children(made.into_iter().flatten()))
+    });
+    let has_made = made.is_some();
+    let story_wide = if beside && has_made {
+        (width - 8.0) * 0.62
+    } else {
+        width
+    };
+    let story = story.map(|story| {
+        el().key("story")
+            .padding(24.0)
+            .radius(ROUND)
+            .fill(ink::waiting())
+            .child(
+                text(story.to_string())
+                    .font(style(17.0, 400.0).lh(27.0))
+                    .color(ink::text())
+                    .max_w((story_wide - 48.0).min(680.0))
+                    .dir_by_paragraph()
+                    .wrap(),
+            )
+    });
+    let blocks = if beside { row() } else { col() };
+    let both = beside && story.is_some() && made.is_some();
+    let part = |block: El, much: f32| block.w(if both { (width - 8.0) * much } else { width });
+    blocks
+        .key("blocks")
+        .w(width)
+        .gap(8.0)
+        .children(story.map(|story| part(story, 0.62)))
+        .children(made.map(|made| part(made, 0.38)))
 }
 
 /// The way out of a page, in its corner.
@@ -823,13 +962,15 @@ pub fn icon_close(close: fn(&mut Ui)) -> El {
         .fill(ink::raised())
 }
 
-pub fn season_pill(season: u32, on: bool, choose: fn(&mut Ui, u32, &mut Tx)) -> El {
-    pill(&season_name(season), on, move |ui: &mut Ui, tx: &mut Tx| {
-        choose(ui, season, tx);
-    })
-    .key(format!("season-pill-{season}"))
-    .h(32.0)
-    .px(14.0)
+/// `group`: the seasons it's one of.
+pub fn season_pill(
+    group: &'static str,
+    season: u32,
+    on: bool,
+    choose: fn(&mut Ui, u32, &mut Tx),
+) -> El {
+    let press = move |ui: &mut Ui, tx: &mut Tx| choose(ui, season, tx);
+    choice(group, &season_name(season), on, press)
 }
 
 /// A word in a small box.
@@ -847,7 +988,7 @@ pub fn tag(word: &str) -> El {
 fn episodes(open: &OpenTitle, all: &[Episode], width: f32) -> El {
     let seasons = seasons(all);
     let season = |season: u32| {
-        season_pill(season, season == open.season, |ui, season, _| {
+        season_pill("seasons", season, season == open.season, |ui, season, _| {
             if let Some(open) = &mut ui.browse.open {
                 open.season = season;
             }
@@ -876,7 +1017,7 @@ fn episodes(open: &OpenTitle, all: &[Episode], width: f32) -> El {
                 None => i.to_string().into(),
             },
             move |ui: &Ui, i| match the_episodes(ui).get(shown[i]) {
-                Some(episode) => el().pb(18.0).child(episode_row(&ui.browse, episode, width)),
+                Some(episode) => el().pb(8.0).child(episode_row(&ui.browse, episode, width)),
                 None => el(),
             },
         );
@@ -912,7 +1053,12 @@ fn episode_row(browse: &Browse, episode: &Episode, width: f32) -> El {
                 .color(ink::faint()),
         )
     };
-    let art = if width < 600.0 { 110.0 } else { 180.0 };
+    let tall = EPISODE - 8.0;
+    let art = if width < 760.0 {
+        130.0
+    } else {
+        tall * 16.0 / 9.0
+    };
     let name = episode
         .name
         .clone()
@@ -921,20 +1067,19 @@ fn episode_row(browse: &Browse, episode: &Episode, width: f32) -> El {
     row()
         .key(format!("episode-{}", episode.id))
         .w(width)
+        .h(EPISODE - 8.0)
+        .pr(16.0)
         .gap(18.0)
-        .items_start()
-        .child(
-            el().size(art, art * 9.0 / 16.0)
-                .radius(PICTURE_ROUND)
-                .clip_rounded(PICTURE_ROUND)
-                .fill(ink::waiting())
-                .child(picture(
-                    browse,
-                    episode.thumbnail.as_deref(),
-                    Size::Thumbnail,
-                    blank,
-                )),
-        )
+        .center_y()
+        .radius(ROUND)
+        .clip_rounded(ROUND)
+        .fill(ink::waiting())
+        .child(el().size(art, tall).fill(ink::raised()).child(picture(
+            browse,
+            episode.thumbnail.as_deref(),
+            Size::Thumbnail,
+            blank,
+        )))
         .child(
             col()
                 .grow(1.0)
@@ -942,10 +1087,10 @@ fn episode_row(browse: &Browse, episode: &Episode, width: f32) -> El {
                 .shrink()
                 .child(
                     text(format!("{number}. {name}"))
-                        .font(style(15.0, 500.0))
+                        .font(style(16.0, 700.0))
                         .color(ink::text())
                         .dir_by_paragraph()
-                        .wrap(),
+                        .truncate(),
                 )
                 .children(episode.released.map(|day| {
                     text(day.name())
@@ -954,12 +1099,12 @@ fn episode_row(browse: &Browse, episode: &Episode, width: f32) -> El {
                 }))
                 .children(episode.overview.clone().map(|story| {
                     text(story)
-                        .pt(6.0)
-                        .font(style(14.0, 400.0))
+                        .pt(4.0)
+                        .font(style(14.0, 400.0).lh(19.0))
                         .color(ink::muted())
                         .dir_by_paragraph()
                         .wrap()
-                        .max_lines(3)
+                        .max_lines(2)
                 })),
         )
         .child(
@@ -1130,8 +1275,8 @@ fn source_group(sources: &Sources, addon_at: usize, addon: &SourceAddon) -> El {
             .py(10.0)
             .gap(12.0)
             .items_start()
-            .radius(12.0)
-            .fill(if on { ink::raised() } else { ink::clear() })
+            .radius(12.0);
+        let line = slot(line, on.then(|| chosen("source", 12.0, ink::raised())))
             .child(
                 el().size(16.0, 16.0)
                     .mt(2.0)

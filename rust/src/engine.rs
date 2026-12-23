@@ -17,7 +17,7 @@ use crate::mpv::{Kind, Mpv, MpvEvent, Value, Watcher};
 use crate::parties::{self, Party};
 use crate::protocol::{
     ChatMessage, ClientMessage, Invite, Invited, MAX_CHAT_LENGTH, MAX_NAME_LENGTH, Member,
-    MemberCopy, MemberStats, Playback, RoomSettings, ServerMessage, Source, Status, TitleRef,
+    MemberCopy, MemberStats, Playback, ServerMessage, Source, Status, TitleRef,
 };
 use crate::room::{self, Identity, Room, RoomEvent};
 use crate::subtitle_search::{self, SubtitleSearch};
@@ -105,7 +105,6 @@ pub enum Command {
     /// These three are the host's.
     EndRoom,
     Remove(String),
-    WaitForSlow(bool),
     /// Back to the start, for everyone.
     Stop,
     TogglePlay,
@@ -133,7 +132,8 @@ pub enum Command {
     Chat(String),
     /// Moves subtitles up by this part of the picture's height, while the controls are showing.
     LiftSubtitles(f64),
-    SkipWaiting,
+    /// Takes back having pressed play while the others weren't ready yet.
+    NotReady,
     PauseDownload(bool),
     /// The speed limits have changed.
     ApplyLimits,
@@ -215,14 +215,42 @@ pub struct RoomView {
     pub chat: Vec<ChatMessage>,
     pub playback: Option<Playback>,
     pub round_trip_ms: Option<f64>,
-    /// Everyone pauses while someone is loading.
-    pub wait_for_slow: bool,
 }
 
 impl RoomView {
     /// How many are here now.
     pub fn here(&self) -> usize {
         self.members.iter().filter(|m| m.connected).count()
+    }
+
+    pub fn me(&self) -> Option<&Member> {
+        self.members.iter().find(|m| m.id == self.member_id)
+    }
+
+    /// Whether this room resumes only together. Room servers from before that say nothing of it.
+    pub fn waits_for_all(&self) -> bool {
+        self.members.len() > 1 && self.members.iter().any(|m| m.ready.is_some())
+    }
+
+    /// The movie is stopped, and goes on only once everyone has pressed play.
+    pub fn asks_everyone(&self) -> bool {
+        let Some(playback) = &self.playback else {
+            return false;
+        };
+        let last = playback.last_action.as_ref().map(|last| last.kind.as_str());
+        let stopped = match playback.status {
+            Status::Paused => true,
+            // A movie that was just picked starts by itself.
+            Status::Idle => playback.source.is_some() && last != Some("source"),
+            Status::Playing | Status::Waiting => false,
+        };
+        stopped && self.waits_for_all()
+    }
+
+    /// The host removes people. While the host isn't connected, anyone can, so nobody is stuck.
+    pub fn can_remove(&self) -> bool {
+        let host_is_here = self.members.iter().any(|m| m.is_host && m.connected);
+        self.is_host || (self.waits_for_all() && !host_is_here)
     }
 }
 
@@ -731,9 +759,6 @@ impl Worker {
             Command::LeaveRoom => self.leave_room(),
             Command::EndRoom => self.send(ClientMessage::EndRoom),
             Command::Remove(member_id) => self.send(ClientMessage::Kick { member_id }),
-            Command::WaitForSlow(enabled) => {
-                self.send(ClientMessage::SetWaitForBuffering { enabled });
-            }
             Command::Stop => {
                 if self.follows_room() {
                     let base_version = self.playback().map_or(0, |p| p.version);
@@ -810,7 +835,15 @@ impl Worker {
                 }
             }
             Command::LiftSubtitles(part) => self.lift_subtitles(part),
-            Command::SkipWaiting => self.send(ClientMessage::SkipWaiting),
+            Command::NotReady => {
+                if let Some(playback) = self.playback() {
+                    let (position_sec, base_version) = (playback.position_sec, playback.version);
+                    self.send(ClientMessage::Pause {
+                        position_sec,
+                        base_version,
+                    });
+                }
+            }
             Command::PauseDownload(paused) => {
                 if let Some(torrents) = &self.torrents {
                     torrents.pause(paused);
@@ -1035,7 +1068,8 @@ impl Worker {
         };
         self.sync = Follow {
             auto_started: self.sync.auto_started,
-            reported: self.sync.reported,
+            // Either way the room waits for this copy, until it hears otherwise.
+            reported: self.sync.reported || self.sync.failure_reported,
             ..Follow::default()
         };
         self.view.needs_file = None;
@@ -1525,7 +1559,6 @@ impl Worker {
             invite_token: identity.invite_token.clone(),
             member_id: identity.member_id.clone(),
             is_host: identity.host_key.is_some(),
-            wait_for_slow: true,
             ..RoomView::default()
         });
         let (input, number) = (self.input.clone(), self.room_number);
@@ -1626,14 +1659,12 @@ impl Worker {
                     playback,
                     members,
                     chat,
-                    settings,
                     subtitles,
                     subtitle_pick,
                     subtitle_shift,
                 } => {
                     (room.member_id, room.is_host, room.online) = (member_id, is_host, true);
                     (room.members, room.chat) = (members, chat);
-                    room.wait_for_slow = settings.wait_for_buffering;
                     self.ask_invite_code();
                     self.sync.copy_sent = false;
                     if playback.source.is_none()
@@ -1658,9 +1689,6 @@ impl Worker {
                     self.host_shifted(subtitle_shift);
                 }
                 ServerMessage::State { playback } => self.new_playback(playback),
-                ServerMessage::Settings {
-                    settings: RoomSettings { wait_for_buffering },
-                } => room.wait_for_slow = wait_for_buffering,
                 ServerMessage::Members { members } => room.members = members,
                 ServerMessage::Chat { message } => room.chat.push(message),
                 ServerMessage::Pong {

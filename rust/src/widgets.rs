@@ -3,8 +3,8 @@
 use crate::ui::Ui;
 use rune::tok::TextStyle;
 use rune::{
-    Color, Cursor, Direction, Drag, El, Family, LineCap, Phase, Shape, TextEdit, canvas, col, el,
-    row, text, text_input,
+    Color, Cursor, Direction, Drag, El, Family, LineCap, Phase, Shape, TextEdit, Transition,
+    canvas, col, el, row, text, text_input,
 };
 
 /// BackRow's colours, the website's at night: one dark wine ground, red to press and for playback,
@@ -58,6 +58,10 @@ pub mod ink {
     pub fn dimmed() -> Color {
         Color::srgb(0x120204).alpha(0.76)
     }
+    /// What the movie fades into behind the controls.
+    pub fn night() -> Color {
+        Color::srgb(0x180306)
+    }
     /// Panels over the movie.
     pub fn glass() -> Color {
         page().alpha(0.93)
@@ -95,6 +99,8 @@ pub mod icon {
         "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z";
 }
 
+/// How wide the round end of the film's line is.
+pub const SEEK_KNOB: f32 = 16.0;
 /// How round buttons, fields and small boxes are.
 pub const ROUND: f32 = 8.0;
 
@@ -157,8 +163,31 @@ pub fn style(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight).lh(size * 1.43)
 }
 
-/// Digits all one width, so a running clock doesn't wobble.
-pub fn digits(size: f32, weight: f32) -> TextStyle {
+/// "1:02:07", without wobbling as it runs: the digits are all one width, the colons are not.
+pub fn clock(time: &str, size: f32, weight: f32, color: Color) -> El {
+    let mut line = row().label(time.to_string());
+    for (i, part) in time.split(':').enumerate() {
+        if i > 0 {
+            line = line.child(
+                text(":")
+                    .font(style(size, weight))
+                    .color(color)
+                    .a11y_hidden(),
+            );
+        }
+        line = line.child(
+            text(part.to_string())
+                .key(format!("part-{i}"))
+                .font(digits(size, weight))
+                .color(color)
+                .a11y_hidden(),
+        );
+    }
+    line
+}
+
+/// Digits all one width.
+fn digits(size: f32, weight: f32) -> TextStyle {
     TextStyle {
         features: "'tnum' 1",
         ..style(size, weight)
@@ -251,6 +280,53 @@ pub fn quiet<M>(label: &str, press: impl rune::IntoPressHandler<M>) -> El {
         .on_press(press)
 }
 
+/// What marks the chosen one of a few buttons. It slides over when another is chosen: `group` is
+/// the same for all of them. It goes under the words, in a button from `slot`.
+pub fn chosen(group: &str, radius: f32, fill: Color) -> El {
+    el().key("chosen")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .radius(radius)
+        .fill(fill)
+        .matched(group.to_string())
+        .matched_in_place()
+        .matched_motion(rune::tok::motion::SETTLE)
+        .transition(Transition::opacity())
+        .a11y_hidden()
+}
+
+/// One of a few buttons, with the mark when it's the chosen one. Then it's drawn before the
+/// others, so the mark slides under their words.
+pub fn slot(button: El, mark: Option<El>) -> El {
+    match mark {
+        Some(mark) => button.paint_order(-1).child(mark),
+        // Something in its place, so the words stay the same ones when it comes and goes.
+        None => button.hover_fill(ink::raised_hover()).child(
+            el().key("not-chosen")
+                .pin(Some(0.0), Some(0.0), None, None)
+                .a11y_hidden(),
+        ),
+    }
+}
+
+/// One of a few separate buttons of which one is chosen. `group` is the same for all of them.
+pub fn choice<M>(group: &str, label: &str, on: bool, press: impl rune::IntoPressHandler<M>) -> El {
+    let place = row()
+        .key(format!("{group}-{label}"))
+        .role("radio")
+        .h(32.0)
+        .px(14.0)
+        .center()
+        .radius(ROUND)
+        .fill(ink::raised());
+    slot(place, on.then(|| chosen(group, ROUND, ink::accent())))
+        .child(
+            text(label.to_string())
+                .font(style(14.5, 700.0))
+                .color(ink::text()),
+        )
+        .on_press(press)
+}
+
 /// A few things of which one is chosen, side by side. `pick` gets which was pressed.
 pub fn segmented(
     key: &'static str,
@@ -266,7 +342,7 @@ pub fn segmented(
         .fill(ink::raised())
         .children(labels.into_iter().enumerate().map(|(i, (label, on))| {
             let pick = pick.clone();
-            row()
+            let place = row()
                 .key(format!("{key}-{i}"))
                 .role("radio")
                 .label(label.clone())
@@ -274,13 +350,8 @@ pub fn segmented(
                 .px(6.0)
                 .grow(1.0)
                 .center()
-                .radius(ROUND - 2.0)
-                .fill(if on { ink::accent() } else { ink::clear() })
-                .hover_fill(if on {
-                    ink::accent()
-                } else {
-                    ink::raised_hover()
-                })
+                .radius(ROUND - 2.0);
+            slot(place, on.then(|| chosen(key, ROUND - 2.0, ink::accent())))
                 .child(text(label).font(style(13.0, 500.0)).color(if on {
                     ink::text()
                 } else {
@@ -302,34 +373,12 @@ pub fn field(
         .on_edit(lens)
 }
 
-/// A steady colour per person, kept clear of the red that belongs to playback.
-pub fn name_color(id: &str) -> Color {
-    name_shade(id, 0.7, 0.82)
-}
-
-/// The same colour, dark, for behind their initial.
-pub fn name_fill(id: &str) -> Color {
-    name_shade(id, 0.35, 0.3)
-}
-
-fn name_shade(id: &str, saturation: f32, lightness: f32) -> Color {
-    let hash = id
-        .chars()
-        .fold(0u32, |hash, c| hash.wrapping_mul(31).wrapping_add(c as u32));
-    let hue = (40 + hash % 270) as f32;
-    let spread = saturation * lightness.min(1.0 - lightness);
-    let channel = |n: f32| {
-        let k = (n + hue / 30.0) % 12.0;
-        let c = lightness - spread * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0);
-        (c * 255.0).round() as u8
-    };
-    Color::srgb_u8(channel(0.0), channel(8.0), channel(4.0))
-}
-
 pub fn notice(title: &str, body: &str, action: Option<El>) -> El {
     col()
         .key("notice")
         .max_w(440.0)
+        .shrink()
+        .min_w(0.0)
         .padding(24.0)
         .gap(8.0)
         .items_center()
@@ -355,17 +404,17 @@ pub fn slider(
     set: impl Fn(&mut Ui, f32, Phase) + 'static,
 ) -> El {
     const HEIGHT: f32 = 20.0;
-    const KNOB: f32 = 12.0;
-    let color = if key == "seek" {
-        ink::accent()
+    // The film's own line is the one that stands out.
+    let (color, thick, knob) = if key == "seek" {
+        (ink::accent(), 8.0, SEEK_KNOB)
     } else {
-        ink::text()
+        (ink::text(), 4.0, 12.0)
     };
-    let travel = (width - KNOB).max(1.0);
+    let travel = (width - knob).max(1.0);
     let line = |w: f32, fill: Color| {
-        el().absolute(0.0, (HEIGHT - 4.0) / 2.0)
-            .size(w.max(0.0), 4.0)
-            .radius(2.0)
+        el().absolute(0.0, (HEIGHT - thick) / 2.0)
+            .size(w.max(0.0), thick)
+            .radius(thick / 2.0)
             .fill(fill)
             .a11y_hidden()
     };
@@ -380,15 +429,15 @@ pub fn slider(
                 ui.scrub = None;
                 return;
             }
-            set(ui, ((d.x - KNOB / 2.0) / travel).clamp(0.0, 1.0), d.phase);
+            set(ui, ((d.x - knob / 2.0) / travel).clamp(0.0, 1.0), d.phase);
             tx.instant();
         })
         .child(line(width, Color::srgb(0xffffff).alpha(0.25)))
-        .child(line(KNOB / 2.0 + part * travel, color))
+        .child(line(knob / 2.0 + part * travel, color))
         .child(
-            el().absolute(part * travel, (HEIGHT - KNOB) / 2.0)
-                .size(KNOB, KNOB)
-                .radius(KNOB / 2.0)
+            el().absolute(part * travel, (HEIGHT - knob) / 2.0)
+                .size(knob, knob)
+                .radius(knob / 2.0)
                 .fill(color)
                 .a11y_hidden(),
         )

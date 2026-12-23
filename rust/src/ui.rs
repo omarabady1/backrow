@@ -8,7 +8,7 @@ use crate::engine::{Command, Engine, Finding, Flash, Playing, Snapshot};
 use crate::library::{Library, Settings};
 use crate::mpv::Mpv;
 use crate::parties::{self, Party};
-use crate::people_view::{fits_both, side};
+use crate::people_view::{fits_both, free_width, side};
 use crate::player::{MESSAGE_SHOWS, bottom_bar, done_by, looking, middle, top_bar};
 use crate::player_panels::{
     closed_sheet, copy_card, ended_card, episodes_panel, host_sheet, place_episodes, question_card,
@@ -33,7 +33,7 @@ const HIDE_AFTER: Duration = Duration::from_millis(2500);
 /// How long a problem shows while browsing.
 const NOTICE_SHOWS: Duration = Duration::from_secs(8);
 /// How long the question about a movie shows after leaving its party.
-const ENDED_SHOWS: Duration = Duration::from_secs(15);
+const ENDED_SHOWS: Duration = Duration::from_secs(4);
 /// How long it says who paused or moved the movie.
 const DONE_SHOWS: Duration = Duration::from_secs(4);
 /// "Copied" shows this long.
@@ -43,7 +43,7 @@ const FLASH_SHOWS: Duration = Duration::from_secs(3);
 /// Movies whose time is up are deleted at the start, and again this often.
 const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 /// How much of the picture's foot the controls cover, in points.
-const CONTROLS_TAKE: f32 = 86.0;
+const CONTROLS_TAKE: f32 = 98.0;
 pub const JUMP_SEC: f64 = 10.0;
 /// Something to be sure about first.
 #[derive(Clone, PartialEq)]
@@ -129,7 +129,7 @@ pub struct Ui {
     /// Where the person is dragging the playhead to.
     pub scrub: Option<f64>,
     moved: Instant,
-    controls: bool,
+    pub controls: bool,
     /// The newest chat message, and when it arrived.
     pub heard: Option<(u64, Instant)>,
     pub copied: Option<(Copied, Instant)>,
@@ -240,6 +240,10 @@ impl Ui {
         self.send(Command::LiftSubtitles(f64::from(part)));
     }
 
+    pub fn window_height(&self) -> f32 {
+        self.height
+    }
+
     /// The person's name for friends, kept for next time.
     pub fn take_name(&mut self) -> String {
         let name = self.name.text.trim().to_string();
@@ -306,6 +310,11 @@ impl Ui {
         }
         let now = self.library.settings().upload_limit.to_string();
         self.upload.replace_text(&now);
+    }
+
+    /// Closes the line about the movie that waits for an answer. It can be kept later.
+    pub fn close_ended(&mut self) {
+        self.ended = None;
     }
 
     pub fn keep_download(&mut self, info_hash: &str) {
@@ -815,13 +824,23 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
         lately(ui.flash.as_ref().map(|(_, at)| *at), FLASH_SHOWS),
     ];
     let passed = std::mem::replace(&mut ui.passing, passing) != passing;
+    if passed {
+        // What shows for a moment fades, though it goes by itself.
+        tx.animated();
+    }
     news || passed || ui.s.number != before.number
 }
 
 /// Whether there was anything new to show.
 fn take_in_browsing(ui: &mut Ui, tx: &mut Tx) -> bool {
     ui.browse.scale = tx.scale();
+    let has_details = |ui: &Ui| ui.browse.open.as_ref().is_some_and(|o| o.details.is_some());
+    let had_details = has_details(ui);
     let arrived = ui.browse.take_in();
+    if has_details(ui) != had_details {
+        // They ease in under the title's name.
+        tx.animated();
+    }
     let searched = ui.browse.found.0.clone();
     if let Some(wait) = ui.browse.search_when_rested() {
         tx.wake_after(wait + Duration::from_millis(5));
@@ -920,6 +939,8 @@ fn follow_party(ui: &mut Ui, before: &Snapshot, tx: &mut Tx) {
     if number(&ui.s) != number(before) {
         ui.ended = Some(Instant::now());
         tx.wake_after(ENDED_SHOWS + Duration::from_millis(20));
+        // Nobody pressed anything for this, and it still slides in.
+        tx.animated();
     }
 }
 
@@ -1057,7 +1078,8 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         root = root.child(
             el().key("middle")
                 .absolute(0.0, 0.0)
-                .size(width, height)
+                .size(free_width(ui, width), height)
+                .px(16.0)
                 .center()
                 .child(message),
         );
@@ -1065,8 +1087,9 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let flashes = |(_, at): &&(Flash, Instant)| at.elapsed() < FLASH_SHOWS;
     if ui.flash.as_ref().filter(flashes).is_some() {
         root = root.children(flash_line(ui, width));
-    } else if ui.done.is_some_and(|at| at.elapsed() < DONE_SHOWS) {
-        root = root.children(done_by(ui, width));
+    } else {
+        let lately = ui.done.is_some_and(|at| at.elapsed() < DONE_SHOWS);
+        root = root.children(done_by(ui, lately, free_width(ui, width)));
     }
     if ui.browse.panel.is_none() {
         // The episodes open in the same place.

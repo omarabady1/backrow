@@ -4,7 +4,7 @@
 use crate::addon_parse::Episode;
 use crate::browse::{Panel, episode_title};
 use crate::browse_view::{
-    heading, known_name, line_across, picture, season_pill, sheet, tag, words,
+    PAD, heading, known_name, line_across, picture, season_pill, sheet, tag, words,
 };
 use crate::catalog::seasons;
 use crate::copies::delay_name;
@@ -16,7 +16,7 @@ use crate::playing::Watch;
 use crate::settings_view::limits;
 use crate::ui::{Question, Ui};
 use crate::widgets::*;
-use rune::{Color, El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
+use rune::{Color, El, GrowthSpec, ScrollSpec, Transition, Tx, col, el, row, text};
 use std::rc::Rc;
 
 /// Every episode here is this tall, so the list can open at the one that's playing.
@@ -27,8 +27,8 @@ const LIST: &str = "panel-list";
 
 /// Every season and episode of the show that's playing, to switch without leaving.
 pub fn episodes_panel(panel: &Panel, width: f32, height: f32) -> El {
-    let wide = (width - 44.0).min(440.0);
-    let tall = (height - 76.0 - 100.0).max(200.0);
+    let wide = (width - 2.0 * PAD).min(440.0);
+    let tall = (height - 84.0 - 112.0).max(200.0);
     let inside = wide - 32.0;
     let head = row()
         .gap(8.0)
@@ -52,7 +52,7 @@ pub fn episodes_panel(panel: &Panel, width: f32, height: f32) -> El {
         ));
     let mut card = col()
         .key("episodes-panel")
-        .pin(None, Some(76.0), Some(22.0), None)
+        .pin(None, Some(84.0), Some(PAD), None)
         .w(wide)
         .max_h(tall)
         .padding(16.0)
@@ -82,12 +82,17 @@ pub fn episodes_panel(panel: &Panel, width: f32, height: f32) -> El {
                 .gap(8.0)
                 .scroll_x()
                 .children(seasons.into_iter().map(|season| {
-                    season_pill(season, season == panel.season, |ui, season, tx| {
-                        tx.scroll_to_instant(LIST, 0.0, 0.0);
-                        if let Some(panel) = &mut ui.browse.panel {
-                            panel.season = season;
-                        }
-                    })
+                    season_pill(
+                        "panel-seasons",
+                        season,
+                        season == panel.season,
+                        |ui, season, tx| {
+                            tx.scroll_to_instant(LIST, 0.0, 0.0);
+                            if let Some(panel) = &mut ui.browse.panel {
+                                panel.season = season;
+                            }
+                        },
+                    )
                 })),
         );
     }
@@ -231,7 +236,7 @@ const CARD: f32 = 320.0;
 fn small_card(title: &str, beside: Option<String>) -> El {
     col()
         .key("copy-card")
-        .pin(None, None, Some(22.0), Some(72.0))
+        .pin(None, None, Some(PAD), Some(82.0))
         .w(CARD + 36.0)
         .padding(18.0)
         .gap(12.0)
@@ -452,7 +457,6 @@ pub fn speed(bytes_per_sec: u64) -> String {
 // ---- the host's tools ----
 
 pub fn host_sheet(ui: &Ui, width: f32, height: f32) -> El {
-    let waits = ui.s.room.as_ref().is_some_and(|room| room.wait_for_slow);
     let line = |name: &str, what: &str, button: El| {
         row()
             .key(format!("tool-{name}"))
@@ -493,13 +497,6 @@ pub fn host_sheet(ui: &Ui, width: f32, height: f32) -> El {
     let body = vec![
         col().key("load").gap(10.0).children(load),
         line_across(),
-        line(
-            "Wait for slow connections",
-            "Pause everyone while someone is still loading.",
-            switch("Wait for slow connections", waits, move |ui: &mut Ui| {
-                ui.send(Command::WaitForSlow(!waits));
-            }),
-        ),
         line(
             "End the party",
             "Everyone leaves the room, and each person decides whether to keep their copy.",
@@ -683,7 +680,7 @@ pub fn ended_card(ui: &Ui, width: f32) -> Option<El> {
     }
     let keep = ended.info_hash.clone();
     let rest = format!(
-        " ({}) stays on this PC for 7 days, unless you keep it.",
+        " ({}) stays for 7 days. You can also keep it later, in Downloads.",
         download.how_much()
     );
     Some(
@@ -701,11 +698,11 @@ pub fn ended_card(ui: &Ui, width: f32) -> Option<El> {
                     .pr(8.0)
                     .py(8.0)
                     .radius(12.0)
-                    .fill(ink::raised())
+                    .fill(ink::pink())
                     .child(
                         name_first(&download.name, &rest)
                             .font(style(14.0, 400.0))
-                            .color(ink::text())
+                            .color(ink::page())
                             .wrap()
                             .grow(1.0)
                             .shrink()
@@ -713,7 +710,19 @@ pub fn ended_card(ui: &Ui, width: f32) -> Option<El> {
                     )
                     .child(pill("Keep it", true, move |ui: &mut Ui| {
                         ui.keep_download(&keep);
-                    })),
-            ),
+                    }))
+                    .child(
+                        el().key("close-ended")
+                            .size(36.0, 36.0)
+                            .center()
+                            .radius(ROUND)
+                            .hover_fill(ink::page().alpha(0.12))
+                            .label("Close")
+                            .help("Close")
+                            .child(draw(icon::CLOSE, 19.0, false, ink::page()))
+                            .on_press(|ui: &mut Ui| ui.close_ended()),
+                    ),
+            )
+            .transition(Transition::offset(0.0, 90.0).combined(Transition::opacity())),
     )
 }

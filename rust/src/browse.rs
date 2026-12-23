@@ -67,6 +67,8 @@ pub struct Shelf {
 
 pub struct OpenTitle {
     pub card: Card,
+    /// The poster it was opened from, which goes up to the page and comes back.
+    pub from: Option<String>,
     /// None while they're on their way.
     pub details: Option<Result<Details, String>>,
     pub season: u32,
@@ -366,11 +368,13 @@ impl Browse {
 
     // ---- a title's page ----
 
-    pub fn open_title(&mut self, card: Card) {
+    /// `from`: the poster that was pressed, if it was one.
+    pub fn open_title(&mut self, card: Card, from: Option<String>) {
         let (kind, id) = (card.kind.clone(), card.id.clone());
         self.tops.insert(TITLE, 0.0);
         self.open = Some(OpenTitle {
             card,
+            from,
             details: None,
             season: 1,
         });

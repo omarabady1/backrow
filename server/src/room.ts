@@ -68,7 +68,8 @@ export class Room extends DurableObject {
       }
       core.message(connection, event.data);
     });
-    socket.addEventListener("close", () => core.disconnect(connection));
+    // 1001: the app's window closed. BackRow up to 0.2.0 says no other goodbye when it does.
+    socket.addEventListener("close", (event) => core.disconnect(connection, event.code === 1001));
     socket.addEventListener("error", () => core.disconnect(connection));
     return new Response(null, { status: 101, webSocket: client });
   }

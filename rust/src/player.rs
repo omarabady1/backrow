@@ -1,19 +1,20 @@
 //! What's over the movie: its title and room, the controls, tracks and chat.
 
+use crate::browse_view::PAD;
 use crate::engine::{Command, RoomView};
-use crate::people_view::{SIDE_WIDTH, avatar, faces};
-use crate::protocol::{Status, spaced};
+use crate::people_view::{SIDE_WIDTH, faces, remove_button, who_is_ready};
+use crate::protocol::{ChatMessage, Member, Status, spaced};
 use crate::sync::format_time;
 use crate::torrents::Progress;
 use crate::ui::{JUMP_SEC, Ui};
 use crate::video::Video;
 use crate::widgets::*;
-use rune::{Color, Cursor, El, Phase, ScrollSpec, Transition, Tx, col, el, row, text};
+use rune::{Color, Cursor, Direction, El, Phase, ScrollSpec, Transition, Tx, col, el, row, text};
 use std::time::{Duration, Instant};
 
 /// With the chat closed, a new message shows over the movie this long.
 pub const MESSAGE_SHOWS: Duration = Duration::from_secs(7);
-pub const BAR_HEIGHT: f32 = 112.0;
+pub const BAR_HEIGHT: f32 = 124.0;
 /// How long finding people for a torrent is nothing unusual.
 const STILL_LOOKING: Duration = Duration::from_secs(90);
 
@@ -63,15 +64,16 @@ pub fn middle(ui: &Ui) -> Option<El> {
                  link to a video.",
                 Some(
                     row()
-                        .gap(8.0)
-                        .center_y()
+                        .flex_wrap()
+                        .gaps(8.0, 8.0)
+                        .justify_center()
                         .child(
                             row()
                                 .w(260.0)
-                                .h(36.0)
-                                .px(16.0)
+                                .h(38.0)
+                                .px(14.0)
                                 .center_y()
-                                .radius(18.0)
+                                .radius(ROUND)
                                 .fill(ink::raised())
                                 .child(address_field(ui).grow(1.0)),
                         )
@@ -114,43 +116,12 @@ pub fn middle(ui: &Ui) -> Option<El> {
             })),
         ));
     }
-    let room = s.room.as_ref();
-    let waiting = room
-        .filter(|r| {
-            r.playback
-                .as_ref()
-                .is_some_and(|p| p.status == Status::Waiting)
-        })
-        .map(|r| {
-            let names: Vec<&str> = r
-                .members
-                .iter()
-                .filter(|m| m.connected && m.buffering)
-                .map(|m| {
-                    if m.id == r.member_id {
-                        "you"
-                    } else {
-                        m.name.as_str()
-                    }
-                })
-                .collect();
-            format!(
-                "Waiting for {}",
-                if names.is_empty() {
-                    "everyone".into()
-                } else {
-                    names.join(", ")
-                }
-            )
-        });
-    if let Some(waiting) = waiting {
-        return Some(notice(
-            &waiting,
-            "The movie carries on by itself once everyone is ready.",
-            Some(pill("Carry on without them", false, |ui: &mut Ui| {
-                ui.send(Command::SkipWaiting)
-            })),
-        ));
+    let waiting = s.room.as_ref().filter(|room| {
+        let playback = room.playback.as_ref();
+        playback.is_some_and(|playback| playback.status == Status::Waiting)
+    });
+    if let Some(room) = waiting {
+        return Some(waiting_for(room));
     }
     (s.loading || s.buffering).then(|| {
         let how = s.download.as_ref().filter(|download| download.part < 1.0);
@@ -162,10 +133,49 @@ pub fn middle(ui: &Ui) -> Option<El> {
         .color(ink::text())
         .px(16.0)
         .py(8.0)
-        .radius(18.0)
+        .radius(ROUND)
         .fill(ink::glass())
         .enter_delay(0.4)
     })
+}
+
+/// The movie waits, for everyone, until each person can watch it.
+fn waiting_for(room: &RoomView) -> El {
+    let names = |holds: fn(&Member) -> bool| -> Vec<&str> {
+        let is_me = |m: &Member| m.id == room.member_id;
+        let held = room.members.iter().filter(|m| holds(m));
+        held.map(|m| if is_me(m) { "you" } else { &m.name })
+            .collect()
+    };
+    let gone = names(|m| !m.connected);
+    let broken = names(|m| m.connected && m.failed);
+    let loading = names(|m| m.connected && m.buffering);
+    let (who, why) = if !gone.is_empty() {
+        (
+            gone,
+            "The connection dropped. The movie goes on once they're back.",
+        )
+    } else if !broken.is_empty() {
+        (
+            broken,
+            "The movie doesn't play there yet. It goes on for everyone once it does.",
+        )
+    } else {
+        (
+            loading,
+            "The movie carries on by itself once everyone is ready.",
+        )
+    };
+    let title = match who.as_slice() {
+        [] => "Waiting for everyone".to_string(),
+        who => format!("Waiting for {}", who.join(", ")),
+    };
+    let stuck = room.members.iter().find(|m| {
+        let can_return = m.connected && !m.failed;
+        !can_return && m.id != room.member_id
+    });
+    let remove = stuck.filter(|_| room.can_remove()).map(remove_button);
+    notice(&title, why, remove)
 }
 
 /// Where a magnet link or a link to a video is pasted. Enter opens it.
@@ -200,9 +210,21 @@ fn speed(download: &Progress) -> String {
     )
 }
 
+/// The smallest window has room for the buttons only.
+const TIGHT: f32 = 900.0;
+const TOP_BUTTON: f32 = 44.0;
+/// Where the top bar ends and other things may start.
+pub const UNDER_TOP: f32 = 84.0;
+
+/// The space at the left and right of the controls.
+pub fn side_pad(width: f32) -> f32 {
+    if width < TIGHT { 16.0 } else { PAD }
+}
+
 pub fn top_bar(ui: &Ui, width: f32) -> El {
     let s = &ui.s;
-    let mut left = col().gap(2.0).min_w(0.0).shrink();
+    let tight = width < TIGHT;
+    let mut left = col().gap(1.0).min_w(0.0).shrink();
     // This PC knows a better name than the file's for what it chose.
     let title = ui
         .playing_title()
@@ -213,7 +235,7 @@ pub fn top_bar(ui: &Ui, width: f32) -> El {
         left = left.child(
             text(title.clone())
                 .key("title")
-                .font(style(15.0, 600.0))
+                .font(style(17.0, 700.0))
                 .color(ink::text())
                 .dir_by_paragraph()
                 .truncate(),
@@ -222,18 +244,22 @@ pub fn top_bar(ui: &Ui, width: f32) -> El {
     let mut bar = row()
         .key("top")
         .absolute(0.0, 0.0)
-        .size(width, 84.0)
-        .px(22.0)
-        .pt(16.0)
-        .gap(12.0)
+        .size(width, 130.0)
+        .px(side_pad(width))
+        .pt(20.0)
+        .gap(if tight { 8.0 } else { 12.0 })
         .items_start()
-        .gradient(Color::srgb(0x000000).alpha(0.7), ink::clear())
+        .gradient(ink::night().alpha(0.85), ink::night().alpha(0.0))
         .transition(Transition::opacity());
+    let big = |button: El| button.h(TOP_BUTTON).px(if tight { 12.0 } else { 18.0 });
     let company = ui.has_company();
     let back = || {
         icon_button(icon::LEFT, "Back to browsing", false, |ui: &mut Ui| {
             ui.leave();
         })
+        .size(TOP_BUTTON, TOP_BUTTON)
+        .fill(ink::raised())
+        .hover_fill(ink::raised_hover())
     };
     if let Some(room) = &s.room {
         let sync = match (
@@ -258,59 +284,61 @@ pub fn top_bar(ui: &Ui, width: f32) -> El {
         };
         // On their own, a room is nothing they need to know about.
         let line = (company || !room.online).then(|| {
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(el().size(7.0, 7.0).radius(3.5).fill(if room.online {
-                    ink::accent()
+            text(sync)
+                .key("sync")
+                .font(style(13.0, 400.0))
+                .color(if room.online {
+                    ink::muted()
                 } else {
-                    ink::faint()
-                }))
-                .child(
-                    text(format!("Room {} · {sync}", room.code))
-                        .key("sync")
-                        .font(style(13.0, 400.0))
-                        .color(ink::muted()),
-                )
+                    ink::warning()
+                })
+                .truncate()
         });
+        let lines = usize::from(title.is_some()) + usize::from(line.is_some());
         left = left.children(line);
         let label = match (&room.invite_code, ui.just_copied()) {
             (_, Some(_)) => "Copied".to_string(),
-            (Some(code), None) => format!("Invite {}", spaced(code)),
+            (Some(code), None) => format!("Code {}", spaced(code)),
             (None, None) => "Copy invite".into(),
         };
-        let alone = !company;
+        let way_out = if company {
+            big(pill("Leave", false, |ui: &mut Ui| ui.leave()))
+        } else {
+            back()
+        };
         bar = bar
-            .children(alone.then(back))
-            .child(left.pt(if alone { 6.0 } else { 0.0 }))
+            .child(way_out)
+            .child(left.pt(if lines > 1 { 0.0 } else { 10.0 }))
             .child(el().grow(1.0))
             .child(faces(ui, room))
-            .children(
-                (room.is_host && company)
-                    .then(|| pill("Host tools", false, |ui: &mut Ui| ui.host_tools = true)),
-            )
+            .children((room.is_host && company).then(|| {
+                big(pill("Host tools", false, |ui: &mut Ui| {
+                    ui.host_tools = true
+                }))
+            }))
             .child(
-                pill(&label, false, |ui: &mut Ui, tx: &mut Tx| ui.copy_invite(tx))
-                    .key("copy-invite")
-                    .help("Copy the invite for your friends"),
-            )
-            .children(company.then(|| pill("Leave", false, |ui: &mut Ui| ui.leave())));
+                big(button(&label, Paint::Pink, |ui: &mut Ui, tx: &mut Tx| {
+                    ui.copy_invite(tx)
+                }))
+                .key("copy-invite")
+                .help("Copy the invite for your friends"),
+            );
     } else {
         bar = bar
             .child(back())
-            .child(left.pt(6.0))
+            .child(left.pt(10.0))
             .child(el().grow(1.0))
-            .child(pill(
+            .child(big(button(
                 if s.opening_room {
                     "Opening a room…"
                 } else {
                     "Watch with friends"
                 },
-                false,
+                Paint::Pink,
                 |ui: &mut Ui| {
                     ui.start_room();
                 },
-            ));
+            )));
     }
     match &s.notice {
         Some(notice) => el()
@@ -321,12 +349,12 @@ pub fn top_bar(ui: &Ui, width: f32) -> El {
             .child(
                 text(notice.clone())
                     .key("notice-line")
-                    .absolute(22.0, 84.0)
-                    .font(style(13.0, 500.0))
+                    .absolute(side_pad(width), UNDER_TOP)
+                    .font(style(14.0, 500.0))
                     .color(ink::warning())
                     .px(14.0)
-                    .py(7.0)
-                    .radius(17.0)
+                    .py(8.0)
+                    .radius(ROUND)
                     .fill(ink::glass()),
             ),
         None => bar,
@@ -337,40 +365,41 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
     let s = &ui.s;
     let shown = ui.scrub.unwrap_or(s.time);
     let playing = s.playing;
+    // The arrow keys still change the volume in the smallest window.
+    let tight = width < TIGHT;
+    let pad = side_pad(width);
+    let around = if tight { 48.0 } else { 56.0 };
+    // Pressed, and the others haven't all yet.
+    let ready = s.room.as_ref().is_some_and(|room| {
+        room.asks_everyone() && room.me().is_some_and(|me| me.ready == Some(true))
+    });
+    let (what, face) = match (playing, ready) {
+        (true, _) => ("Pause", icon::PAUSE),
+        (false, true) => ("You're ready. Waiting for the others", icon::CHECK),
+        (false, false) => ("Play", icon::PLAY),
+    };
     let play = el()
         .key("play")
-        .size(44.0, 44.0)
+        .size(around, around)
         .center()
-        .radius(22.0)
-        .fill(ink::text())
+        .radius(around / 2.0)
+        .fill(if ready { ink::pink() } else { ink::text() })
         .hover_fill(ink::pink())
-        .label(if playing { "Pause" } else { "Play" })
-        .child(draw(
-            if playing { icon::PAUSE } else { icon::PLAY },
-            22.0,
-            true,
-            Color::srgb(0x000000),
-        ))
+        .label(what)
+        .help(what)
+        .child(draw(face, 26.0, !ready, ink::page()))
         .on_press(|ui: &mut Ui| ui.send(Command::TogglePlay));
-    let clock = row()
-        .child(
-            text(format_time(shown))
-                .key("time")
-                .font(digits(14.0, 600.0))
-                .color(ink::text()),
-        )
-        .child(
-            text(format!(" / {}", format_time(s.duration)))
-                .font(digits(14.0, 400.0))
-                .color(ink::muted()),
-        );
+    let time = row()
+        .center_y()
+        .gap(5.0)
+        .child(clock(&format_time(shown), 16.0, 700.0, ink::text()).key("time"))
+        .child(text("/").font(style(16.0, 400.0)).color(ink::muted()))
+        .child(clock(&format_time(s.duration), 16.0, 400.0, ink::muted()).key("length"));
     let volume = if s.muted {
         0.0
     } else {
         (s.volume / 100.0).clamp(0.0, 1.0) as f32
     };
-    // The smallest window has room for the buttons only. The arrow keys still change the volume.
-    let tight = width < 900.0;
     let title = ui.playing_title();
     let line = |line: String| {
         text(line)
@@ -389,7 +418,7 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
             .shrink()
             .min_w(0.0)
             .center_y()
-            .radius(15.0)
+            .radius(ROUND)
             .fill(if ui.download_open {
                 Color::srgb(0xffffff).alpha(0.14)
             } else {
@@ -427,7 +456,7 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
         )),
     };
     let controls = row()
-        .gap(6.0)
+        .gap(if tight { 4.0 } else { 6.0 })
         .center_y()
         .child(play)
         .child(el().w(4.0))
@@ -469,7 +498,7 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
             })
         }))
         .child(el().w(8.0))
-        .child(clock)
+        .child(time)
         .child(el().grow(1.0))
         .child(how)
         .children(title.and_then(|title| title.id.as_ref()).map(|_| {
@@ -520,17 +549,17 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
         .key("bottom")
         .absolute(0.0, height - BAR_HEIGHT)
         .size(width, BAR_HEIGHT)
-        .px(22.0)
+        .px(pad)
         .pt(26.0)
-        .gap(6.0)
-        .gradient(ink::clear(), Color::srgb(0x000000).alpha(0.85))
+        .gap(8.0)
+        .gradient(ink::night().alpha(0.0), ink::night().alpha(0.94))
         .transition(Transition::opacity())
         // A near miss of a button isn't a press on the picture, which pauses for everyone.
         .on_background_press(|_: &mut Ui| ())
-        .child(seek_marks(ui, width - 44.0).child(slider(
+        .child(seek_marks(ui, width - 2.0 * pad).child(slider(
             "seek",
             "Playback position",
-            width - 44.0,
+            width - 2.0 * pad,
             part,
             |ui, part, phase| {
                 let to = f64::from(part) * ui.s.duration;
@@ -553,7 +582,10 @@ fn seek_marks(ui: &Ui, width: f32) -> El {
     let mut places: Vec<i32> = chat
         .iter()
         .filter(|m| length > 0.0 && m.movie_time_sec > 0.0 && m.movie_time_sec <= length)
-        .map(|m| ((m.movie_time_sec / length) as f32 * (width - 12.0) + 5.0) as i32)
+        .map(|m| {
+            ((m.movie_time_sec / length) as f32 * (width - SEEK_KNOB) + SEEK_KNOB / 2.0 - 1.0)
+                as i32
+        })
         .collect();
     places.sort_unstable();
     places.dedup();
@@ -568,159 +600,197 @@ fn seek_marks(ui: &Ui, width: f32) -> El {
         }))
 }
 
-/// Who paused or moved the movie, for a moment.
-pub fn done_by(ui: &Ui, width: f32) -> Option<El> {
-    let action =
-        ui.s.room
-            .as_ref()?
-            .playback
-            .as_ref()?
-            .last_action
-            .as_ref()?;
-    let who = action.name.as_deref().unwrap_or("Someone");
+/// Who did what to the movie, in poster letters under the title: for a moment, or as long as a
+/// friend's pause lasts and the controls show.
+pub fn done_by(ui: &Ui, lately: bool, width: f32) -> Option<El> {
+    let room = ui.s.room.as_ref()?;
+    let playback = room.playback.as_ref()?;
+    let action = playback.last_action.as_ref()?;
+    let who = action.name.as_deref().unwrap_or("someone");
     let at = format_time(action.position_sec);
+    let asks = room.asks_everyone();
+    let stays = asks || (action.kind == "pause" && playback.status == Status::Paused);
+    if !lately && !(stays && ui.controls && ui.has_company()) {
+        return None;
+    }
     let line = match action.kind.as_str() {
-        "play" => name_first(who, &format!(" pressed play at {at}")),
-        "pause" => name_first(who, &format!(" paused at {at}")),
-        "seek" => name_first(who, &format!(" skipped to {at}")),
-        "stop" => name_first(who, " stopped the movie"),
-        "source" => name_first(who, " loaded a new movie"),
-        "resume" => text("Everyone's caught up, playing"),
-        "empty" => text(format!("Paused at {at} when everyone left")),
+        "seek" if !lately => "Paused".to_string(),
+        "wait" if playback.status == Status::Paused => {
+            // Once they're back or out, it's a pause like any other.
+            let gone = |m: &Member| !m.connected && action.name.as_ref() == Some(&m.name);
+            match room.members.iter().any(gone) {
+                true => format!("{who} lost connection"),
+                false => "Paused".into(),
+            }
+        }
+        "play" if room.waits_for_all() => "Everyone's ready".into(),
+        "play" => format!("Played by {who}"),
+        "pause" => format!("Paused by {who}"),
+        "seek" => format!("Skipped to {at} by {who}"),
+        "stop" => format!("Stopped by {who}"),
+        "source" => format!("New movie from {who}"),
+        "resume" => "Everyone's caught up".into(),
+        "empty" => format!("Paused at {at} when everyone left"),
         // The room says itself who it waits for.
         _ => return None,
     };
+    let most_wide = width - 2.0 * side_pad(width);
+    let most = if ui.window_height() < 600.0 {
+        40.0
+    } else {
+        60.0
+    };
+    let top = if ui.s.notice.is_some() {
+        UNDER_TOP + 44.0
+    } else {
+        UNDER_TOP
+    };
     Some(
         el().key("done")
-            .absolute(0.0, 76.0)
-            .w(width)
-            .center()
+            .absolute(0.0, 0.0)
+            .size(width, top + if asks { 300.0 } else { 150.0 })
+            // Without the controls there's nothing dark behind it yet.
+            .children((asks || !ui.controls).then(|| {
+                el().absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .gradient(ink::night().alpha(0.7), ink::night().alpha(0.0))
+            }))
             .child(
-                line.font(digits(13.0, 500.0))
-                    .color(ink::text())
-                    .px(16.0)
-                    .py(7.0)
-                    .radius(17.0)
-                    .fill(ink::glass()),
-            ),
+                col()
+                    .key("done-column")
+                    .absolute(side_pad(width), top)
+                    .max_w(most_wide)
+                    .gap(14.0)
+                    .items_start()
+                    .child(
+                        loud(&line, loud_size(&line, most_wide, 2.0, most))
+                            .key("done-line")
+                            // English words, whatever the name in them.
+                            .dir(Direction::Ltr)
+                            .max_w(most_wide)
+                            .max_lines(2)
+                            .text_shadow(0.0, 2.0, 10.0, ink::night().alpha(0.8)),
+                    )
+                    .children(asks.then(|| who_is_ready(room))),
+            )
+            .transition(Transition::opacity()),
     )
 }
 
-/// `jumps`: pressing its time takes everyone there.
-pub fn message(m: &crate::protocol::ChatMessage, jumps: bool) -> El {
+/// `jumps`: pressing its time takes everyone there. `named`: it says who wrote it, which the next
+/// ones by the same person don't.
+pub fn message(m: &ChatMessage, jumps: bool, named: bool) -> El {
     let to = m.movie_time_sec;
-    let at = text(format_time(to)).key("at").font(digits(12.0, 500.0));
-    let said = col()
-        .gap(2.0)
-        .grow(1.0)
-        .min_w(0.0)
+    let at = text(format_time(to))
+        .key("at")
+        .font(style(14.0, 700.0).lh(20.0))
+        .color(ink::accent_text());
+    let at = if jumps {
+        at.cursor(Cursor::Pointer)
+            .help("Take everyone to this moment")
+            .on_press(move |ui: &mut Ui| ui.send(Command::Seek(to)))
+    } else {
+        at
+    };
+    col()
+        .key(format!("m{}", m.id))
+        .gap(5.0)
+        .items_start()
+        .children(named.then(|| {
+            text(m.name.clone())
+                .font(style(13.5, 700.0))
+                .color(ink::muted())
+                .dir_by_paragraph()
+                .truncate()
+        }))
         .child(
             row()
-                .gap(8.0)
-                .items_baseline()
+                .max_w_full()
+                .px(13.0)
+                .py(9.0)
+                .gap(7.0)
+                .items_start()
+                .corners([12.0, 12.0, 12.0, 2.0])
+                .fill(ink::raised())
+                .child(at)
                 .child(
-                    text(m.name.clone())
-                        .font(style(13.0, 600.0))
-                        .color(name_color(&m.member_id)),
-                )
-                .child(if jumps {
-                    at.color(ink::accent_text())
-                        .cursor(Cursor::Pointer)
-                        .on_press(move |ui: &mut Ui| ui.send(Command::Seek(to)))
-                } else {
-                    at.color(ink::faint())
-                }),
+                    text(m.text.clone())
+                        .font(style(14.5, 400.0).lh(20.0))
+                        .color(ink::text())
+                        .dir_by_paragraph()
+                        .wrap()
+                        .shrink()
+                        .min_w(0.0),
+                ),
         )
-        .child(
-            text(m.text.clone())
-                .font(style(14.0, 400.0))
-                .color(ink::text())
-                .dir_by_paragraph()
-                .wrap(),
-        );
-    row()
-        .key(format!("m{}", m.id))
-        .gap(10.0)
-        .items_start()
-        .child(avatar(&m.member_id, &m.name, 28.0))
-        .child(said)
 }
 
-/// The chat, in what's left of the column at the side.
-pub fn chat_panel(ui: &Ui, room: &RoomView) -> El {
+/// The chat: what was said, and a field for more. It takes what's left of the panel at the side.
+pub fn chat_part(ui: &Ui, room: &RoomView) -> El {
     let send = |ui: &mut Ui, _: &mut Tx| {
         ui.send(Command::Chat(ui.draft.text.clone()));
         ui.draft.replace_text("");
     };
+    let mut before = None;
+    let said = room.chat.iter().map(|m| {
+        let named = before != Some(&m.member_id);
+        before = Some(&m.member_id);
+        message(m, true, named).pt(if named { 5.0 } else { 0.0 })
+    });
     col()
         .key("chat")
-        .w(SIDE_WIDTH)
+        .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .padding(16.0)
         .gap(12.0)
-        .radius(20.0)
-        .fill(ink::glass())
         .label("Chat")
-        // The movie under it isn't there to press.
-        .on_background_press(|_: &mut Ui| ())
-        .child(
-            row()
-                .center_y()
-                .child(
-                    text("Chat")
-                        .font(style(16.0, 600.0))
-                        .color(ink::text())
-                        .role("heading")
-                        .grow(1.0),
-                )
-                .child(icon_button(
-                    icon::CLOSE,
-                    "Close chat",
-                    false,
-                    |ui: &mut Ui, tx: &mut Tx| ui.show_chat(false, tx),
-                )),
-        )
         .child(
             col()
                 .key("messages")
-                .gap(12.0)
+                .gap(5.0)
                 .children(room.chat.is_empty().then(|| {
                     text(
                         "No messages yet. Everything you send is stamped with the scene it's \
                          about.",
                     )
-                    .font(style(13.0, 400.0))
+                    .font(style(13.5, 400.0))
                     .color(ink::faint())
                     .wrap()
                 }))
-                .children(room.chat.iter().map(|m| message(m, true)))
+                .children(said)
                 .scroll(ScrollSpec::stick_bottom())
                 .grow(1.0)
                 .min_h(0.0),
         )
         .child(
             row()
-                .h(40.0)
-                .center_y()
-                .radius(20.0)
-                .fill(ink::raised())
+                .gap(8.0)
                 .child(
-                    field(
-                        &ui.draft,
-                        &format!("Message at {}", format_time(ui.s.time)),
-                        |ui| &mut ui.draft,
-                    )
-                    .key("draft")
-                    .label("Message")
-                    .dir_by_paragraph()
-                    .on_submit(send)
-                    // Its own padding, so a click anywhere in the pill lands in the field.
-                    .pl(16.0)
-                    .py(10.0)
-                    .grow(1.0),
+                    row()
+                        .h(46.0)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .center_y()
+                        .radius(ROUND)
+                        .fill(ink::raised())
+                        .child(
+                            field(
+                                &ui.draft,
+                                &format!("Message at {}", format_time(ui.s.time)),
+                                |ui| &mut ui.draft,
+                            )
+                            .key("draft")
+                            .label("Message")
+                            .dir_by_paragraph()
+                            .on_submit(send)
+                            // Its own padding, so a click anywhere in the box lands in the field.
+                            .px(14.0)
+                            .py(12.0)
+                            .grow(1.0),
+                        ),
                 )
-                .child(el().padding(3.0).child(pill("Send", true, send).h(34.0))),
+                .child(pill("Send", true, send).h(46.0)),
         )
 }
 
@@ -736,9 +806,9 @@ pub fn heard(ui: &Ui) -> Option<El> {
             .max_w(SIDE_WIDTH)
             .px(16.0)
             .py(12.0)
-            .radius(16.0)
+            .radius(12.0)
             .fill(ink::glass())
             .transition(Transition::opacity())
-            .child(message(found, true)),
+            .child(message(found, true, true)),
     )
 }

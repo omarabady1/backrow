@@ -27,14 +27,16 @@ it does, so nothing gets lost on the way: `[x]` is here, `[ ]` isn't yet.
 - [x] New here: an 8-digit invite code instead of the link (needs the room server from this branch;
       with an older one, or for friends on 0.2.0, there's the link)
 - [x] Who's in the room, with their faces and how they're doing, and a button for it at the top
-- [x] In step: play, pause, seek, waiting for someone who's loading, carrying on without them
+- [x] In step: play, pause, seek, waiting for someone who's loading
+- [x] New here: a pause ends once everyone has pressed play, and the movie waits for someone whose
+      connection drops (needs the room server from this branch). Carrying on without someone is gone
 - [x] Chat with the movie's time, jump to a message's time, a pop-up while the chat is closed
 - [x] Every movie gets a room of its own, so inviting friends is one press; with no internet for the
       room, it plays without one
 - [x] Starting an empty party
 - [x] Past parties: rejoin, start again, remove
 - [x] Ending a party for everyone, and stopping the movie for everyone
-- [x] Removing someone from the room; "wait for everyone" on or off
+- [x] Removing someone from the room. "Wait for everyone" is always on now
 - [x] Keep or delete a movie when the party ends; deleted after 7 days without an answer
 - [x] The downloads list: keep, show in folder, delete
 - [x] Settings: name, movies folder, always keep, download speed, upload limit

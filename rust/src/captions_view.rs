@@ -1,7 +1,7 @@
 //! The subtitle menu: what the movie has, what's online, their timing and look. The sound tracks
 //! are here too.
 
-use crate::browse_view::words;
+use crate::browse_view::{PAD, words};
 use crate::engine::{Command, Search, Showing, Track, is_same};
 use crate::protocol::SharedSubtitle;
 use crate::release;
@@ -184,12 +184,12 @@ pub fn track_menu(ui: &Ui, height: f32) -> El {
         Tab::Online(language) => online_list(ui, language),
         Tab::Sound => sound_list(ui),
     };
-    let tall = (height - 72.0 - 16.0 - FIXED).clamp(88.0, 330.0);
+    let tall = (height - 82.0 - 16.0 - FIXED).clamp(88.0, 330.0);
     let mut card = col()
         .key("track-menu")
-        .pin(None, None, Some(22.0), Some(72.0))
+        .pin(None, None, Some(PAD), Some(82.0))
         .w(WIDE)
-        .max_h(height - 72.0 - 12.0)
+        .max_h(height - 82.0 - 12.0)
         .padding(16.0)
         .gap(12.0)
         .radius(12.0)
@@ -339,7 +339,7 @@ fn line_row(
     press: impl Fn(&mut Ui) + 'static,
 ) -> El {
     let on = state.is_some();
-    row()
+    let line = row()
         .key(format!("line-{key}"))
         .role("radio")
         .label(name.to_string())
@@ -348,38 +348,40 @@ fn line_row(
         .py(8.0)
         .gap(10.0)
         .center_y()
-        .radius(12.0)
-        .fill(if on { ink::raised() } else { ink::clear() })
-        .hover_fill(ink::raised())
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .child(
-                    text(name.to_string())
-                        .font(style(14.0, if on { 600.0 } else { 400.0 }))
-                        .color(ink::text())
-                        .dir_by_paragraph()
-                        .truncate(),
-                )
-                .children((!meta.is_empty()).then(|| {
-                    text(meta.join(" · "))
-                        .font(style(12.0, 400.0))
-                        .color(ink::muted())
-                        .truncate()
-                })),
-        )
-        .children(state.map(|state| {
-            match state {
-                "" => draw(icon::CHECK, 16.0, false, ink::text()),
-                state => text(state.to_string())
+        .radius(12.0);
+    slot(
+        line,
+        on.then(|| chosen("subtitle-line", 12.0, ink::raised())),
+    )
+    .child(
+        col()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .child(
+                text(name.to_string())
+                    .font(style(14.0, if on { 600.0 } else { 400.0 }))
+                    .color(ink::text())
+                    .dir_by_paragraph()
+                    .truncate(),
+            )
+            .children((!meta.is_empty()).then(|| {
+                text(meta.join(" · "))
                     .font(style(12.0, 400.0))
-                    .color(ink::muted()),
-            }
-        }))
-        .help(name.to_string())
-        .on_press(press)
+                    .color(ink::muted())
+                    .truncate()
+            })),
+    )
+    .children(state.map(|state| {
+        match state {
+            "" => draw(icon::CHECK, 16.0, false, ink::text()),
+            state => text(state.to_string())
+                .font(style(12.0, 400.0))
+                .color(ink::muted()),
+        }
+    }))
+    .help(name.to_string())
+    .on_press(press)
 }
 
 // ---- timing and look ----
@@ -518,14 +520,14 @@ pub fn flash_line(ui: &Ui, width: f32) -> Option<El> {
     };
     Some(
         el().key("flash")
-            .absolute(0.0, 76.0)
+            .absolute(0.0, 84.0)
             .w(width)
-            .px(22.0)
+            .px(PAD)
             .center()
             .child(
                 line.font(style(13.0, 500.0))
                     .color(ink::text())
-                    .max_w((width - 44.0).min(620.0))
+                    .max_w((width - 2.0 * PAD).min(620.0))
                     .truncate()
                     .px(16.0)
                     .py(7.0)

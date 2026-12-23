@@ -78,8 +78,8 @@ function Try-Browsing($name, $video) {
   Click $app -425 220
   Start-Sleep 4
   Picture "$name-title"
-  # The page's cross, and the settings button that's under it.
-  Click $app 446 -294
+  # Back from the page, and into the settings.
+  Click $app -442 -290
   Start-Sleep 1
   Click $app 446 -294
   Start-Sleep 2

@@ -152,6 +152,10 @@ pub struct Member {
     pub buffering: bool,
     #[serde(default)]
     pub failed: bool,
+    /// Pressed play since the pause: the movie goes on once everyone has. None from a room server
+    /// where one person pressing play is enough.
+    #[serde(default)]
+    pub ready: Option<bool>,
     /// Their app is older than the room server.
     #[serde(default)]
     pub outdated: bool,
@@ -171,13 +175,6 @@ pub struct MemberStats {
     pub progress: f64,
     pub peers: u32,
     pub buffered_sec: f64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RoomSettings {
-    /// Everyone pauses while someone is loading.
-    pub wait_for_buffering: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -274,6 +271,8 @@ pub enum ClientMessage {
         #[serde(skip_serializing_if = "Option::is_none")]
         host_key: Option<String>,
         protocol_version: u32,
+        /// This app shows who's ready, so the room needn't say it in words.
+        shows_ready: bool,
     },
     Ping {
         client_time: f64,
@@ -298,12 +297,8 @@ pub enum ClientMessage {
     Stop {
         base_version: u64,
     },
-    SkipWaiting,
     Stats {
         stats: Option<MemberStats>,
-    },
-    SetWaitForBuffering {
-        enabled: bool,
     },
     Kick {
         member_id: String,
@@ -356,7 +351,6 @@ pub enum ServerMessage {
         playback: Playback,
         members: Vec<Member>,
         chat: Vec<ChatMessage>,
-        settings: RoomSettings,
         #[serde(default)]
         subtitles: Vec<SharedSubtitle>,
         #[serde(default)]
@@ -377,9 +371,6 @@ pub enum ServerMessage {
     },
     SubtitleShift {
         subtitle_shift: Option<HostShift>,
-    },
-    Settings {
-        settings: RoomSettings,
     },
     State {
         playback: Playback,
@@ -443,19 +434,41 @@ impl Invited {
         if let Some(invite) = parse_invite(typed) {
             return Ok(Invited::Link(invite));
         }
-        // However it's written: "4821 7390", "4821-7390" or in Arabic digits.
-        let is_filler = |c: &char| !c.is_whitespace() && !c.is_control() && !is_mark(*c);
-        let digits: Option<String> = typed
-            .chars()
-            .filter(is_filler)
-            .filter(|c| !matches!(c, '-' | '–' | '—'))
-            .map(digit)
-            .collect();
+        let digits = code_digits(typed);
         match digits {
             Some(digits) if digits.len() == INVITE_CODE_LENGTH => Ok(Invited::Code(digits)),
             Some(digits) if !digits.is_empty() => Err("An invite code has 8 digits."),
             _ => Err("Type the 8-digit invite code, or paste an invite link."),
         }
+    }
+}
+
+/// The digits of a code, however it's written: "4821 7390", "4821-7390" or in Arabic digits. None
+/// when there's anything else in it.
+fn code_digits(typed: &str) -> Option<String> {
+    typed
+        .chars()
+        .filter(|c| !is_filler(*c))
+        .map(digit)
+        .collect()
+}
+
+/// What may stand between the digits of a code.
+fn is_filler(c: char) -> bool {
+    c.is_whitespace() || c.is_control() || is_mark(c) || matches!(c, '-' | '–' | '—')
+}
+
+/// A code that's being typed, as the field should show it, and where the caret goes. The space in
+/// the middle comes and goes by itself. None for what isn't a code, such as a link.
+pub fn typed_code(typed: &str, caret: usize) -> Option<(String, usize)> {
+    let digits = code_digits(typed)?;
+    let half = INVITE_CODE_LENGTH / 2;
+    let before = code_digits(typed.get(..caret)?)?.len();
+    let caret = before + usize::from(before > half);
+    if digits.len() > half {
+        Some((spaced(&digits), caret))
+    } else {
+        Some((digits, caret))
     }
 }
 
@@ -653,6 +666,34 @@ mod tests {
     }
 
     /// The room acts by itself too, and then says no name.
+    #[test]
+    fn spaces_a_code_while_its_typed() {
+        // `|` is the caret.
+        let typed = |field: &str| {
+            let caret = field.find('|').unwrap();
+            let (mut code, caret) = typed_code(&field.replace('|', ""), caret)?;
+            code.insert(caret, '|');
+            Some(code)
+        };
+        let shows = |field: &str, code: &str| assert_eq!(typed(field).as_deref(), Some(code));
+        shows("|", "|");
+        shows("4821|", "4821|");
+        shows("48217|", "4821 7|");
+        shows("4821 7390|", "4821 7390|");
+        // Deleting back over the space, and into it.
+        shows("4821 |", "4821|");
+        shows("4821|7390", "4821| 7390");
+        shows("482| 7390", "482|7 390");
+        // Typed in the middle.
+        shows("482|7390", "482|7 390");
+        shows("4829|1 7390", "4829| 17390");
+        // Pasted.
+        shows("48217390|", "4821 7390|");
+        shows(" 4821-7390\n|", "4821 7390|");
+        shows("٤٨٢١٧٣٩٠|", "4821 7390|");
+        assert_eq!(typed("https://backrow.example/r/ABC123#t=x|"), None);
+    }
+
     #[test]
     fn reads_a_wait() {
         let state = r#"{"type":"state","playback":{"status":"waiting","positionSec":21.5,

@@ -24,7 +24,13 @@ party on one PC.
   copies it. The faces beside it open the list of who's here, which also has the link, for friends on
   BackRow 0.2.0 or a room server that doesn't know codes yet. Join a party takes either, and lists the parties you were in: rejoin one, start a closed one again, or read its
   chat. The room is a normal one, so friends can be in this app or in BackRow 0.2.0. Host tools ends
-  the party or stops waiting for slow connections; the cross by a name removes them.
+  the party; the cross by a name removes them.
+- **Together:** nobody watches without the others. Anyone can pause, and the movie goes on once
+  everyone has pressed play; the paused screen shows who has. BackRow 0.2.0 says it in words, and
+  its play button counts too. When someone's copy is loading, or their connection drops, the movie
+  waits for them. After 30 seconds without them it stays paused until they're back, or the host
+  removes them. While the host is the one who's gone, anyone can remove people. This needs the room
+  server from this branch; with an older one, anyone's play starts the movie for everyone.
 - **Subtitles:** the button in the player, with what's in the file and what OpenSubtitles has in
   Arabic and English, closest to your file first. Files beside the movie are found too, and you can
   add one. What's picked is shared with the room, and the host's pick and timing go for everyone.
