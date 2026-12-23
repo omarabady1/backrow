@@ -106,6 +106,8 @@ impl Updates {
         command.args(["--updated", "/S"]);
         if reopen {
             command.arg("--force-run");
+            // So that the new one opens in front, as this one was.
+            rune::allow_foreground(None);
         }
         // Not in the app's own folder, which couldn't be replaced then.
         if let Some(folder) = installer.parent() {

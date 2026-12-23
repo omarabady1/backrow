@@ -11,6 +11,7 @@ Add-Type -Name Window -Namespace Check -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr w, int x, int y, int width, int height, bool repaint);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 public struct Point { public int X, Y; }
 [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr w, ref Point p);
 '@
@@ -186,6 +187,8 @@ Wait-For "the button puts it in" 90 { -not (Test-Path "$folder\marker.txt") -and
 Wait-For "and opens BackRow again" 60 { Get-Process BackRow -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $app.Id -and $_.MainWindowHandle -ne 0 } }
 Start-Sleep 4
 Picture "again"
+$front = [Check.Window]::GetForegroundWindow()
+Check "and in front of the others" (Get-Process BackRow | Where-Object { $_.MainWindowHandle -eq $front })
 Close-App (Window)
 Wait-For "the last installer is done" 90 { -not (Get-Process "BackRow*" -ErrorAction SilentlyContinue) }
 
