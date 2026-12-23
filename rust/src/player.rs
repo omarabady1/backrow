@@ -6,10 +6,10 @@ use crate::people_view::{SIDE_WIDTH, faces, remove_button, who_is_ready};
 use crate::protocol::{ChatMessage, Member, Status, spaced};
 use crate::sync::format_time;
 use crate::torrents::Progress;
-use crate::ui::{JUMP_SEC, Ui};
+use crate::ui::{Copied, JUMP_SEC, Ui};
 use crate::video::Video;
 use crate::widgets::*;
-use rune::{Color, Cursor, Direction, El, Phase, ScrollSpec, Transition, Tx, col, el, row, text};
+use rune::{Cursor, Direction, El, Phase, ScrollSpec, Transition, Tx, col, el, row, text};
 use std::time::{Duration, Instant};
 
 /// With the chat closed, a new message shows over the movie this long.
@@ -213,6 +213,9 @@ fn speed(download: &Progress) -> String {
 /// The smallest window has room for the buttons only.
 const TIGHT: f32 = 900.0;
 const TOP_BUTTON: f32 = 44.0;
+/// Wide enough for all they say, so they don't change size.
+const CODE_WIDTH: f32 = 146.0;
+const LINK_WIDTH: f32 = 106.0;
 /// Where the top bar ends and other things may start.
 pub const UNDER_TOP: f32 = 84.0;
 
@@ -296,11 +299,6 @@ pub fn top_bar(ui: &Ui, width: f32) -> El {
         });
         let lines = usize::from(title.is_some()) + usize::from(line.is_some());
         left = left.children(line);
-        let label = match (&room.invite_code, ui.just_copied()) {
-            (_, Some(_)) => "Copied".to_string(),
-            (Some(code), None) => format!("Code {}", spaced(code)),
-            (None, None) => "Copy invite".into(),
-        };
         let way_out = if company {
             big(pill("Leave", false, |ui: &mut Ui| ui.leave()))
         } else {
@@ -316,13 +314,7 @@ pub fn top_bar(ui: &Ui, width: f32) -> El {
                     ui.host_tools = true
                 }))
             }))
-            .child(
-                big(button(&label, Paint::Pink, |ui: &mut Ui, tx: &mut Tx| {
-                    ui.copy_invite(tx)
-                }))
-                .key("copy-invite")
-                .help("Copy the invite for your friends"),
-            );
+            .child(invite(ui, room, big));
     } else {
         bar = bar
             .child(back())
@@ -411,7 +403,7 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
     };
     // Opens the card about this PC's copy.
     let your_copy = |label: &'static str, word: String| {
-        row()
+        outlined(row())
             .key("your-copy")
             .h(30.0)
             .px(10.0)
@@ -420,11 +412,10 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
             .center_y()
             .radius(ROUND)
             .fill(if ui.download_open {
-                Color::srgb(0xffffff).alpha(0.14)
+                open_fill()
             } else {
                 ink::clear()
             })
-            .hover_fill(Color::srgb(0xffffff).alpha(0.2))
             .label(label)
             .help(label)
             .child(line(word))
@@ -567,14 +558,50 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
                 let to = f64::from(part) * ui.s.duration;
                 if phase == Phase::Up {
                     ui.scrub = None;
-                    ui.s.time = to;
-                    ui.send(Command::Seek(to));
+                    ui.seek(to);
                 } else {
                     ui.scrub = Some(to);
                 }
             },
         )))
         .child(controls)
+}
+
+/// The two ways to get friends in, each copied with a click: the code they type, and the link they
+/// open. The code's place is there while the room server is still asked for it.
+fn invite(ui: &Ui, room: &RoomView, big: impl Fn(El) -> El) -> El {
+    let copied = ui.just_copied();
+    let code = (!room.has_no_code).then(|| {
+        let label = match &room.invite_code {
+            Some(_) if copied == Some(Copied::Code) => "Copied".to_string(),
+            Some(code) => format!("Code {}", spaced(code)),
+            None => "Code •••• ••••".into(),
+        };
+        let button = button(&label, Paint::Pink, |ui: &mut Ui, tx: &mut Tx| {
+            ui.copy_code(tx)
+        });
+        big(button)
+            .key("copy-code")
+            .min_w(CODE_WIDTH)
+            .help("Copy the code, for friends to type in BackRow or on its website")
+    });
+    let paint = if code.is_some() {
+        Paint::Dark
+    } else {
+        Paint::Pink
+    };
+    let label = if copied == Some(Copied::Link) {
+        "Copied"
+    } else {
+        "Copy link"
+    };
+    let link = button(label, paint, |ui: &mut Ui, tx: &mut Tx| ui.copy_link(tx));
+    row().key("invite").gap(8.0).children(code).child(
+        big(link)
+            .key("copy-link")
+            .min_w(LINK_WIDTH)
+            .help("Copy the invite link, which opens BackRow"),
+    )
 }
 
 /// A tick over the seek bar for every moment someone wrote about.
@@ -695,7 +722,7 @@ pub fn message(m: &ChatMessage, jumps: bool, named: bool) -> El {
     let at = if jumps {
         at.cursor(Cursor::Pointer)
             .help("Take everyone to this moment")
-            .on_press(move |ui: &mut Ui| ui.send(Command::Seek(to)))
+            .on_press(move |ui: &mut Ui| ui.seek(to))
     } else {
         at
     };

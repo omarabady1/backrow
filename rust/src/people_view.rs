@@ -5,7 +5,7 @@ use crate::engine::{Command, RoomView};
 use crate::player::{UNDER_TOP, chat_part, heard, side_pad};
 use crate::protocol::{Member, Source, Status};
 use crate::seats::{SEAT_TALL, heads, seat};
-use crate::ui::{Copied, Question, Ui};
+use crate::ui::{Question, Ui};
 use crate::widgets::*;
 use rune::{Align, El, ScrollSpec, Transition, Tx, col, el, row, text};
 
@@ -73,9 +73,9 @@ pub fn side(ui: &Ui, room: &RoomView, width: f32, height: f32) -> El {
     let seats = if chat { left - GAP - LEAST_CHAT } else { left };
     let panel = if chat { panel.h(tall) } else { panel };
     let panel = if people {
-        panel.child(people_part(ui, room, seats))
+        panel.child(people_part(room, seats))
     } else {
-        panel.child(head("Chat", None, "Close chat", |ui, tx| {
+        panel.child(head("Chat", "Close chat", |ui, tx| {
             ui.show_chat(false, tx);
         }))
     };
@@ -88,14 +88,13 @@ pub fn side(ui: &Ui, room: &RoomView, width: f32, height: f32) -> El {
         )
 }
 
-fn head(title: &str, beside: Option<El>, close: &'static str, press: fn(&mut Ui, &mut Tx)) -> El {
+fn head(title: &str, close: &'static str, press: fn(&mut Ui, &mut Tx)) -> El {
     row()
         .key("side-head")
         .h(HEAD)
         .gap(4.0)
         .center_y()
         .child(loud(title, 28.0).grow(1.0).min_w(0.0))
-        .children(beside)
         .child(icon_button(icon::CLOSE, close, false, press))
 }
 
@@ -110,7 +109,7 @@ pub fn faces(ui: &Ui, room: &RoomView) -> El {
     let here: Vec<_> = everyone(room).filter(|(m, _)| m.connected).collect();
     let open = ui.shows_people() && ui.browse.panel.is_none();
     let count = format!("{} here", here.len());
-    row()
+    outlined(row())
         .key("faces")
         .h(44.0)
         .pl(10.0)
@@ -118,8 +117,11 @@ pub fn faces(ui: &Ui, room: &RoomView) -> El {
         .gap(4.0)
         .center_y()
         .radius(ROUND)
-        .fill(ink::raised())
-        .hover_fill(ink::raised_hover())
+        .fill(if open {
+            ink::raised_hover()
+        } else {
+            ink::raised()
+        })
         .label(format!("Who's here: {count}"))
         .help("Who's here")
         .children(
@@ -137,15 +139,7 @@ pub fn faces(ui: &Ui, room: &RoomView) -> El {
         .on_press(move |ui: &mut Ui| ui.show_people(!open))
 }
 
-fn people_part(ui: &Ui, room: &RoomView, most: f32) -> El {
-    // The code is at the top. The link is for those whose BackRow doesn't know codes yet.
-    let copied = ui.just_copied() == Some(Copied::Link);
-    let link = quiet(
-        if copied { "Copied" } else { "Copy link" },
-        |ui: &mut Ui, tx: &mut Tx| ui.copy_link(tx),
-    )
-    .key("copy-link")
-    .help("For friends on BackRow 0.2.0, which only knows links");
+fn people_part(room: &RoomView, most: f32) -> El {
     let large_tall = PLACE_TALL + (LARGE_PLACE - PLACE) * SEAT_TALL;
     let place = if room.members.len() <= FEW && large_tall <= most {
         (LARGE_PLACE, large_tall)
@@ -161,7 +155,7 @@ fn people_part(ui: &Ui, room: &RoomView, most: f32) -> El {
         tall
     };
     let alone = (room.members.len() == 1).then(|| {
-        text("Just you so far. Send friends the code to fill the row.")
+        text("Just you so far. Send friends the code or the link to fill the row.")
             .key("alone")
             .font(style(13.5, 400.0))
             .color(ink::muted())
@@ -173,7 +167,6 @@ fn people_part(ui: &Ui, room: &RoomView, most: f32) -> El {
         .label("In the room")
         .child(head(
             &format!("{} in the row", room.here()),
-            Some(link),
             "Close the list",
             |ui, _| ui.show_people(false),
         ))

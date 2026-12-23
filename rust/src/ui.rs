@@ -41,6 +41,10 @@ const NOTICE_SHOWS: Duration = Duration::from_secs(8);
 const ENDED_SHOWS: Duration = Duration::from_secs(4);
 /// How long it says who paused or moved the movie.
 const DONE_SHOWS: Duration = Duration::from_secs(4);
+/// The engine has heard of a press within this, even when it's busy.
+const ENGINE_HEARS: Duration = Duration::from_secs(1);
+/// A playhead this close to where it was put is there.
+const SAME_PLACE_SEC: f64 = 1.0;
 /// A second press on the movie within this long of the first makes it a double-click.
 const SECOND_PRESS: Duration = Duration::from_millis(350);
 /// What the player says this soon after it was asked for something is the answer.
@@ -157,6 +161,8 @@ pub struct Ui {
     pub tracks_open: bool,
     /// Where the person is dragging the playhead to.
     pub scrub: Option<f64>,
+    /// Where they let go of it, and when, until the engine has heard.
+    sought: Option<(f64, Instant)>,
     moved: Instant,
     pub controls: bool,
     /// The newest chat message, and when it arrived.
@@ -173,6 +179,8 @@ pub struct Ui {
     pub update: updates::Status,
     /// BackRow starts again once the update is in.
     reopen: bool,
+    /// The person looked for one themselves, and the page says that it did.
+    pub update_asked: bool,
     /// The line about an update was closed. It's installed when BackRow closes.
     pub update_waits: bool,
     first_invite: Option<String>,
@@ -249,6 +257,7 @@ impl Ui {
             expects_friends: false,
             tracks_open: false,
             scrub: None,
+            sought: None,
             moved: Instant::now(),
             controls: true,
             heard: None,
@@ -260,6 +269,7 @@ impl Ui {
             updates: Updates::default(),
             update: updates::Status::default(),
             reopen: false,
+            update_asked: false,
             update_waits: false,
             first_invite: launch.invite,
             first_link: None,
@@ -272,6 +282,13 @@ impl Ui {
         if let Some(engine) = &self.engine {
             engine.send(command);
         }
+    }
+
+    /// Goes to another place in the movie, for everyone.
+    pub fn seek(&mut self, to: f64) {
+        self.s.time = to;
+        self.sought = Some((to, Instant::now()));
+        self.send(Command::Seek(to));
     }
 
     fn set_controls(&mut self, showing: bool) {
@@ -398,7 +415,7 @@ impl Ui {
     }
 
     pub fn close_settings(&mut self) {
-        self.settings_open = false;
+        (self.settings_open, self.update_asked) = (false, false);
         self.take_name();
         self.take_upload_limit();
     }
@@ -438,6 +455,11 @@ impl Ui {
                 waker();
             }
         });
+    }
+
+    pub fn check_for_updates(&mut self) {
+        self.update_asked = true;
+        self.updates.check_now();
     }
 
     /// Closes BackRow, which installs the update that's ready, and opens it again.
@@ -663,12 +685,10 @@ impl Ui {
         }
     }
 
-    /// Copies what gets friends in: the room's code, or its link as long as it has no code.
-    pub fn copy_invite(&mut self, tx: &mut Tx) {
+    pub fn copy_code(&mut self, tx: &mut Tx) {
         let code = self.s.room.as_ref().and_then(|r| r.invite_code.clone());
-        match code {
-            Some(code) => self.copied(Copied::Code, spaced(&code), tx),
-            None => self.copy_link(tx),
+        if let Some(code) = code {
+            self.copied(Copied::Code, spaced(&code), tx);
         }
     }
 
@@ -967,6 +987,13 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
         return news;
     };
     let before = std::mem::replace(&mut ui.s, engine.snapshot());
+    ui.sought = ui.sought.filter(|(to, at)| {
+        // The engine's own answer may still name the old place, and the playhead would jump back.
+        (ui.s.time - to).abs() > SAME_PLACE_SEC && at.elapsed() < ENGINE_HEARS
+    });
+    if let Some((to, _)) = ui.sought {
+        ui.s.time = to;
+    }
     if let Some(look) = ui.look {
         ui.s.subtitles.look = look;
     }

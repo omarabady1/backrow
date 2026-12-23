@@ -1,8 +1,8 @@
-//! Following the room's clock and position: the same rules as `shared/src/playback.ts`.
+//! Following the room's clock and position.
 
-use crate::protocol::{Playback, Status};
+use crate::protocol::{LastAction, Playback, Status};
 use std::collections::VecDeque;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Below this much drift, nothing is corrected.
 pub const DRIFT_IGNORE_SEC: f64 = 0.3;
@@ -36,6 +36,41 @@ pub fn ago(at_ms: f64) -> String {
         _ => (minutes / 1440, "day"),
     };
     format!("{n} {what}{} ago", if n == 1 { "" } else { "s" })
+}
+
+/// Where someone asked the room to go. The playhead stays there until the room answers, and a place
+/// picked in the meantime is asked for after that.
+pub struct Aim {
+    pub to: f64,
+    asked: f64,
+    since: Instant,
+}
+
+impl Aim {
+    /// How long the room gets to answer.
+    const PATIENCE: Duration = Duration::from_secs(3);
+
+    pub fn new(to: f64) -> Self {
+        Self {
+            to,
+            asked: to,
+            since: Instant::now(),
+        }
+    }
+
+    pub fn is_lost(&self) -> bool {
+        self.since.elapsed() > Self::PATIENCE
+    }
+
+    /// What's still to be asked for, once the room did `action`.
+    pub fn left_over(self, action: Option<&LastAction>) -> Option<f64> {
+        let kind = action.map_or("", |action| action.kind.as_str());
+        let is_there = kind == "seek"
+            && self.to == self.asked
+            && action.is_some_and(|action| (action.position_sec - self.asked).abs() < 0.01);
+        // Another movie has other places.
+        (!is_there && kind != "source").then_some(self.to)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -171,5 +206,24 @@ mod tests {
         assert_eq!(format_time(0.0), "0:00");
         assert_eq!(format_time(2470.9), "41:10");
         assert_eq!(format_time(3723.0), "1:02:03");
+    }
+
+    #[test]
+    fn asks_again_for_a_place_the_room_did_not_go_to() {
+        let did = |kind: &str, position_sec| LastAction {
+            kind: kind.into(),
+            name: None,
+            position_sec,
+        };
+        assert_eq!(Aim::new(60.0).left_over(Some(&did("seek", 60.0))), None);
+        // Someone paused first, so the room dropped it.
+        let left = Aim::new(60.0).left_over(Some(&did("pause", 10.0)));
+        assert_eq!(left, Some(60.0));
+        // Picked another place before the answer to the first.
+        let mut aim = Aim::new(60.0);
+        aim.to = 90.0;
+        assert_eq!(aim.left_over(Some(&did("seek", 60.0))), Some(90.0));
+        // Another movie began.
+        assert_eq!(Aim::new(60.0).left_over(Some(&did("source", 0.0))), None);
     }
 }

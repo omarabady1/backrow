@@ -212,15 +212,10 @@ pub fn icon_button<M>(
     press: impl rune::IntoPressHandler<M>,
 ) -> El {
     let color = if on { ink::text() } else { ink::muted() };
-    el().size(36.0, 36.0)
+    outlined(el().size(36.0, 36.0))
         .center()
         .radius(ROUND)
-        .fill(if on {
-            Color::srgb(0xffffff).alpha(0.14)
-        } else {
-            ink::clear()
-        })
-        .hover_fill(Color::srgb(0xffffff).alpha(0.2))
+        .fill(if on { open_fill() } else { ink::clear() })
         .key(label)
         .label(label)
         .help(label)
@@ -294,13 +289,25 @@ pub fn chosen(group: &str, radius: f32, fill: Color) -> El {
         .a11y_hidden()
 }
 
+/// A thin line around it under the mouse. A brighter fill there would outshine the chosen one.
+pub fn outlined(button: El) -> El {
+    button
+        .border(1.0, ink::clear())
+        .hover_border(ink::pink().alpha(0.6))
+}
+
+/// The fill of a button over the movie that has something open.
+pub fn open_fill() -> Color {
+    Color::srgb(0xffffff).alpha(0.22)
+}
+
 /// One of a few buttons, with the mark when it's the chosen one. Then it's drawn before the
 /// others, so the mark slides under their words.
 pub fn slot(button: El, mark: Option<El>) -> El {
     match mark {
         Some(mark) => button.paint_order(-1).child(mark),
         // Something in its place, so the words stay the same ones when it comes and goes.
-        None => button.hover_fill(ink::raised_hover()).child(
+        None => outlined(button).child(
             el().key("not-chosen")
                 .pin(Some(0.0), Some(0.0), None, None)
                 .a11y_hidden(),

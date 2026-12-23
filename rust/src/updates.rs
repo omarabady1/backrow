@@ -11,6 +11,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use url::Url;
@@ -44,19 +45,31 @@ pub enum Status {
 }
 
 #[derive(Clone, Default)]
-pub struct Updates(Arc<Mutex<Status>>);
+pub struct Updates {
+    status: Arc<Mutex<Status>>,
+    /// Wakes the thread that looks for updates.
+    look: Option<Sender<()>>,
+}
 
 impl Updates {
     pub fn status(&self) -> Status {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        let status = self.status.lock().unwrap_or_else(|e| e.into_inner());
+        status.clone()
     }
 
     fn set(&self, status: Status) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = status;
+        *self.status.lock().unwrap_or_else(|e| e.into_inner()) = status;
+    }
+
+    /// Looks for a newer version now, not at the next time it's due.
+    pub fn check_now(&self) {
+        if let Some(look) = &self.look {
+            look.send(()).ok();
+        }
     }
 
     /// Looks for a newer version now and then. Only the installed app has something to update.
-    pub fn start(&self, waker: Waker) {
+    pub fn start(&mut self, waker: Waker) {
         // Another place to look, for testing.
         let other = std::env::var("BACKROW_UPDATES").ok();
         if !crate::folders::installed() {
@@ -69,21 +82,28 @@ impl Updates {
             fetch: web::fetcher(),
         };
         let updates = self.clone();
+        let (look, asked) = channel();
+        self.look = Some(look);
         std::thread::spawn(move || {
             let tell = |status| {
                 updates.set(status);
                 waker();
             };
             loop {
-                match from.look(VERSION, &tell) {
+                let wait = match from.look(VERSION, &tell) {
                     Ok(true) => return,
-                    Ok(false) => std::thread::sleep(EVERY),
+                    Ok(false) => EVERY,
                     Err(e) => {
                         eprintln!("Couldn't update: {e}");
                         tell(Status::Failed(e));
-                        std::thread::sleep(TRY_AGAIN);
+                        TRY_AGAIN
                     }
+                };
+                if asked.recv_timeout(wait) == Err(RecvTimeoutError::Disconnected) {
+                    return;
                 }
+                // Pressed twice, it looks once.
+                while asked.try_recv().is_ok() {}
             }
         });
     }

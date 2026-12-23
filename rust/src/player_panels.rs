@@ -705,10 +705,8 @@ pub fn update_card(ui: &Ui, width: f32) -> Option<El> {
     if ui.update_waits {
         return None;
     }
-    let line = text(format!(
-        "BackRow {version} is here. It installs when you close the app."
-    ));
-    let act = pill("Restart now", true, |ui: &mut Ui, tx: &mut Tx| {
+    let line = text(format!("BackRow {version} is ready."));
+    let act = pill("Restart to update", true, |ui: &mut Ui, tx: &mut Tx| {
         ui.update_now(tx)
     });
     let close = |ui: &mut Ui| ui.update_waits = true;

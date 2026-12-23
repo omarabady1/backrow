@@ -10,6 +10,7 @@ use crate::playing::is_playing;
 use crate::protocol::Source;
 use crate::release::sharpness;
 use crate::ui::Ui;
+use crate::updates::Status;
 use crate::widgets::*;
 use rune::{
     Align, Color, Cx, El, GrowthSpec, IntersectionSpec, Key, KeyEvent, ScrollSpec, Shape,
@@ -139,7 +140,7 @@ fn bar(ui: &Ui, width: f32) -> El {
             .px(if tight { 9.0 } else { 14.0 })
             .center()
             .radius(ROUND);
-        slot(tab, on.then(|| chosen("tabs", ROUND, ink::raised())))
+        slot(tab, on.then(|| chosen("tabs", ROUND, ink::raised_hover())))
             .child(
                 text(category.name())
                     .font(style(15.0, 600.0))
@@ -237,13 +238,29 @@ fn bar(ui: &Ui, width: f32) -> El {
                         .h(44.0)
                         .px(if tight { 10.0 } else { 16.0 }),
                 )
-                .child(icon_button(
-                    icon::SETTINGS,
-                    "Downloads and settings",
-                    false,
-                    |ui: &mut Ui| ui.open_settings(),
-                )),
+                .child(settings_button(ui)),
         )
+}
+
+/// Opens the downloads and settings. A dot says that an update is ready there.
+fn settings_button(ui: &Ui) -> El {
+    let ready = matches!(ui.update, Status::Ready { .. });
+    let label = if ready {
+        "Downloads and settings. An update is ready"
+    } else {
+        "Downloads and settings"
+    };
+    let button = icon_button(icon::SETTINGS, label, false, |ui: &mut Ui| {
+        ui.open_settings()
+    });
+    button.key("settings").children(ready.then(|| {
+        el().key("update-ready")
+            .absolute(25.0, 3.0)
+            .size(9.0, 9.0)
+            .radius(4.5)
+            .fill(ink::pink())
+            .a11y_hidden()
+    }))
 }
 
 // ---- pages ----
@@ -1450,7 +1467,7 @@ fn source_ticket(sources: &Sources, at: (usize, usize), stream: &Stream) -> El {
                 })),
         );
     if playing {
-        return line.hover_fill(ink::waiting());
+        return line.hover_border(ink::clear());
     }
     line.on_press(move |ui: &mut Ui| ui.choose_source(at))
 }

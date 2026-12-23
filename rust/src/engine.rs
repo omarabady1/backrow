@@ -25,7 +25,7 @@ use crate::sound::Sound;
 use crate::subtitle_search::{self, SubtitleSearch};
 use crate::subtitles::{self, Choice, Look};
 use crate::sync::{
-    ClockSync, Correction, DRIFT_IGNORE_SEC, drift_correction, expected_position, now_ms,
+    Aim, ClockSync, Correction, DRIFT_IGNORE_SEC, drift_correction, expected_position, now_ms,
 };
 use crate::torrents::{ADDRESS, Found, PROTOCOL, Progress, TorrentFile, Torrents, read_torrent};
 use crate::web::Fetch;
@@ -41,6 +41,8 @@ use std::time::{Duration, Instant};
 const TICK: Duration = Duration::from_millis(500);
 /// Short hiccups don't pause the room: a stall is reported once it lasts this long.
 const STALL_REPORT: Duration = Duration::from_secs(2);
+/// For this long after a seek began, mpv may still name the place it's leaving.
+const SEEK_BEGINS: Duration = Duration::from_millis(700);
 /// How long a seek gets before the read in its way is given up.
 const SEEK_SETTLES: Duration = Duration::from_millis(300);
 /// A stall is repeated now and then, so a reconnect doesn't lose it.
@@ -209,6 +211,8 @@ pub struct RoomView {
     pub invite_token: String,
     /// The short code that stands for both, once the room server has given it.
     pub invite_code: Option<String>,
+    /// The room server gave none, so there's only the link.
+    pub has_no_code: bool,
     pub member_id: String,
     pub is_host: bool,
     /// Joined, and the connection is up.
@@ -334,7 +338,7 @@ enum Input {
     /// The number tells it from an opening the person has given up.
     RoomOpened(u32, Result<Identity, String>),
     /// The room's own invite code, by the room's number.
-    InviteCode(u32, String),
+    InviteCode(u32, Option<String>),
     /// The party a typed code is for, and the name to join it with.
     InviteFound(u32, String, Result<Invite, String>),
     /// The number tells the current torrent's events from an earlier one's.
@@ -501,6 +505,8 @@ struct Follow {
     auto_started: Option<u64>,
     /// The room has been told which copy this is.
     copy_sent: bool,
+    /// Where this person asked the room to go, until it's there.
+    aim: Option<Aim>,
 }
 
 struct Worker {
@@ -595,7 +601,8 @@ impl Worker {
                     if number == self.room_number
                         && let Some(room) = &mut self.view.room
                     {
-                        room.invite_code = Some(code);
+                        room.has_no_code = code.is_none();
+                        room.invite_code = code;
                     }
                 }
                 Ok(Input::InviteFound(number, name, invite)) => {
@@ -808,10 +815,13 @@ impl Worker {
             }
             Command::Seek(to) => self.seek_everyone(to),
             Command::Jump(by) => {
-                let from = match self.playback() {
-                    Some(playback) if self.follows_room() => {
+                let from = match (&self.sync.aim, self.playback()) {
+                    // Pressed again before the room got there.
+                    (Some(aim), _) => aim.to,
+                    (None, Some(playback)) if self.follows_room() => {
                         expected_position(playback, self.room_now())
                     }
+                    _ if self.is_leaving() => self.view.time,
                     _ => self.time(),
                 };
                 self.seek_everyone(from + by);
@@ -877,15 +887,31 @@ impl Worker {
             f64::MAX
         };
         let to = to.clamp(0.0, end);
-        if self.follows_room() {
-            let base_version = self.playback().map_or(0, |p| p.version);
-            self.send(ClientMessage::Seek {
-                position_sec: to,
-                base_version,
-            });
-        } else {
-            self.seek(to);
+        if !self.follows_room() {
+            return self.seek(to);
         }
+        match &mut self.sync.aim {
+            // The room drops a second one that comes before its answer to the first.
+            Some(aim) => aim.to = to,
+            None => self.ask_to_seek(to),
+        }
+        self.view.time = to;
+    }
+
+    fn ask_to_seek(&mut self, to: f64) {
+        self.sync.aim = Some(Aim::new(to));
+        let base_version = self.playback().map_or(0, |p| p.version);
+        self.send(ClientMessage::Seek {
+            position_sec: to,
+            base_version,
+        });
+    }
+
+    /// Whether the last seek has only begun, so that mpv may not have left yet.
+    fn is_leaving(&self) -> bool {
+        self.media.seeking
+            || ((self.media.sought).is_some_and(|at| at.elapsed() < SEEK_BEGINS)
+                && (self.time() - self.view.time).abs() > 1.0)
     }
 
     fn open_file(&mut self, path: &Path, playing: Playing) {
@@ -1506,9 +1532,14 @@ impl Worker {
         };
         let (number, server, input) = (self.room_number, server::address(), self.input.clone());
         std::thread::spawn(move || {
-            if let Some(code) = room::invite_code(&server, &invite) {
-                input.send(Input::InviteCode(number, code)).ok();
+            let mut code = room::invite_code(&server, &invite);
+            for _ in 0..2 {
+                if code.is_none() {
+                    std::thread::sleep(Duration::from_secs(1));
+                    code = room::invite_code(&server, &invite);
+                }
             }
+            input.send(Input::InviteCode(number, code)).ok();
         });
     }
 
@@ -1719,7 +1750,9 @@ impl Worker {
         let Some(room) = self.view.room.as_mut() else {
             return;
         };
+        let action = playback.last_action.clone();
         room.playback = Some(playback);
+        let aim = self.sync.aim.take();
         let Some(source) = source else { return };
         if !self.follows_room() {
             self.sync.copy_sent = false;
@@ -1757,6 +1790,12 @@ impl Worker {
             }
         }
         self.apply();
+        if self.follows_room()
+            && let Some(to) = aim.and_then(|aim| aim.left_over(action.as_ref()))
+        {
+            self.ask_to_seek(to);
+            self.view.time = to;
+        }
     }
 
     /// A host's newly opened movie becomes the room's.
@@ -1826,7 +1865,10 @@ impl Worker {
     fn tick(&mut self) {
         self.line_up();
         self.tick_subtitles();
-        if self.media.loaded && !self.media.seeking {
+        if self.sync.aim.as_ref().is_some_and(Aim::is_lost) {
+            self.sync.aim = None;
+        }
+        if self.media.loaded && self.sync.aim.is_none() && !self.is_leaving() {
             self.view.time = self.time();
         }
         // mpv only leaves for the new place once the read it's in ends, which may be waiting for

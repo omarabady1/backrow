@@ -181,7 +181,7 @@ Wait-For "it opens again" 60 { Get-Process BackRow -ErrorAction SilentlyContinue
 Start-Sleep 5
 $app = Window
 "left over" | Set-Content "$folder\marker.txt"
-Click $app 663 606
+Click $app 560 606
 Picture "restart"
 Wait-For "the button puts it in" 90 { -not (Test-Path "$folder\marker.txt") -and (Test-Path $program) }
 Wait-For "and opens BackRow again" 60 { Get-Process BackRow -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $app.Id -and $_.MainWindowHandle -ne 0 } }
