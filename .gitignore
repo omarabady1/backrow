@@ -6,5 +6,5 @@ dist/
 !.env.example
 .wrangler/
 .worktrees/
-desktop/vendor/
-desktop/release/
+# Left behind on PCs that built the old Electron app
+desktop/

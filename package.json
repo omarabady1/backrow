@@ -5,7 +5,6 @@
   "workspaces": [
     "shared",
     "server",
-    "desktop",
     "client"
   ],
   "engines": {
@@ -13,16 +12,12 @@
   },
   "scripts": {
     "build": "tsc -b && npm run build -w client",
-    "typecheck": "tsc -b && tsc -p server && tsc -p desktop && tsc -p client",
+    "typecheck": "tsc -b && tsc -p server && tsc -p client",
     "lint": "eslint .",
     "test": "tsc -b && vitest run",
     "dev:server": "tsc -b && npm run dev -w server",
     "dev:client": "npm run dev -w client",
-    "dev:desktop": "npm run build && npm start -w desktop",
-    "deploy": "npm run build && npm run deploy -w server",
-    "dist:desktop": "npm run build && npm run dist -w desktop",
-    "release:desktop": "npm run build && npm run release -w desktop",
-    "test:party": "node scripts/test-party.mjs"
+    "deploy": "npm run build && npm run deploy -w server"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
