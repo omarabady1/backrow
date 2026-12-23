@@ -24,11 +24,10 @@ what it needs to do what you ask. This is everything it talks to:
   that has the file sees the IP address of everyone in the party.
 - **GitHub**, once when the app starts, to check for a newer version of BackRow.
   [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement)
-- **Google Fonts**, for the app's typeface. [Google's privacy policy](https://policies.google.com/privacy)
 
 Everything else stays on your PC: downloaded movies in your movies folder (`Videos\BackRow` unless
 you pick another), and your settings, the parties you've joined, subtitles, your addons and what
-they last answered in `%APPDATA%\BackRow`. Downloads you don't keep are deleted when you choose
+they last answered in `%LOCALAPPDATA%\BackRow`. Downloads you don't keep are deleted when you choose
 Delete, or 7 days after the party. Uninstalling BackRow from Windows Settings removes the app.
 
 Questions: open an issue at https://github.com/omarabady1/backrow-app/issues.

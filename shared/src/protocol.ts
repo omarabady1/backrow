@@ -1,7 +1,6 @@
-// Messages between the web app and a room, over one WebSocket at /ws/<ROOM_CODE>.
+// Messages between the app and a room, over one WebSocket at /ws/<ROOM_CODE>.
 // The server owns one playback state per room; clients send actions and follow its broadcasts.
 
-import type { SubtitleLanguage } from "./desktop.js";
 import type { PlaybackSource, PlaybackState, TitleRef } from "./playback.js";
 
 export const PROTOCOL_VERSION = 5;
@@ -113,6 +112,9 @@ export type ClientMessage =
   /** The host's subtitle timing, which everyone else's app then uses too (host only). */
   | { type: "shiftSubtitles"; offsetSec: number };
 
+/** The languages subtitles are looked for in. */
+export type SubtitleLanguage = "ar" | "en";
+
 /** Subtitle timing moves at most this far either way. */
 export const MAX_SUBTITLE_OFFSET_SEC = 600;
 
@@ -144,7 +146,7 @@ export interface SharedSubtitle {
   sharedBy: string;
 }
 
-/** What each member's helper reports about their download, shown in the member list. */
+/** What each member's app reports about their download, shown in the member list. */
 export interface MemberStats {
   downloadBps: number;
   uploadBps: number;
@@ -451,15 +453,5 @@ export function parseClientMessage(raw: string): ClientMessage | null {
         : null;
     default:
       return null;
-  }
-}
-
-/** Parses text from the server. The server is trusted, so this only checks the shape loosely. */
-export function parseServerMessage(raw: string): ServerMessage | null {
-  try {
-    const data: unknown = JSON.parse(raw);
-    return isRecord(data) && typeof data.type === "string" ? (data as ServerMessage) : null;
-  } catch {
-    return null;
   }
 }
