@@ -3,8 +3,8 @@
 use crate::ui::Ui;
 use rune::tok::TextStyle;
 use rune::{
-    Color, Cursor, Direction, Drag, El, Family, LineCap, Phase, PointerButton, Shape, TextEdit,
-    Transition, canvas, col, el, row, text, text_input,
+    Color, Cursor, Direction, Drag, El, Family, LineCap, Phase, PointerButton, Shape, Spring,
+    SpringPair, TextEdit, Transition, canvas, col, el, row, text, text_input,
 };
 
 /// BackRow's colours, the website's at night: one dark wine ground, red to press and for playback,
@@ -462,8 +462,58 @@ pub fn over(
             }
         })
         .modal(false, close)
-        .child(panel.on_background_press(|_: &mut Ui| ()))
+        .child(panel)
         .transition(Transition::opacity())
+}
+
+/// How drawers and messages move in and out, slower than Rune's own so the eye can follow them.
+pub const GENTLE: SpringPair = SpringPair::new(Spring::new(0.45, 0.0), Spring::new(0.4, 0.0));
+
+/// A panel that slides in from the side of the window and out again, and dims what's beside it.
+/// This is there without a panel too, so that the panel and the dimming each leave their own way.
+pub fn drawer(
+    key: &'static str,
+    (width, height): (f32, f32),
+    wide: f32,
+    close: impl Fn(&mut Ui) + Clone + 'static,
+    panel: Option<El>,
+) -> El {
+    let place = el()
+        .key(key)
+        .absolute(0.0, 0.0)
+        .size(width, height)
+        .clip_x();
+    let Some(panel) = panel else {
+        return place;
+    };
+    let panel = panel
+        .absolute(width - wide, 0.0)
+        .size(wide, height)
+        .on_background_press(|_: &mut Ui| ())
+        // Leaving, it stays solid until it's out of the window.
+        .transition(
+            Transition::offset(wide, 0.0)
+                .springs(GENTLE)
+                .fade_last(0.01),
+        );
+    let dimmed = el()
+        .key("dimmed")
+        .absolute(0.0, 0.0)
+        .size(width, height)
+        .fill(ink::dimmed())
+        .on_background_press(close.clone())
+        .transition(Transition::opacity().springs(GENTLE));
+    steps_back(place)
+        .modal(false, close)
+        .child(dimmed)
+        .child(panel.on_background_press(|_: &mut Ui| ()))
+}
+
+/// Something open over the player that a press anywhere beside it closes.
+pub fn beside(key: &'static str, close: impl Fn(&mut Ui) + 'static) -> El {
+    el().key(key)
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .on_background_press(close)
 }
 
 /// A line with a knob. `set` gets how far along it was dragged, from 0 to 1.

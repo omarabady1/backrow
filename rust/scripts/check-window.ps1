@@ -25,6 +25,7 @@ $form.BackColor = [System.Drawing.Color]::Lime
 # Takes the screen as fast as it can, and says how much of each moment is that green.
 Add-Type -Name Film -Namespace Check -MemberDefinition @'
 [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr w);
+[DllImport("user32.dll")] static extern IntPtr WindowFromPoint(long at);
 [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr d);
 [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr d, int[] info, uint use, out IntPtr bits, IntPtr s, uint o);
 [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr d, IntPtr o);
@@ -53,6 +54,7 @@ public static int[] DoubleClick(int w, int h, int ms) {
     foreach (int p in now) if ((p & 0xffffff) == 0x00ff00) green++;
     double part = 100.0 * green / now.Length;
     if (Said.Count == 0 || !Said[Said.Count - 1].EndsWith(" " + part.ToString("0.0") + "%")) Said.Add(at + ":" + " " + part.ToString("0.0") + "%");
+    if (part > 50) Said[Said.Count - 1] = at + ": there " + WindowFromPoint(400L | (300L << 32)) + " " + part.ToString("0.0") + "%";
     if (part > most) { most = part; Array.Copy(now, worst, now.Length); }
   }
   return worst;
@@ -196,6 +198,7 @@ function Try-FullScreen($name, $video) {
     [Check.Window]::MoveWindow($app.MainWindowHandle, 0, 0, 1000, 700, $true) | Out-Null
     (New-Object -ComObject WScript.Shell).AppActivate($app.Id) | Out-Null
     Start-Sleep 6
+    Write-Host "$name windows: app $($app.MainWindowHandle), green $($behind.MainWindowHandle)"
     $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
     $steps = "in", "out", "maximized-in", "maximized-out"
     foreach ($step in $steps) {
@@ -303,6 +306,19 @@ $env:BACKROW_SERVER = "http://127.0.0.1:9"
 
 # GitHub's machines have no graphics card. "no-card" is what such a PC gets; "layer" makes Rune
 # and mpv use Windows' stand-in for one, so that what other PCs get is tried too.
+foreach ($ways in "none", "b", "t", "c", "btc") {
+  $env:BACKROW_FULL = $ways
+  Try-FullScreen "full-$ways" ""
+}
+$env:WGPU_ADAPTER_NAME = "Microsoft Basic Render Driver"
+$env:WGPU_DX12_PRESENTATION_SYSTEM = "visual"
+$env:RUNE_CPU_FIRST = "off"
+$env:RUNE_RESIZE_SYNC = "on"
+foreach ($ways in "none", "b", "t", "c", "btc") {
+  $env:BACKROW_FULL = $ways
+  Try-FullScreen "layer-full-$ways" "layer"
+}
+exit 0
 Try-FullScreen "full" ""
 Try-Browsing "browse" ""
 Try-Player "no-card" ""

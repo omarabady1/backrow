@@ -13,6 +13,7 @@ mod copies;
 mod disk_cache;
 mod engine;
 mod folders;
+mod full_screen;
 mod join_view;
 mod library;
 mod links;

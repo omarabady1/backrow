@@ -102,7 +102,73 @@ pub struct Sources {
     /// The try to play that's going on, by its number.
     pub trying: Option<u32>,
     pub problem: Option<String>,
+    opened: Instant,
+    /// The panel is in its place. Until then the list waits: laying out hundreds of sources while
+    /// it slides in would make it stutter.
+    pub in_place: bool,
 }
+
+/// A line in the list of sources.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SourceRow {
+    Name,
+    Stream(usize),
+    /// What there is to say about the addon's answer, at its end.
+    Note,
+}
+
+impl SourceAddon {
+    fn rows(&self) -> usize {
+        match &self.answer {
+            Some(Ok(answer)) if !answer.streams.is_empty() => {
+                1 + answer.streams.len() + usize::from(answer.unplayable > 0)
+            }
+            _ => 2,
+        }
+    }
+}
+
+impl Sources {
+    /// How many lines the list of sources has.
+    pub fn rows(&self) -> usize {
+        let addons = self.addons.iter().flatten();
+        addons.map(SourceAddon::rows).sum()
+    }
+
+    /// The line at `at`, with the addon it belongs to.
+    pub fn row(&self, mut at: usize) -> Option<(usize, &SourceAddon, SourceRow)> {
+        for (i, addon) in self.addons.iter().flatten().enumerate() {
+            let rows = addon.rows();
+            if at >= rows {
+                at -= rows;
+                continue;
+            }
+            let streams = match &addon.answer {
+                Some(Ok(answer)) => answer.streams.len(),
+                _ => 0,
+            };
+            let row = match at.checked_sub(1) {
+                None => SourceRow::Name,
+                Some(stream) if stream < streams => SourceRow::Stream(stream),
+                Some(_) => SourceRow::Note,
+            };
+            return Some((i, addon, row));
+        }
+        None
+    }
+
+    pub fn row_key(&self, at: usize) -> String {
+        match self.row(at) {
+            None => String::new(),
+            Some((addon, _, SourceRow::Name)) => format!("addon-{addon}"),
+            Some((addon, _, SourceRow::Stream(i))) => format!("source-{addon}-{i}"),
+            Some((addon, _, SourceRow::Note)) => format!("note-{addon}"),
+        }
+    }
+}
+
+/// How long the panel with the sources takes to slide in.
+const SLIDES_IN: Duration = Duration::from_millis(450);
 
 pub struct SourceAddon {
     id: String,
@@ -216,6 +282,15 @@ impl Browse {
             update(self);
         }
         any
+    }
+
+    /// Lets the list of sources show once its panel is in its place. How long that still takes, or
+    /// None when there's nothing to wait for.
+    pub fn sources_wait(&mut self) -> Option<Duration> {
+        let sources = self.sources.as_mut().filter(|s| !s.in_place)?;
+        let left = SLIDES_IN.saturating_sub(sources.opened.elapsed());
+        sources.in_place = left.is_zero();
+        Some(left)
     }
 
     /// Whether pictures came since the last time this was asked.
@@ -514,6 +589,8 @@ impl Browse {
             rights: false,
             trying: None,
             problem: None,
+            opened: Instant::now(),
+            in_place: false,
         });
         let asked = watch.clone();
         self.ask(

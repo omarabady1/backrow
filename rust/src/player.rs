@@ -13,7 +13,7 @@ use rune::{Color, Cursor, Direction, El, Phase, ScrollSpec, Transition, Tx, col,
 use std::time::{Duration, Instant};
 
 /// With the chat closed, a new message shows over the movie this long.
-pub const MESSAGE_SHOWS: Duration = Duration::from_secs(7);
+pub const MESSAGE_SHOWS: Duration = Duration::from_secs(3);
 pub const BAR_HEIGHT: f32 = 124.0;
 /// How long finding people for a torrent is nothing unusual.
 const STILL_LOOKING: Duration = Duration::from_secs(90);
@@ -536,9 +536,7 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
             icon::FULL,
             "Full screen",
             false,
-            |_: &mut Ui, tx: &mut Tx| {
-                tx.toggle_full_screen();
-            },
+            |ui: &mut Ui, tx: &mut Tx| ui.toggle_full_screen(tx),
         ));
     let part = if s.duration > 0.0 {
         (shown / s.duration).clamp(0.0, 1.0) as f32
@@ -812,7 +810,7 @@ pub fn heard(ui: &Ui) -> Option<El> {
             .py(12.0)
             .radius(12.0)
             .fill(ink::glass())
-            .transition(Transition::opacity())
+            .transition(rises(24.0).springs(GENTLE))
             .child(message(found, true, true)),
     )
 }

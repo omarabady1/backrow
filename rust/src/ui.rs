@@ -1,10 +1,11 @@
 //! The window: the movie edge to edge, with the controls and chat drawn over it.
 
 use crate::browse::Browse;
-use crate::browse_view::{browsing, return_to_place, sources_sheet};
+use crate::browse_view::{browsing, return_to_place, sources_drawer};
 use crate::captions_view::{Tab, first_tab, flash_line, track_menu};
 use crate::catalog::Category;
 use crate::engine::{Command, Engine, Finding, Flash, Playing, Snapshot};
+use crate::full_screen;
 use crate::library::{Library, Settings};
 use crate::mpv::Mpv;
 use crate::parties::{self, Party};
@@ -37,6 +38,8 @@ const NOTICE_SHOWS: Duration = Duration::from_secs(8);
 const ENDED_SHOWS: Duration = Duration::from_secs(4);
 /// How long it says who paused or moved the movie.
 const DONE_SHOWS: Duration = Duration::from_secs(4);
+/// A second press on the movie within this long of the first makes it a double-click.
+const SECOND_PRESS: Duration = Duration::from_millis(350);
 /// What the player says this soon after it was asked for something is the answer.
 const ANSWER_SHOWS: Duration = Duration::from_millis(500);
 /// "Copied" shows this long.
@@ -126,6 +129,9 @@ pub struct Ui {
     pub chat_open: bool,
     /// The list of who's in the room, above the chat.
     pub people_open: bool,
+    /// When the movie was last pressed, and whether that still has to play or pause it.
+    pressed: Option<Instant>,
+    to_toggle: bool,
     /// How the person wants subtitles to look, once they've said so here.
     look: Option<Look>,
     /// When the player was last asked for something.
@@ -216,6 +222,8 @@ impl Ui {
             rights: false,
             chat_open: false,
             people_open: false,
+            pressed: None,
+            to_toggle: false,
             look: None,
             asked: Cell::new(None),
             fills_screen: Cell::new(false),
@@ -255,6 +263,53 @@ impl Ui {
         let part = CONTROLS_TAKE / self.height.max(1.0);
         let part = if self.controls { part.min(0.3) } else { 0.0 };
         self.send(Command::LiftSubtitles(f64::from(part)));
+    }
+
+    /// Has the window fill the screen, or stop doing that.
+    fn fill_screen(&self, fill: bool, tx: &mut Tx) {
+        if fill != self.fills_screen.get() {
+            full_screen::about_to_change(fill);
+        }
+        tx.set_full_screen(fill);
+    }
+
+    pub fn toggle_full_screen(&self, tx: &mut Tx) {
+        self.fill_screen(!self.fills_screen.get(), tx);
+    }
+
+    /// A press on the movie plays or pauses it, and two in a row fill the screen. The first waits
+    /// to see if there's a second: a pause would stop the movie for everyone in the room.
+    fn press_movie(&mut self, tx: &mut Tx) {
+        let again = self.pressed.is_some_and(|at| at.elapsed() < SECOND_PRESS);
+        if !again {
+            (self.pressed, self.to_toggle) = (Some(Instant::now()), true);
+            tx.wake_after(SECOND_PRESS);
+        } else if std::mem::take(&mut self.to_toggle) {
+            self.toggle_full_screen(tx);
+        }
+    }
+
+    /// Plays or pauses for a press on the movie that no second one followed.
+    fn take_press(&mut self, tx: &mut Tx) {
+        let Some(at) = self.pressed.filter(|_| self.to_toggle) else {
+            return;
+        };
+        let left = SECOND_PRESS.saturating_sub(at.elapsed());
+        if !left.is_zero() {
+            tx.wake_after(left);
+        } else {
+            self.to_toggle = false;
+            if !self.at_start() {
+                self.send(Command::TogglePlay);
+            }
+        }
+    }
+
+    /// Closes what the player's buttons opened, by a press beside it.
+    fn close_menus(&mut self) {
+        (self.tracks_open, self.download_open) = (false, false);
+        // The second of two presses in a row lands on the movie.
+        (self.pressed, self.to_toggle) = (Some(Instant::now()), false);
     }
 
     /// Changes how subtitles look. It shows at once, also while the player is still at it.
@@ -812,6 +867,7 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
     let news = take_in_browsing(ui, tx) || library_changed || not_deleted.is_some();
     ui.settings_problem = not_deleted.or(ui.settings_problem.take());
     place_episodes(ui, tx);
+    ui.take_press(tx);
     let Some(engine) = &ui.engine else {
         return news;
     };
@@ -889,8 +945,17 @@ fn take_in_browsing(ui: &mut Ui, tx: &mut Tx) -> bool {
     ui.browse.scale = tx.scale();
     let has_details = |ui: &Ui| ui.browse.open.as_ref().is_some_and(|o| o.details.is_some());
     let had_details = has_details(ui);
+    let mut in_place = false;
+    if let Some(left) = ui.browse.sources_wait() {
+        in_place = left.is_zero();
+        if in_place {
+            tx.animated();
+        } else {
+            tx.wake_after(left + Duration::from_millis(5));
+        }
+    }
     let pictures = ui.browse.pictures_came();
-    let arrived = ui.browse.take_in() || pictures;
+    let arrived = ui.browse.take_in() || pictures || in_place;
     if pictures || has_details(ui) != had_details {
         // Pictures fade in, and details ease in under the title's name.
         tx.animated();
@@ -958,7 +1023,7 @@ fn follow_player(ui: &mut Ui, before: &Snapshot, tx: &mut Tx) {
         (ui.tracks_open, ui.download_open, ui.host_tools) = (false, false, false);
         (ui.browse.panel, ui.question) = (None, None);
         ui.close_sources();
-        tx.set_full_screen(false);
+        ui.fill_screen(false, tx);
         return_to_place(&ui.browse, tx);
     }
 }
@@ -1041,7 +1106,7 @@ pub fn on_key(ui: &mut Ui, e: &KeyEvent, tx: &mut Tx) -> bool {
             ui.send(Command::ToggleMute);
             ui.show_flash(Flash::new(line), tx);
         }
-        Key::Text(t) if t == "f" => tx.toggle_full_screen(),
+        Key::Text(t) if t == "f" => ui.toggle_full_screen(tx),
         Key::Text(t) if t == "t" && ui.s.room.is_some() => ui.show_chat(true, tx),
         Key::Text(t) if t == "c" => {
             if shown || had {
@@ -1054,7 +1119,7 @@ pub fn on_key(ui: &mut Ui, e: &KeyEvent, tx: &mut Tx) -> bool {
             let way = if t == "]" { 1.0 } else { -1.0 };
             ui.send(Command::ShiftSubtitles(way * OFFSET_STEP_SEC));
         }
-        Key::Escape => tx.set_full_screen(false),
+        Key::Escape => ui.fill_screen(false, tx),
         _ => return false,
     }
     ui.moved = Instant::now();
@@ -1100,9 +1165,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         .label("Movie")
         .on_layout_tx(size_changed);
     if !ui.at_start() {
-        screen = screen
-            .on_press(|ui: &mut Ui| ui.send(Command::TogglePlay))
-            .on_double_press(|_: &mut Ui, tx: &mut Tx| tx.toggle_full_screen());
+        screen = screen.on_press(|ui: &mut Ui, tx: &mut Tx| ui.press_movie(tx));
     }
     if !ui.controls {
         screen = screen.cursor(Cursor::Hidden);
@@ -1163,10 +1226,12 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
             root = root.child(side(ui, room, width, height));
         }
     }
+    let opened = ui.tracks_open || ui.download_open;
     if ui.controls {
         root = root
             .child(top_bar(ui, width))
             .child(bottom_bar(ui, width, height));
+        root = root.children(opened.then(|| beside("beside-menu", Ui::close_menus)));
         if ui.tracks_open {
             root = root.child(track_menu(ui, height));
         } else if ui.download_open {
@@ -1176,9 +1241,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     if let Some(panel) = &ui.browse.panel {
         root = root.child(episodes_panel(panel, width, height));
     }
-    if let Some(sources) = &ui.browse.sources {
-        root = root.child(sources_sheet(sources, width, height));
-    }
+    root = root.child(sources_drawer(ui.browse.sources.as_ref(), width, height));
     if ui.host_tools {
         root = root.child(host_sheet(ui, width, height));
     }

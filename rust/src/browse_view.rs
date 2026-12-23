@@ -1,8 +1,8 @@
 //! The browsing screens: rows of posters, search, a title's page, and the sheets over them.
 
-use crate::addon_parse::{Card, Details, Episode, Stream, StreamSource, Streams};
+use crate::addon_parse::{Card, Details, Episode, Stream, StreamSource};
 use crate::addons::{AddonInfo, Found, MAX_SEARCH_LENGTH, Row};
-use crate::browse::{Browse, Managing, OpenTitle, SEARCH, SourceAddon, Sources, TITLE, row_key};
+use crate::browse::{Browse, Managing, OpenTitle, SEARCH, SourceRow, Sources, TITLE, row_key};
 use crate::catalog::{Category, kind_name, row_title, season_name, seasons};
 use crate::join_view::{join_page, past_sheet};
 use crate::pictures::{Picture, Size};
@@ -56,9 +56,7 @@ pub fn browsing(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     if let Some(open) = &browse.open {
         screen = screen.child(title_page(browse, open, width, height));
     }
-    if let Some(sources) = &browse.sources {
-        screen = screen.child(sources_sheet(sources, width, height));
-    }
+    screen = screen.child(sources_drawer(browse.sources.as_ref(), width, height));
     if browse.managing.is_some() {
         screen = screen.child(addons_page(browse, width, height));
     }
@@ -1185,9 +1183,19 @@ const SOURCES_WIDE: f32 = 580.0;
 
 /// Where to watch a title from: a ticket for each source, in a panel that comes in from the side.
 /// The rights and the button stay in view under them.
-pub fn sources_sheet(sources: &Sources, width: f32, height: f32) -> El {
-    let close = |ui: &mut Ui| ui.close_sources();
+pub fn sources_drawer(sources: Option<&Sources>, width: f32, height: f32) -> El {
     let wide = if width < 760.0 { width } else { SOURCES_WIDE };
+    drawer(
+        "sources-over",
+        (width, height),
+        wide,
+        |ui: &mut Ui| ui.close_sources(),
+        sources.map(|sources| sources_panel(sources, wide)),
+    )
+}
+
+fn sources_panel(sources: &Sources, wide: f32) -> El {
+    let close = |ui: &mut Ui| ui.close_sources();
     let pad = 24.0;
     let inside = wide - 2.0 * pad;
     let title = &sources.watch.title;
@@ -1208,20 +1216,36 @@ pub fn sources_sheet(sources: &Sources, width: f32, height: f32) -> El {
                 .pr(52.0),
         )
         .child(words(what, ink::muted()).font(style(15.0, 400.0)));
-    let list = match &sources.addons {
-        None => vec![words("Looking for sources…", ink::muted()).key("looking")],
-        Some(addons) if addons.is_empty() => vec![no_sources(sources.playing.is_some())],
-        Some(addons) => addons
-            .iter()
-            .enumerate()
-            .map(|(i, addon)| source_group(sources, i, addon))
-            .collect(),
+    let inside = col().px(pad).pb(pad).transition(Transition::opacity());
+    let list = match sources.addons.as_ref().filter(|_| sources.in_place) {
+        None => inside
+            .key("looking")
+            .child(words("Looking for sources…", ink::muted()).font(style(15.0, 400.0))),
+        Some(addons) if addons.is_empty() => inside
+            .key("none")
+            .child(no_sources(sources.playing.is_some())),
+        // Only the ones in sight are laid out: a popular movie has hundreds, and with all of them
+        // there the panel would stutter on its way in and out.
+        Some(_) => inside
+            .key("source-list")
+            .gap(8.0)
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                sources.rows(),
+                132.0,
+                |ui: &Ui, i| {
+                    let sources = ui.browse.sources.as_ref();
+                    sources.map_or(String::new(), |s| s.row_key(i)).into()
+                },
+                |ui: &Ui, i| match &ui.browse.sources {
+                    Some(sources) => source_row(sources, i),
+                    None => el(),
+                },
+            ),
     };
     let any = !matches!(&sources.addons, Some(addons) if addons.is_empty());
-    let panel = col()
+    col()
         .key("sources-sheet")
-        .absolute(width - wide, 0.0)
-        .size(wide, height)
         .fill(ink::page())
         .label(title.clone())
         .child(head)
@@ -1233,14 +1257,7 @@ pub fn sources_sheet(sources: &Sources, width: f32, height: f32) -> El {
                 .shrink()
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
-                .child(
-                    col()
-                        .key("source-groups")
-                        .px(pad)
-                        .pb(pad)
-                        .gap(22.0)
-                        .children(list),
-                ),
+                .child(list),
         )
         .children(any.then(|| sources_foot(sources, wide, pad)))
         .child(
@@ -1248,8 +1265,6 @@ pub fn sources_sheet(sources: &Sources, width: f32, height: f32) -> El {
                 .pin(None, Some(20.0), Some(20.0), None)
                 .fill(ink::raised()),
         )
-        .transition(Transition::offset(wide, 0.0));
-    over("sources-over".into(), (width, height), true, close, panel)
 }
 
 fn no_sources(is_playing: bool) -> El {
@@ -1324,45 +1339,43 @@ fn sources_foot(sources: &Sources, wide: f32, pad: f32) -> El {
     )
 }
 
-fn source_group(sources: &Sources, addon_at: usize, addon: &SourceAddon) -> El {
+fn source_row(sources: &Sources, at: usize) -> El {
+    let Some((addon_at, addon, row)) = sources.row(at) else {
+        return el();
+    };
     let quiet = |line: String| words(line, ink::muted()).font(style(14.0, 400.0));
-    let group = col().key(format!("addon-{addon_at}")).gap(8.0).child(
-        text(addon.name.clone())
-            .key("addon-name")
+    match (row, &addon.answer) {
+        (SourceRow::Name, _) => text(addon.name.clone())
             .font(style(14.0, 700.0))
             .color(ink::muted())
             .dir_by_paragraph()
-            .truncate(),
-    );
-    let Streams {
-        streams,
-        unplayable,
-    } = match &addon.answer {
-        None => return group.child(quiet("Looking…".into()).key("asking")),
-        Some(Err(problem)) => return group.child(quiet(problem.clone()).key("failed")),
-        Some(Ok(answer)) => answer,
-    };
-    let mut group = group.children(
-        streams
-            .iter()
-            .enumerate()
-            .map(|(i, stream)| source_ticket(sources, (addon_at, i), stream)),
-    );
-    if streams.is_empty() && *unplayable == 0 {
-        group = group.child(quiet("Nothing for this one.".into()));
+            .truncate()
+            .pt(if addon_at > 0 { 14.0 } else { 0.0 }),
+        (_, None) => quiet("Looking…".into()),
+        (_, Some(Err(problem))) => quiet(problem.clone()),
+        (SourceRow::Stream(i), Some(Ok(answer))) => {
+            source_ticket(sources, (addon_at, i), &answer.streams[i])
+        }
+        (SourceRow::Note, Some(Ok(answer))) if answer.unplayable == 0 => {
+            quiet("Nothing for this one.".into())
+        }
+        (SourceRow::Note, Some(Ok(answer))) => {
+            let unplayable = answer.unplayable;
+            let more = if answer.streams.is_empty() {
+                ""
+            } else {
+                "more "
+            };
+            let what = if unplayable == 1 {
+                "source isn't"
+            } else {
+                "sources aren't"
+            };
+            quiet(format!(
+                "{unplayable} {more}{what} in a form BackRow can play."
+            ))
+        }
     }
-    if *unplayable > 0 {
-        let more = if streams.is_empty() { "" } else { "more " };
-        let what = if *unplayable == 1 {
-            "source isn't"
-        } else {
-            "sources aren't"
-        };
-        group = group.child(quiet(format!(
-            "{unplayable} {more}{what} in a form BackRow can play."
-        )));
-    }
-    group
 }
 
 /// A source, as a ticket with how sharp it is on its stub. The chosen one is pink.
