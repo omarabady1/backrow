@@ -186,8 +186,8 @@ function Room({ home, playing, talking, onPress }: { home: Home; playing: boolea
       onClick={onPress}
       aria-label={`${playing ? "Pause" : "Play"} from the ${home.place}`}
     >
-      <svg viewBox="0 0 320 240" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-        <path d="M0 204 h320 v36 h-320z" fill={home.floor} />
+      <svg viewBox="0 0 320 240" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
+        <path d="M-800 204 h1920 v36 h-1920z" fill={home.floor} />
         <path d="M60 16 h200 v118 h-200z" fill="#2a070b" />
         <use href="#film" transform="translate(67.5 22) scale(.578)" />
         {home.shapes.map((shape) => (
