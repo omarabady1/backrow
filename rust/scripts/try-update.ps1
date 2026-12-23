@@ -147,9 +147,10 @@ Wait-For "it's the newest version" 30 { -not (Test-Path "$new\updates") }
 
 Click $app 757 33
 Picture "parties"
-Click $app 365 443
+Click $app 365 517
 Start-Sleep 12
 Picture "film"
+Check "it's still running" (-not $app.HasExited)
 
 # ---- an invite link, while it's open ----
 
