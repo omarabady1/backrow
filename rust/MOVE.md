@@ -24,6 +24,9 @@ it does, so nothing gets lost on the way: `[x]` is here, `[ ]` isn't yet.
 ## 2. Parties, downloads and settings
 
 - [x] Join by invite link, start a room, invite friends while watching
+- [x] New here: an 8-digit invite code instead of the link (needs the room server from this branch;
+      with an older one, or for friends on 0.2.0, there's the link)
+- [x] Who's in the room, with their faces and how they're doing, and a button for it at the top
 - [x] In step: play, pause, seek, waiting for someone who's loading, carrying on without them
 - [x] Chat with the movie's time, jump to a message's time, a pop-up while the chat is closed
 - [x] Every movie gets a room of its own, so inviting friends is one press; with no internet for the
@@ -61,4 +64,5 @@ it does, so nothing gets lost on the way: `[x]` is here, `[ ]` isn't yet.
 - [ ] Finding the room server by `server.json`
 - [ ] The installer, which must accept `--updated /S --force-run` from 0.2.0's updater
 - [ ] Updates
-- [ ] The first screen's film stills, on the way in and when a party ends
+
+Left out on purpose: the film stills of the old first screen, which is gone. The website keeps its own.

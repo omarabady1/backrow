@@ -1,6 +1,8 @@
 //! The connection to a room, on its own thread: joins, pings, and reconnects when it drops.
 
-use crate::protocol::{ClientMessage, CreatedRoom, PROTOCOL_VERSION, ServerMessage};
+use crate::protocol::{
+    ClientMessage, CreatedRoom, Invite, InviteCode, PROTOCOL_VERSION, ServerMessage,
+};
 use crate::sync::now_ms;
 use std::io::ErrorKind;
 use std::net::{TcpStream, ToSocketAddrs};
@@ -76,24 +78,60 @@ impl Room {
     }
 }
 
-/// Opens a new room. Whoever calls this is its host.
-pub fn create(server: &str) -> Result<CreatedRoom, String> {
+/// For what the room server is asked outside a room.
+fn agent() -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::NativeTls)
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
         .build();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    ureq::Agent::config_builder()
         .timeout_global(Some(CONNECT_TIMEOUT))
         .tls_config(tls)
         .build()
-        .into();
-    let body = agent
+        .into()
+}
+
+fn read<T: serde::de::DeserializeOwned>(body: &str) -> Result<T, String> {
+    serde_json::from_str(body)
+        .map_err(|_| "The room server gave an answer this player can't read".into())
+}
+
+/// Opens a new room. Whoever calls this is its host.
+pub fn create(server: &str) -> Result<CreatedRoom, String> {
+    let body = agent()
         .post(format!("{server}/api/rooms"))
         .send_empty()
         .and_then(|mut answer| answer.body_mut().read_to_string())
         .map_err(|e| format!("Couldn't open a room: {e}"))?;
-    serde_json::from_str(&body)
-        .map_err(|_| "The room server gave an answer this player can't read".into())
+    read(&body)
+}
+
+/// The short code friends can type for a room. A room server from before there were codes has none.
+pub fn invite_code(server: &str, invite: &Invite) -> Option<String> {
+    let invite = serde_json::to_string(invite).ok()?;
+    let mut answer = agent()
+        .post(format!("{server}/api/invites"))
+        .header("content-type", "application/json")
+        .send(&invite)
+        .ok()?;
+    let body = answer.body_mut().read_to_string().ok()?;
+    read::<InviteCode>(&body).ok().map(|code| code.invite_code)
+}
+
+/// The room a code stands for.
+pub fn find_invite(server: &str, code: &str) -> Result<Invite, String> {
+    let answer = agent().get(format!("{server}/api/invites/{code}")).call();
+    let body = answer.and_then(|mut answer| answer.body_mut().read_to_string());
+    let body = body.map_err(|e| match e {
+        ureq::Error::StatusCode(404) => {
+            "No party has that code. Check the digits, or ask for it again.".into()
+        }
+        ureq::Error::StatusCode(429) => {
+            "Too many wrong codes. Wait 10 minutes, or use the invite link.".into()
+        }
+        e => format!("Couldn't reach the room server: {e}"),
+    })?;
+    read(&body)
 }
 
 /// Why a connection ended.

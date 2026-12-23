@@ -1,10 +1,11 @@
 //! What's over the movie: its title and room, the controls, tracks and chat.
 
 use crate::engine::{Command, RoomView};
-use crate::protocol::{Member, Source, Status};
+use crate::people_view::{SIDE_WIDTH, avatar, faces};
+use crate::protocol::{Status, spaced};
 use crate::sync::format_time;
 use crate::torrents::Progress;
-use crate::ui::{JUMP_SEC, Question, Ui};
+use crate::ui::{JUMP_SEC, Ui};
 use crate::video::Video;
 use crate::widgets::*;
 use rune::{Color, Cursor, El, Phase, ScrollSpec, Transition, Tx, col, el, row, text};
@@ -12,10 +13,7 @@ use std::time::{Duration, Instant};
 
 /// With the chat closed, a new message shows over the movie this long.
 pub const MESSAGE_SHOWS: Duration = Duration::from_secs(7);
-/// "Copied" shows this long.
-pub const COPIED_SHOWS: Duration = Duration::from_secs(2);
-const CHAT_WIDTH: f32 = 340.0;
-const BAR_HEIGHT: f32 = 112.0;
+pub const BAR_HEIGHT: f32 = 112.0;
 /// How long finding people for a torrent is nothing unusual.
 const STILL_LOOKING: Duration = Duration::from_secs(90);
 
@@ -276,30 +274,25 @@ pub fn top_bar(ui: &Ui, width: f32) -> El {
                 )
         });
         left = left.children(line);
-        let link = format!(
-            "{}/r/{}#t={}",
-            crate::server(),
-            room.code,
-            room.invite_token
-        );
-        let copied = ui.copied.is_some_and(|at| at.elapsed() < COPIED_SHOWS);
-        let label = if copied { "Copied" } else { "Copy invite" };
+        let label = match (&room.invite_code, ui.just_copied()) {
+            (_, Some(_)) => "Copied".to_string(),
+            (Some(code), None) => format!("Invite {}", spaced(code)),
+            (None, None) => "Copy invite".into(),
+        };
         let alone = !company;
         bar = bar
             .children(alone.then(back))
             .child(left.pt(if alone { 6.0 } else { 0.0 }))
             .child(el().grow(1.0))
+            .child(faces(ui, room))
             .children(
                 (room.is_host && company)
                     .then(|| pill("Host tools", false, |ui: &mut Ui| ui.host_tools = true)),
             )
             .child(
-                pill(label, false, move |ui: &mut Ui, tx: &mut Tx| {
-                    tx.copy(link.clone());
-                    (ui.copied, ui.invited) = (Some(Instant::now()), true);
-                    tx.wake_after(COPIED_SHOWS + Duration::from_millis(20));
-                })
-                .key("copy-invite"),
+                pill(&label, false, |ui: &mut Ui, tx: &mut Tx| ui.copy_invite(tx))
+                    .key("copy-invite")
+                    .help("Copy the invite for your friends"),
             )
             .children(company.then(|| pill("Leave", false, |ui: &mut Ui| ui.leave())));
     } else {
@@ -575,117 +568,6 @@ fn seek_marks(ui: &Ui, width: f32) -> El {
         }))
 }
 
-/// How someone's copy of the movie is doing, and whether that holds the room up.
-fn member_state(member: &Member, own_files: bool) -> (String, bool) {
-    if !member.connected {
-        return ("stepped out".into(), false);
-    }
-    let picking = own_files && member.buffering && member.copy.is_none();
-    let (word, holds_up) = match member {
-        _ if picking => ("picking a copy", true),
-        Member { failed: true, .. } => ("can't play it", true),
-        Member {
-            buffering: true, ..
-        } => ("catching up", true),
-        _ => ("watching", false),
-    };
-    match &member.stats {
-        Some(stats) => {
-            let percent = (stats.progress * 100.0).round();
-            let state = if holds_up {
-                word.to_string()
-            } else {
-                format!("{:.0} s ahead", stats.buffered_sec)
-            };
-            (format!("{percent:.0}% · {state}"), holds_up)
-        }
-        None => (word.into(), holds_up),
-    }
-}
-
-fn person(room: &RoomView, member: &Member) -> El {
-    let own_files = matches!(
-        room.playback.as_ref().and_then(|p| p.source.as_ref()),
-        Some(Source::File { .. })
-    );
-    let (state, holds_up) = member_state(member, own_files);
-    let me = member.id == room.member_id;
-    let small = |word: &str, why: &str| {
-        text(word.to_string())
-            .key(word.to_string())
-            .font(style(11.0, 500.0).lh(16.0))
-            .color(ink::muted())
-            .px(6.0)
-            .radius(8.0)
-            .fill(ink::raised())
-            .help(why.to_string())
-    };
-    let own = member.copy.is_some_and(|copy| copy.own) && !own_files;
-    let details = member.stats.map(|stats| {
-        format!(
-            "{} down · {:.0} s ready ahead · {} people",
-            crate::player_panels::speed(stats.download_bps as u64),
-            stats.buffered_sec,
-            stats.peers
-        )
-    });
-    let mut state = text(state)
-        .key("state")
-        .font(digits(12.0, 400.0))
-        .color(if holds_up {
-            ink::warning()
-        } else {
-            ink::faint()
-        });
-    if let Some(details) = details {
-        state = state.help(details);
-    }
-    let remove = (room.is_host && !me).then(|| {
-        let question = Question::Remove {
-            id: member.id.clone(),
-            name: member.name.clone(),
-        };
-        el().key("remove")
-            .size(24.0, 24.0)
-            .center()
-            .radius(12.0)
-            .hover_fill(ink::raised())
-            .label(format!("Remove {}", member.name))
-            .help("Remove from the party")
-            .child(draw(icon::CLOSE, 13.0, false, ink::faint()))
-            .on_press(move |ui: &mut Ui| ui.ask(question.clone()))
-    });
-    row()
-        .key(format!("p-{}", member.id))
-        .h(24.0)
-        .gap(6.0)
-        .center_y()
-        .opacity(if member.connected { 1.0 } else { 0.6 })
-        .child(
-            name_first(&member.name, if me { " (you)" } else { "" })
-                .font(style(13.0, 600.0))
-                .color(name_color(&member.id))
-                .shrink()
-                .min_w(0.0)
-                .truncate(),
-        )
-        .children(
-            member
-                .is_host
-                .then(|| small("Host", "They picked the movie")),
-        )
-        .children(member.outdated.then(|| {
-            small(
-                "Old version",
-                "Their BackRow is out of date, so some things may not work for them",
-            )
-        }))
-        .children(own.then(|| small("Own copy", "Watching a copy from their own PC")))
-        .child(el().grow(1.0))
-        .child(state)
-        .children(remove)
-}
-
 /// Who paused or moved the movie, for a moment.
 pub fn done_by(ui: &Ui, width: f32) -> Option<El> {
     let action =
@@ -728,9 +610,10 @@ pub fn done_by(ui: &Ui, width: f32) -> Option<El> {
 pub fn message(m: &crate::protocol::ChatMessage, jumps: bool) -> El {
     let to = m.movie_time_sec;
     let at = text(format_time(to)).key("at").font(digits(12.0, 500.0));
-    col()
-        .key(format!("m{}", m.id))
+    let said = col()
         .gap(2.0)
+        .grow(1.0)
+        .min_w(0.0)
         .child(
             row()
                 .gap(8.0)
@@ -754,21 +637,26 @@ pub fn message(m: &crate::protocol::ChatMessage, jumps: bool) -> El {
                 .color(ink::text())
                 .dir_by_paragraph()
                 .wrap(),
-        )
+        );
+    row()
+        .key(format!("m{}", m.id))
+        .gap(10.0)
+        .items_start()
+        .child(avatar(&m.member_id, &m.name, 28.0))
+        .child(said)
 }
 
-pub fn chat_panel(ui: &Ui, width: f32, height: f32) -> El {
-    let Some(room) = &ui.s.room else { return el() };
-    let top = 76.0;
+/// The chat, in what's left of the column at the side.
+pub fn chat_panel(ui: &Ui, room: &RoomView) -> El {
     let send = |ui: &mut Ui, _: &mut Tx| {
         ui.send(Command::Chat(ui.draft.text.clone()));
         ui.draft.replace_text("");
     };
     col()
         .key("chat")
-        .absolute(width - CHAT_WIDTH - 22.0, top)
-        // Ends above the subtitles, so it never covers them.
-        .size(CHAT_WIDTH, (height * 0.86 - top - BAR_HEIGHT).max(200.0))
+        .w(SIDE_WIDTH)
+        .grow(1.0)
+        .min_h(0.0)
         .padding(16.0)
         .gap(12.0)
         .radius(20.0)
@@ -795,12 +683,6 @@ pub fn chat_panel(ui: &Ui, width: f32, height: f32) -> El {
         )
         .child(
             col()
-                .key("people")
-                .gap(4.0)
-                .children(room.members.iter().map(|m| person(room, m))),
-        )
-        .child(
-            col()
                 .key("messages")
                 .gap(12.0)
                 .children(room.chat.is_empty().then(|| {
@@ -820,7 +702,6 @@ pub fn chat_panel(ui: &Ui, width: f32, height: f32) -> El {
         .child(
             row()
                 .h(40.0)
-                .pl(16.0)
                 .center_y()
                 .radius(20.0)
                 .fill(ink::raised())
@@ -834,6 +715,9 @@ pub fn chat_panel(ui: &Ui, width: f32, height: f32) -> El {
                     .label("Message")
                     .dir_by_paragraph()
                     .on_submit(send)
+                    // Its own padding, so a click anywhere in the pill lands in the field.
+                    .pl(16.0)
+                    .py(10.0)
                     .grow(1.0),
                 )
                 .child(el().padding(3.0).child(pill("Send", true, send).h(34.0))),
@@ -849,8 +733,7 @@ pub fn heard(ui: &Ui) -> Option<El> {
     let found = ui.s.room.as_ref()?.chat.iter().rev().find(|m| m.id == id)?;
     Some(
         el().key("heard")
-            .pin(None, Some(76.0), Some(22.0), None)
-            .max_w(CHAT_WIDTH)
+            .max_w(SIDE_WIDTH)
             .px(16.0)
             .py(12.0)
             .radius(16.0)

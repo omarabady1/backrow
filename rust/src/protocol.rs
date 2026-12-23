@@ -413,9 +413,78 @@ pub struct CreatedRoom {
     pub host_key: String,
 }
 
+/// What `POST /api/invites` answers.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteCode {
+    pub invite_code: String,
+}
+
+/// A room, and what lets people into it: what's in an invite link, and what a code stands for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Invite {
+    pub code: String,
+    pub invite_token: String,
+}
+
+pub const INVITE_CODE_LENGTH: usize = 8;
+
+/// What someone was sent.
+#[derive(Debug, PartialEq)]
+pub enum Invited {
+    Link(Invite),
+    /// The digits of an invite code; the room server knows what it stands for.
+    Code(String),
+}
+
+impl Invited {
+    pub fn parse(typed: &str) -> Result<Invited, &'static str> {
+        if let Some(invite) = parse_invite(typed) {
+            return Ok(Invited::Link(invite));
+        }
+        // However it's written: "4821 7390", "4821-7390" or in Arabic digits.
+        let is_filler = |c: &char| !c.is_whitespace() && !c.is_control() && !is_mark(*c);
+        let digits: Option<String> = typed
+            .chars()
+            .filter(is_filler)
+            .filter(|c| !matches!(c, '-' | '–' | '—'))
+            .map(digit)
+            .collect();
+        match digits {
+            Some(digits) if digits.len() == INVITE_CODE_LENGTH => Ok(Invited::Code(digits)),
+            Some(digits) if !digits.is_empty() => Err("An invite code has 8 digits."),
+            _ => Err("Type the 8-digit invite code, or paste an invite link."),
+        }
+    }
+}
+
+/// Marks for the direction of text, which copying Arabic can bring along.
+fn is_mark(c: char) -> bool {
+    matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+fn digit(c: char) -> Option<char> {
+    let value = match c {
+        '0'..='9' => c as u32 - '0' as u32,
+        '٠'..='٩' => c as u32 - '٠' as u32,
+        '۰'..='۹' => c as u32 - '۰' as u32,
+        _ => return None,
+    };
+    char::from_digit(value, 10)
+}
+
+/// An invite code as people read it: "4821 7390".
+pub fn spaced(code: &str) -> String {
+    match code.split_at_checked(INVITE_CODE_LENGTH / 2) {
+        Some((first, rest)) => format!("{first} {rest}"),
+        None => code.into(),
+    }
+}
+
 /// Splits an invite link into its room code and token: `https://…/r/CODE#t=TOKEN`, or the same
 /// with `backrow://`. The link's host is ignored; the player only talks to its own server.
-pub fn parse_invite(link: &str) -> Option<(String, String)> {
+fn parse_invite(link: &str) -> Option<Invite> {
     let (path, token) = link.trim().split_once("#t=")?;
     let code = path.rsplit_once("/r/").map_or_else(
         || path.strip_prefix("backrow://r/").unwrap_or(""),
@@ -429,7 +498,10 @@ pub fn parse_invite(link: &str) -> Option<(String, String)> {
         && token
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    (valid_code && valid_token).then(|| (code.to_string(), token.to_string()))
+    (valid_code && valid_token).then(|| Invite {
+        code: code.into(),
+        invite_token: token.into(),
+    })
 }
 
 #[cfg(test)]
@@ -548,11 +620,36 @@ mod tests {
 
     #[test]
     fn invite_links() {
-        let ok = Some(("ABC234".to_string(), "to_k-en".to_string()));
+        let ok = Some(Invite {
+            code: "ABC234".into(),
+            invite_token: "to_k-en".into(),
+        });
         assert_eq!(parse_invite("https://x.dev/r/ABC234#t=to_k-en"), ok);
         assert_eq!(parse_invite(" backrow://r/ABC234#t=to_k-en "), ok);
         assert_eq!(parse_invite("https://x.dev/r/abc#t=x"), None);
         assert_eq!(parse_invite("https://x.dev/r/ABC234"), None);
+    }
+
+    #[test]
+    fn invite_codes() {
+        let code = || Ok(Invited::Code("48217390".into()));
+        for typed in [
+            "48217390",
+            " 4821 7390\n",
+            "4821-7390",
+            "٤٨٢١ ٧٣٩٠",
+            "\u{200f}۴۸۲۱۷۳۹۰\u{200e}",
+        ] {
+            assert_eq!(Invited::parse(typed), code(), "{typed}");
+        }
+        let link = Invited::parse("https://x.dev/r/ABC234#t=token");
+        assert!(matches!(link, Ok(Invited::Link(_))));
+        let short = Invited::parse("4821 739").unwrap_err();
+        assert!(short.contains("has 8 digits"));
+        for typed in ["", "hello", "4821739O", "https://x.dev/r/ABC234"] {
+            assert!(Invited::parse(typed).unwrap_err().starts_with("Type"));
+        }
+        assert_eq!(spaced("48217390"), "4821 7390");
     }
 
     /// The room acts by itself too, and then says no name.

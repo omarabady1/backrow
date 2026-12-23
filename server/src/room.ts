@@ -3,6 +3,7 @@ import { MAX_SUBTITLE_MESSAGE_BYTES, ROOM_KEEP_MS } from "@backrow/shared";
 import type { ChatMessage, ServerMessage } from "@backrow/shared";
 import {
   RoomCore,
+  sameSecret,
   type Connection,
   type RoomSecrets,
   type SavedRoomState,
@@ -26,6 +27,12 @@ export class Room extends DurableObject {
     await this.ctx.storage.put("secrets", secrets);
     await this.ctx.storage.setAlarm(Date.now() + ROOM_KEEP_MS);
     return true;
+  }
+
+  /** Whether this room is still there and the token is its own. */
+  async accepts(inviteToken: string): Promise<boolean> {
+    const secrets = await this.ctx.storage.get<RoomSecrets>("secrets");
+    return secrets !== undefined && sameSecret(inviteToken, secrets.inviteToken);
   }
 
   async fetch(request: Request): Promise<Response> {

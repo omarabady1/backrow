@@ -1354,14 +1354,22 @@ fn party_sheet(ui: &Ui, width: f32, height: f32) -> El {
     };
     let mut body = vec![
         text_field(
-            "Invite link",
-            field(&ui.invite, "Paste the link your friend sent", |ui| {
+            "Invite code",
+            field(&ui.invite, "8 digits, or an invite link", |ui| {
                 &mut ui.invite
             })
             .key("invite")
-            .label("Invite link")
+            .label("Invite code")
             .on_submit(join),
-            Some(pill("Join", true, join)),
+            Some(pill(
+                if ui.s.finding_party {
+                    "Joining…"
+                } else {
+                    "Join"
+                },
+                true,
+                join,
+            )),
         ),
         text_field(
             "Your name",
@@ -1546,7 +1554,7 @@ fn past_sheet(ui: &Ui, party: &Party, width: f32, height: f32) -> El {
                 "The party is still open. Rejoin to pick up with everyone where the movie is now."
             } else if party.source.is_some() {
                 "This party has closed. Start it again to watch from where it stopped, with a new \
-                 invite link for your friends."
+                 invite for your friends."
             } else {
                 "This party has closed."
             },

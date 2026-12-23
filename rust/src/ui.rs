@@ -8,14 +8,13 @@ use crate::engine::{Command, Engine, Finding, Flash, Playing, Snapshot};
 use crate::library::{Library, Settings};
 use crate::mpv::Mpv;
 use crate::parties::{self, Party};
-use crate::player::{
-    COPIED_SHOWS, MESSAGE_SHOWS, bottom_bar, chat_panel, done_by, heard, looking, middle, top_bar,
-};
+use crate::people_view::{fits_both, side};
+use crate::player::{MESSAGE_SHOWS, bottom_bar, done_by, looking, middle, top_bar};
 use crate::player_panels::{
     closed_sheet, copy_card, ended_card, episodes_panel, host_sheet, place_episodes, question_card,
 };
 use crate::playing::{PlayingTitle, Watch};
-use crate::protocol::TitleRef;
+use crate::protocol::{TitleRef, spaced};
 use crate::settings_view::settings_page;
 use crate::subtitles::{self, Choice, OFFSET_STEP_SEC};
 use crate::torrents::{TorrentFile, VIDEO_EXTENSIONS};
@@ -37,6 +36,8 @@ const NOTICE_SHOWS: Duration = Duration::from_secs(8);
 const ENDED_SHOWS: Duration = Duration::from_secs(15);
 /// How long it says who paused or moved the movie.
 const DONE_SHOWS: Duration = Duration::from_secs(4);
+/// "Copied" shows this long.
+const COPIED_SHOWS: Duration = Duration::from_secs(2);
 /// How long a line about subtitles or volume shows.
 const FLASH_SHOWS: Duration = Duration::from_secs(3);
 /// Movies whose time is up are deleted at the start, and again this often.
@@ -52,6 +53,13 @@ pub enum Question {
     Remove { id: String, name: String },
     ForgetParty(String),
     DeleteDownload { info_hash: String, name: String },
+}
+
+/// Which kind of invite was copied.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Copied {
+    Code,
+    Link,
 }
 
 pub struct Ui {
@@ -87,7 +95,7 @@ pub struct Ui {
     pub question: Option<Question>,
     pub host_tools: bool,
     pub download_open: bool,
-    /// The invite link was copied in this room, so friends may be on their way.
+    /// The invite was copied in this room, so friends may be on their way.
     pub invited: bool,
     /// The title a file of the person's own is being opened for.
     file_title: Option<PlayingTitle>,
@@ -113,6 +121,10 @@ pub struct Ui {
     /// The person has the rights to share what they picked.
     pub rights: bool,
     pub chat_open: bool,
+    /// The list of who's in the room, above the chat.
+    pub people_open: bool,
+    /// The room that's opening is for friends, so it starts with the list and its invite.
+    expects_friends: bool,
     pub tracks_open: bool,
     /// Where the person is dragging the playhead to.
     pub scrub: Option<f64>,
@@ -120,7 +132,7 @@ pub struct Ui {
     controls: bool,
     /// The newest chat message, and when it arrived.
     pub heard: Option<(u64, Instant)>,
-    pub copied: Option<Instant>,
+    pub copied: Option<(Copied, Instant)>,
     size: (u32, u32),
     /// The window's height, in points.
     height: f32,
@@ -191,6 +203,8 @@ impl Ui {
             picked: None,
             rights: false,
             chat_open: false,
+            people_open: false,
+            expects_friends: false,
             tracks_open: false,
             scrub: None,
             moved: Instant::now(),
@@ -238,6 +252,7 @@ impl Ui {
 
     pub fn start_room(&mut self) {
         let name = self.take_name();
+        self.expects_friends = true;
         self.send(Command::StartRoom { name });
     }
 
@@ -456,6 +471,47 @@ impl Ui {
         } else {
             tx.blur();
         }
+    }
+
+    /// Whether the list of people is on screen. A small window has room for it or the chat.
+    pub fn shows_people(&self) -> bool {
+        self.people_open && (!self.chat_open || fits_both(self.height))
+    }
+
+    pub fn show_people(&mut self, open: bool) {
+        (self.people_open, self.browse.panel) = (open, None);
+        if open {
+            (self.tracks_open, self.download_open) = (false, false);
+            self.chat_open &= fits_both(self.height);
+        }
+    }
+
+    /// Copies what gets friends in: the room's code, or its link as long as it has no code.
+    pub fn copy_invite(&mut self, tx: &mut Tx) {
+        let code = self.s.room.as_ref().and_then(|r| r.invite_code.clone());
+        match code {
+            Some(code) => self.copied(Copied::Code, spaced(&code), tx),
+            None => self.copy_link(tx),
+        }
+    }
+
+    pub fn copy_link(&mut self, tx: &mut Tx) {
+        let Some(room) = &self.s.room else { return };
+        let server = crate::server();
+        let link = format!("{server}/r/{}#t={}", room.code, room.invite_token);
+        self.copied(Copied::Link, link, tx);
+    }
+
+    fn copied(&mut self, what: Copied, text: String, tx: &mut Tx) {
+        tx.copy(text);
+        (self.copied, self.invited) = (Some((what, Instant::now())), true);
+        tx.wake_after(COPIED_SHOWS + Duration::from_millis(20));
+    }
+
+    /// What was copied just now.
+    pub fn just_copied(&self) -> Option<Copied> {
+        let (what, at) = self.copied?;
+        (at.elapsed() < COPIED_SHOWS).then_some(what)
     }
 
     fn show_flash(&mut self, flash: Flash, tx: &mut Tx) {
@@ -753,7 +809,7 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
         ui.controls,
         ui.noticed.elapsed() < NOTICE_SHOWS,
         lately(ui.heard.map(|(_, at)| at), MESSAGE_SHOWS),
-        lately(ui.copied, COPIED_SHOWS),
+        lately(ui.copied.map(|(_, at)| at), COPIED_SHOWS),
         lately(ui.ended, ENDED_SHOWS),
         lately(ui.done, DONE_SHOWS),
         lately(ui.flash.as_ref().map(|(_, at)| *at), FLASH_SHOWS),
@@ -839,11 +895,13 @@ fn follow_party(ui: &mut Ui, before: &Snapshot, tx: &mut Tx) {
     let code = |s: &Snapshot| s.room.as_ref().map(|room| room.code.clone());
     let is_new = code(&ui.s) != code(before);
     if is_new {
-        (ui.invited, ui.chat_open, ui.done) = (false, false, None);
+        (ui.invited, ui.done) = (false, None);
+        let expects = std::mem::take(&mut ui.expects_friends) && ui.s.room.is_some();
+        (ui.chat_open, ui.people_open) = (false, expects);
     }
     let company = |s: &Snapshot| s.room.as_ref().is_some_and(|room| room.here() > 1);
     if company(&ui.s) && (is_new || !company(before)) {
-        ui.chat_open = true;
+        (ui.chat_open, ui.people_open) = (true, true);
     }
     let version = |s: &Snapshot| Some(s.room.as_ref()?.playback.as_ref()?.version);
     let (now, last) = (version(&ui.s), version(before));
@@ -1009,13 +1067,11 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     } else if ui.done.is_some_and(|at| at.elapsed() < DONE_SHOWS) {
         root = root.children(done_by(ui, width));
     }
-    let chat = ui.s.room.is_some() && ui.chat_open;
-    if ui.browse.panel.is_some() {
-        // It opens in the same place.
-    } else if chat {
-        root = root.child(chat_panel(ui, width, height));
-    } else if let Some(message) = heard(ui) {
-        root = root.child(message);
+    if ui.browse.panel.is_none() {
+        // The episodes open in the same place.
+        if let Some(room) = &ui.s.room {
+            root = root.child(side(ui, room, width, height));
+        }
     }
     if ui.controls {
         root = root

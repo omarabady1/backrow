@@ -16,8 +16,8 @@ use crate::links::{self, Link};
 use crate::mpv::{Kind, Mpv, MpvEvent, Value, Watcher};
 use crate::parties::{self, Party};
 use crate::protocol::{
-    ChatMessage, ClientMessage, MAX_CHAT_LENGTH, MAX_NAME_LENGTH, Member, MemberCopy, MemberStats,
-    Playback, RoomSettings, ServerMessage, Source, Status, TitleRef, parse_invite,
+    ChatMessage, ClientMessage, Invite, Invited, MAX_CHAT_LENGTH, MAX_NAME_LENGTH, Member,
+    MemberCopy, MemberStats, Playback, RoomSettings, ServerMessage, Source, Status, TitleRef,
 };
 use crate::room::{self, Identity, Room, RoomEvent};
 use crate::subtitle_search::{self, SubtitleSearch};
@@ -205,6 +205,8 @@ impl Track {
 pub struct RoomView {
     pub code: String,
     pub invite_token: String,
+    /// The short code that stands for both, once the room server has given it.
+    pub invite_code: Option<String>,
     pub member_id: String,
     pub is_host: bool,
     /// Joined, and the connection is up.
@@ -256,6 +258,8 @@ pub struct Snapshot {
     pub source: Option<Source>,
     /// Opening a room, before there's one to show.
     pub opening_room: bool,
+    /// Asking the room server which party an invite code is for.
+    pub finding_party: bool,
     pub title: Option<String>,
     /// The room plays something this PC needs its own file for.
     pub needs_file: Option<String>,
@@ -300,6 +304,10 @@ enum Input {
     Room(u32, RoomEvent),
     /// The number tells it from an opening the person has given up.
     RoomOpened(u32, Result<Identity, String>),
+    /// The room's own invite code, by the room's number.
+    InviteCode(u32, String),
+    /// The party a typed code is for, and the name to join it with.
+    InviteFound(u32, String, Result<Invite, String>),
     /// The number tells the current torrent's events from an earlier one's.
     TorrentFound(u32, Result<Found, String>),
     TorrentReady(u32, Result<(), String>),
@@ -555,6 +563,22 @@ impl Worker {
                     self.room_opened(identity);
                 }
                 Ok(Input::RoomOpened(..)) => {}
+                Ok(Input::InviteCode(number, code)) => {
+                    if number == self.room_number
+                        && let Some(room) = &mut self.view.room
+                    {
+                        room.invite_code = Some(code);
+                    }
+                }
+                Ok(Input::InviteFound(number, name, invite)) => {
+                    if number == self.opening {
+                        self.view.finding_party = false;
+                        match invite {
+                            Ok(invite) => self.join_invited(&name, invite),
+                            Err(problem) => self.notice(problem),
+                        }
+                    }
+                }
                 Ok(Input::DownloadEnded(download)) => {
                     let number = self.view.ended.as_ref().map_or(0, |(number, _)| *number);
                     self.view.ended = Some((number + 1, download));
@@ -680,12 +704,12 @@ impl Worker {
                 self.open_room(&name);
             }
             Command::JoinRoom { name, invite } => {
-                let Some((code, invite_token)) = parse_invite(&invite) else {
-                    return self.notice("That isn't an invite link. It looks like …/r/ABC234#t=…");
-                };
-                // Back in a party this PC was in, it's the same person, and still the host.
-                let before = parties::get(&code).unwrap_or_default();
-                self.join(&name, code, invite_token, before);
+                self.view.notice = None;
+                match Invited::parse(&invite) {
+                    Ok(Invited::Link(invite)) => self.join_invited(&name, invite),
+                    Ok(Invited::Code(code)) => self.find_party(name, code),
+                    Err(problem) => self.notice(problem),
+                }
             }
             Command::Rejoin { name, code } => {
                 if let Some(party) = parties::get(&code) {
@@ -1407,8 +1431,42 @@ impl Worker {
 
     fn stop_opening(&mut self) {
         self.opening += 1;
-        self.view.opening_room = false;
+        (self.view.opening_room, self.view.finding_party) = (false, false);
         self.begin = None;
+    }
+
+    /// Asks the room server which party a code is for, then joins it.
+    fn find_party(&mut self, name: String, code: String) {
+        self.stop_opening();
+        self.view.finding_party = true;
+        let (number, server, input) = (self.opening, self.server.clone(), self.input.clone());
+        std::thread::spawn(move || {
+            let invite = room::find_invite(&server, &code);
+            input.send(Input::InviteFound(number, name, invite)).ok();
+        });
+    }
+
+    fn join_invited(&mut self, name: &str, invite: Invite) {
+        // Back in a party this PC was in, it's the same person, and still the host.
+        let before = parties::get(&invite.code).unwrap_or_default();
+        self.join(name, invite.code, invite.invite_token, before);
+    }
+
+    /// The code to give friends. Without one there's still the link.
+    fn ask_invite_code(&self) {
+        let Some(room) = self.view.room.as_ref().filter(|r| r.invite_code.is_none()) else {
+            return;
+        };
+        let invite = Invite {
+            code: room.code.clone(),
+            invite_token: room.invite_token.clone(),
+        };
+        let (number, server, input) = (self.room_number, self.server.clone(), self.input.clone());
+        std::thread::spawn(move || {
+            if let Some(code) = room::invite_code(&server, &invite) {
+                input.send(Input::InviteCode(number, code)).ok();
+            }
+        });
     }
 
     fn room_opened(&mut self, identity: Result<Identity, String>) {
@@ -1576,6 +1634,7 @@ impl Worker {
                     (room.member_id, room.is_host, room.online) = (member_id, is_host, true);
                     (room.members, room.chat) = (members, chat);
                     room.wait_for_slow = settings.wait_for_buffering;
+                    self.ask_invite_code();
                     self.sync.copy_sent = false;
                     if playback.source.is_none()
                         && is_host

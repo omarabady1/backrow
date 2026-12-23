@@ -525,12 +525,11 @@ fn farewell(reason: &str) -> (&'static str, &'static str) {
         ),
         "full" => (
             "Every seat is taken",
-            "This room is full. Ask the host to make space, then open the link again.",
+            "This room is full. Ask the host to make space, then join again.",
         ),
         "badInvite" => (
             "This ticket doesn't work",
-            "The invite link isn't valid, or the party has already ended. Ask the host for a fresh \
-             link.",
+            "The invite isn't valid, or the party has already ended. Ask the host for a fresh one.",
         ),
         "replaced" => (
             "You're watching in another window",

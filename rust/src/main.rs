@@ -17,6 +17,7 @@ mod library;
 mod links;
 mod mpv;
 mod parties;
+mod people_view;
 mod pictures;
 mod player;
 mod player_panels;

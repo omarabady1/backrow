@@ -206,14 +206,23 @@ pub fn field(
 
 /// A steady colour per person, kept clear of the red that belongs to playback.
 pub fn name_color(id: &str) -> Color {
+    name_shade(id, 0.7, 0.82)
+}
+
+/// The same colour, dark, for behind their initial.
+pub fn name_fill(id: &str) -> Color {
+    name_shade(id, 0.35, 0.3)
+}
+
+fn name_shade(id: &str, saturation: f32, lightness: f32) -> Color {
     let hash = id
         .chars()
         .fold(0u32, |hash, c| hash.wrapping_mul(31).wrapping_add(c as u32));
     let hue = (40 + hash % 270) as f32;
-    // hsl(hue 70% 82%)
+    let spread = saturation * lightness.min(1.0 - lightness);
     let channel = |n: f32| {
         let k = (n + hue / 30.0) % 12.0;
-        let c = 0.82 - 0.7 * 0.18 * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0);
+        let c = lightness - spread * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0);
         (c * 255.0).round() as u8
     };
     Color::srgb_u8(channel(0.0), channel(8.0), channel(4.0))
@@ -312,13 +321,17 @@ pub fn text_field(name: &str, edit: El, button: Option<El>) -> El {
         .child(
             row()
                 .h(44.0)
-                .pl(16.0)
-                .pr(if button.is_some() { 4.0 } else { 16.0 })
-                .gap(8.0)
+                .pr(if button.is_some() { 4.0 } else { 0.0 })
                 .center_y()
                 .radius(22.0)
                 .fill(ink::raised())
-                .child(edit.grow(1.0))
+                // Its own padding, so a click anywhere in the pill lands in the field.
+                .child(
+                    edit.pl(16.0)
+                        .pr(if button.is_some() { 8.0 } else { 16.0 })
+                        .py(12.0)
+                        .grow(1.0),
+                )
                 .children(button),
         )
 }
