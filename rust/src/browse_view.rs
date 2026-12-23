@@ -13,8 +13,8 @@ use crate::ui::Ui;
 use crate::updates::Status;
 use crate::widgets::*;
 use rune::{
-    Align, Color, Cx, El, GrowthSpec, IntersectionSpec, Key, KeyEvent, ScrollSpec, Shape,
-    Transition, Tx, canvas, col, el, row, text,
+    Align, Color, Cx, El, GrowthSpec, IntersectionSpec, Key, KeyEvent, ScrollSpec, Transition, Tx,
+    col, el, row, text,
 };
 use std::f32::consts::FRAC_PI_2;
 use std::rc::Rc;
@@ -106,27 +106,6 @@ pub fn return_to_place(browse: &Browse, tx: &mut Tx) {
 
 // ---- the bar on top ----
 
-/// The BackRow mark: the screen in red, a front row in the dark, and the back row lit.
-fn mark() -> El {
-    let seats = |y: f32| {
-        [3.0, 9.5, 16.0]
-            .map(|x| {
-                let (right, bottom) = (x + 5.0, y + 4.0);
-                format!("M{x} {y}H{right}V{bottom}H{x}z")
-            })
-            .concat()
-    };
-    let shape = Shape::new()
-        .view_box(24.0, 24.0)
-        .fill_svg(
-            "M4 2h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z",
-            ink::accent(),
-        )
-        .fill_svg(&seats(12.0), Color::srgb(0x8f4a4c))
-        .fill_svg(&seats(18.0), ink::text());
-    canvas(shape).size(30.0, 30.0).a11y_hidden()
-}
-
 fn bar(ui: &Ui, width: f32) -> El {
     let browse = &ui.browse;
     let searching = !browse.query().is_empty();
@@ -216,9 +195,9 @@ fn bar(ui: &Ui, width: f32) -> El {
         .px(if tight { 16.0 } else { PAD })
         .gap(if tight { 6.0 } else { 14.0 })
         .center_y()
-        .child(mark())
+        .child(mark(ink::accent(), Color::srgb(0x8f4a4c), ink::text()))
         .children(
-            (width >= 900.0).then(|| text("BackRow").font(style(20.0, 700.0)).color(ink::text())),
+            (width >= 940.0).then(|| text("BackRow").font(style(20.0, 700.0)).color(ink::text())),
         )
         .child(row().gap(2.0).children(Category::ALL.map(tab)))
         .child(el().grow(1.0))
