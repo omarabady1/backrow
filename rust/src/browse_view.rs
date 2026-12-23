@@ -6,6 +6,7 @@ use crate::browse::{Browse, OpenTitle, SEARCH, SourceAddon, Sources, TITLE, row_
 use crate::catalog::{Category, kind_name, row_title, season_name, seasons};
 use crate::parties::Party;
 use crate::pictures::{Picture, Size};
+use crate::player::address_field;
 use crate::playing::is_playing;
 use crate::protocol::{MAX_NAME_LENGTH, Source};
 use crate::sync::{ago, format_time};
@@ -1345,7 +1346,7 @@ const PARTIES_SHOWN: usize = 4;
 fn party_sheet(ui: &Ui, width: f32, height: f32) -> El {
     let close = |ui: &mut Ui| ui.joining = false;
     let join = |ui: &mut Ui, _: &mut Tx| ui.join_party();
-    let find = |ui: &mut Ui, _: &mut Tx| ui.find_magnet();
+    let find = |ui: &mut Ui| ui.find_address();
     let empty = if ui.s.opening_room {
         "Opening a room…"
     } else {
@@ -1403,11 +1404,16 @@ fn party_sheet(ui: &Ui, width: f32, height: f32) -> El {
     body.push(line_across());
     body.push(text_field(
         "Or play something you have, alone or for friends you invite",
-        field(&ui.magnet, "Magnet link", |ui| &mut ui.magnet)
-            .key("magnet")
-            .label("Magnet link")
-            .on_submit(find),
-        Some(pill("Find", false, find)),
+        address_field(ui),
+        Some(pill(
+            if ui.s.trying_link {
+                "Opening…"
+            } else {
+                "Open"
+            },
+            false,
+            find,
+        )),
     ));
     body.push(
         row()

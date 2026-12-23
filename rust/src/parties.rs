@@ -45,9 +45,6 @@ pub struct Party {
     pub member_id: String,
     #[serde(default)]
     pub host_key: Option<String>,
-    /// The person's own file that they watched it from.
-    #[serde(default)]
-    pub own_file: Option<PathBuf>,
 }
 
 fn folder() -> PathBuf {

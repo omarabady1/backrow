@@ -1,11 +1,14 @@
 //! The room's messages, as in `shared/src/protocol.ts` and `shared/src/playback.ts`.
 //! Only what this app uses is typed; anything else the room sends is skipped.
 
+use crate::subtitles::{Choice, Language};
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u32 = 5;
 pub const MAX_NAME_LENGTH: usize = 32;
 pub const MAX_CHAT_LENGTH: usize = 500;
+/// The room takes no subtitle file longer than this.
+pub const MAX_SUBTITLE_CHARS: usize = 512 * 1024;
 
 pub fn is_video_ending(end: &str) -> bool {
     crate::torrents::VIDEO_EXTENSIONS.contains(&end.to_lowercase().as_str())
@@ -56,6 +59,15 @@ impl Source {
                 .as_deref()
                 .unwrap_or_else(|| url.rsplit('/').next().unwrap_or(url)),
             Source::Torrent { file_name, .. } | Source::File { file_name, .. } => file_name,
+        }
+    }
+
+    /// What it is, when it was picked while browsing.
+    pub fn about(&self) -> Option<&TitleRef> {
+        match self {
+            Source::Url { about, .. }
+            | Source::Torrent { about, .. }
+            | Source::File { about, .. } => about.as_ref(),
         }
     }
 
@@ -188,6 +200,66 @@ pub struct MemberCopy {
     pub duration_sec: Option<f64>,
 }
 
+/// Subtitles the host turned on: a track inside the movie file, or a file shared in the room.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SubtitlePick {
+    Off,
+    File { stream: u32 },
+    Shared { id: String },
+}
+
+impl SubtitlePick {
+    pub fn of(choice: &Choice) -> SubtitlePick {
+        match choice {
+            Choice::Off => SubtitlePick::Off,
+            Choice::File { stream } => SubtitlePick::File { stream: *stream },
+            Choice::Online { id, .. } => SubtitlePick::Shared { id: id.clone() },
+        }
+    }
+
+    /// None while the picked file isn't shared in the room yet.
+    pub fn choice(&self, shared: &[SharedSubtitle]) -> Option<Choice> {
+        Some(match self {
+            SubtitlePick::Off => Choice::Off,
+            SubtitlePick::File { stream } => Choice::File { stream: *stream },
+            SubtitlePick::Shared { id } => {
+                let found = shared.iter().find(|s| s.id == *id)?;
+                Choice::Online {
+                    id: found.id.clone(),
+                    language: found.language,
+                    release: found.release.clone(),
+                }
+            }
+        })
+    }
+}
+
+/// The host's latest pick. `n` goes up with each, so picking the same again still reaches everyone.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct HostPick {
+    pub pick: SubtitlePick,
+    pub n: u64,
+}
+
+/// The host's latest subtitle timing, later being positive.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostShift {
+    pub offset_sec: f64,
+    pub n: u64,
+}
+
+/// A subtitle file someone in the room downloaded or added for the movie that's playing.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedSubtitle {
+    pub id: String,
+    pub language: Language,
+    pub release: String,
+    pub shared_by: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(
     tag = "type",
@@ -249,6 +321,22 @@ pub enum ClientMessage {
     Copy {
         copy: Option<MemberCopy>,
     },
+    ShareSubtitle {
+        id: String,
+        language: Language,
+        release: String,
+        text: String,
+    },
+    GetSubtitle {
+        id: String,
+    },
+    /// This one and the next are the host's.
+    PickSubtitle {
+        pick: SubtitlePick,
+    },
+    ShiftSubtitles {
+        offset_sec: f64,
+    },
     Leave,
 }
 
@@ -269,6 +357,26 @@ pub enum ServerMessage {
         members: Vec<Member>,
         chat: Vec<ChatMessage>,
         settings: RoomSettings,
+        #[serde(default)]
+        subtitles: Vec<SharedSubtitle>,
+        #[serde(default)]
+        subtitle_pick: Option<HostPick>,
+        #[serde(default)]
+        subtitle_shift: Option<HostShift>,
+    },
+    Subtitles {
+        subtitles: Vec<SharedSubtitle>,
+    },
+    /// The text of one that was asked for; None when the room doesn't have it.
+    Subtitle {
+        id: String,
+        text: Option<String>,
+    },
+    SubtitlePick {
+        subtitle_pick: Option<HostPick>,
+    },
+    SubtitleShift {
+        subtitle_shift: Option<HostShift>,
     },
     Settings {
         settings: RoomSettings,
@@ -345,8 +453,7 @@ mod tests {
         assert_eq!(playback.source.unwrap().title(), "a.mkv");
         assert!(!members[0].failed);
         assert_eq!(
-            serde_json::from_str::<ServerMessage>(r#"{"type":"subtitles","subtitles":[]}"#)
-                .unwrap(),
+            serde_json::from_str::<ServerMessage>(r#"{"type":"news","about":[]}"#).unwrap(),
             ServerMessage::Other
         );
     }
@@ -381,6 +488,46 @@ mod tests {
                 position_sec: None
             }),
             r#"{"type":"setSource","source":{"kind":"file","fileName":"a.mkv","fileSize":5,"durationSec":2.0},"rightsConfirmed":true}"#
+        );
+    }
+
+    #[test]
+    fn passes_subtitles_on() {
+        let raw = r#"{"type":"subtitles","subtitles":[{"id":"s0123456789ab","language":"ar",
+            "release":"Charade","sharedBy":"Sam"}]}"#;
+        let ServerMessage::Subtitles { subtitles } = serde_json::from_str(raw).unwrap() else {
+            panic!("not subtitles");
+        };
+        let raw = r#"{"type":"subtitlePick","subtitlePick":
+            {"pick":{"kind":"shared","id":"s0123456789ab"},"n":3}}"#;
+        let ServerMessage::SubtitlePick {
+            subtitle_pick: Some(HostPick { pick, n: 3 }),
+        } = serde_json::from_str(raw).unwrap()
+        else {
+            panic!("not a pick");
+        };
+        assert_eq!(pick.choice(&[]), None);
+        let choice = pick.choice(&subtitles).unwrap();
+        assert_eq!(SubtitlePick::of(&choice), pick);
+        let json = |m: &ClientMessage| serde_json::to_string(m).unwrap();
+        assert_eq!(
+            json(&ClientMessage::PickSubtitle {
+                pick: SubtitlePick::File { stream: 2 }
+            }),
+            r#"{"type":"pickSubtitle","pick":{"kind":"file","stream":2}}"#
+        );
+        assert_eq!(
+            json(&ClientMessage::ShiftSubtitles { offset_sec: -0.25 }),
+            r#"{"type":"shiftSubtitles","offsetSec":-0.25}"#
+        );
+        assert_eq!(
+            json(&ClientMessage::ShareSubtitle {
+                id: "u1".into(),
+                language: Language::English,
+                release: "x".into(),
+                text: "y".into()
+            }),
+            r#"{"type":"shareSubtitle","id":"u1","language":"en","release":"x","text":"y"}"#
         );
     }
 

@@ -2,23 +2,23 @@
 
 use crate::browse::Browse;
 use crate::browse_view::{browsing, return_to_place, sources_sheet};
+use crate::captions_view::{Tab, first_tab, flash_line, track_menu};
 use crate::catalog::Category;
-use crate::engine::{Command, Engine, Finding, Playing, Snapshot, Track};
+use crate::engine::{Command, Engine, Finding, Flash, Playing, Snapshot};
 use crate::library::{Library, Settings};
 use crate::mpv::Mpv;
 use crate::parties::{self, Party};
 use crate::player::{
     COPIED_SHOWS, MESSAGE_SHOWS, bottom_bar, chat_panel, done_by, heard, looking, middle, top_bar,
-    track_menu,
 };
 use crate::player_panels::{
-    closed_sheet, download_card, ended_card, episodes_panel, host_sheet, place_episodes,
-    question_card,
+    closed_sheet, copy_card, ended_card, episodes_panel, host_sheet, place_episodes, question_card,
 };
 use crate::playing::{PlayingTitle, Watch};
 use crate::protocol::TitleRef;
 use crate::settings_view::settings_page;
-use crate::torrents::TorrentFile;
+use crate::subtitles::{self, Choice, OFFSET_STEP_SEC};
+use crate::torrents::{TorrentFile, VIDEO_EXTENSIONS};
 use crate::video::Video;
 use crate::widgets::*;
 use rune::{
@@ -37,15 +37,13 @@ const NOTICE_SHOWS: Duration = Duration::from_secs(8);
 const ENDED_SHOWS: Duration = Duration::from_secs(15);
 /// How long it says who paused or moved the movie.
 const DONE_SHOWS: Duration = Duration::from_secs(4);
+/// How long a line about subtitles or volume shows.
+const FLASH_SHOWS: Duration = Duration::from_secs(3);
 /// Movies whose time is up are deleted at the start, and again this often.
 const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 /// How much of the picture's foot the controls cover, in points.
 const CONTROLS_TAKE: f32 = 86.0;
 pub const JUMP_SEC: f64 = 10.0;
-const VIDEO_FILES: [&str; 10] = [
-    "mkv", "mp4", "m4v", "webm", "avi", "mov", "ts", "m2ts", "wmv", "mpg",
-];
-
 /// Something to be sure about first.
 #[derive(Clone, PartialEq)]
 pub enum Question {
@@ -66,7 +64,8 @@ pub struct Ui {
     pub s: Snapshot,
     pub name: TextEdit,
     pub invite: TextEdit,
-    pub magnet: TextEdit,
+    /// A magnet link, or a link to a video.
+    pub address: TextEdit,
     pub draft: TextEdit,
     pub browse: Browse,
     /// The sheet for joining a party is open.
@@ -102,9 +101,15 @@ pub struct Ui {
     noticed: Instant,
     /// What's on screen for a while only, as last drawn: controls, notice, message, "Copied",
     /// the question about a movie, who did what.
-    passing: [bool; 6],
+    passing: [bool; 7],
     /// Which movie of a torrent is picked; None is the first one listed.
     picked: Option<usize>,
+    /// A line that shows for a moment, and since when.
+    pub flash: Option<(Flash, Instant)>,
+    /// Which part of the subtitle menu is open.
+    pub tab: Tab,
+    /// A file on this PC to play instead of downloading the torrent that's being opened.
+    own_copy: Option<PathBuf>,
     /// The person has the rights to share what they picked.
     pub rights: bool,
     pub chat_open: bool,
@@ -157,7 +162,7 @@ impl Ui {
             s: Snapshot::default(),
             name: TextEdit::new(name),
             invite: TextEdit::new(""),
-            magnet: TextEdit::new(""),
+            address: TextEdit::new(""),
             draft: TextEdit::new(""),
             browse,
             joining: false,
@@ -179,7 +184,10 @@ impl Ui {
             done: None,
             tries: 0,
             noticed: Instant::now(),
-            passing: [false; 6],
+            passing: [false; 7],
+            flash: None,
+            tab: Tab::default(),
+            own_copy: None,
             picked: None,
             rights: false,
             chat_open: false,
@@ -419,12 +427,95 @@ impl Ui {
         self.send(Command::JoinRoom { name, invite });
     }
 
-    pub fn find_magnet(&mut self) {
-        let magnet = self.magnet.text.trim().to_string();
-        if !magnet.is_empty() {
-            (self.picked, self.rights) = (None, false);
-            self.send(Command::FindTorrent(magnet));
+    /// Opens what was pasted: a torrent's magnet link, or a link to a video.
+    pub fn find_address(&mut self) {
+        let address = self.address.text.trim().to_string();
+        if !address.is_empty() {
+            (self.picked, self.rights, self.own_copy) = (None, false, None);
+            let playing = self.own_room();
+            self.send(Command::Find(address, playing));
         }
+    }
+
+    // ---- subtitles, copies and chat ----
+
+    pub fn toggle_tracks(&mut self) {
+        self.tracks_open = !self.tracks_open;
+        (self.download_open, self.browse.panel) = (false, None);
+        if self.tracks_open {
+            self.tab = first_tab(self);
+            self.send(Command::FindSubtitles);
+        }
+    }
+
+    pub fn show_chat(&mut self, open: bool, tx: &mut Tx) {
+        (self.chat_open, self.browse.panel) = (open, None);
+        if open {
+            (self.tracks_open, self.download_open) = (false, false);
+            tx.focus_when_shown("draft", false);
+        } else {
+            tx.blur();
+        }
+    }
+
+    fn show_flash(&mut self, flash: Flash, tx: &mut Tx) {
+        self.flash = Some((flash, Instant::now()));
+        tx.wake_after(FLASH_SHOWS + Duration::from_millis(20));
+    }
+
+    fn change_volume(&mut self, by: f64, tx: &mut Tx) {
+        let now = if self.s.muted { 0.0 } else { self.s.volume };
+        let volume = (now + by).clamp(0.0, 100.0);
+        // Known at once, so holding the key adds up.
+        (self.s.volume, self.s.muted) = (volume, false);
+        self.send(Command::Volume(volume));
+        self.show_flash(Flash::new(format!("Volume {volume:.0}%")), tx);
+    }
+
+    /// Asks for one file.
+    fn choose_file(
+        title: &str,
+        kinds: &[(&str, &[&str])],
+        tx: &mut Tx,
+        then: impl FnOnce(&mut Ui, PathBuf) + 'static,
+    ) {
+        let filters = kinds.iter().map(|(name, endings)| {
+            let endings = endings.iter().map(|end| end.to_string());
+            (name.to_string(), endings.collect())
+        });
+        let options = FileDialogOptions {
+            title: title.into(),
+            filters: filters.collect(),
+            ..FileDialogOptions::default()
+        };
+        tx.open_file(options, |ui: &mut Ui, picked, tx| match picked {
+            Ok(Some(path)) => then(ui, path),
+            Ok(None) => {}
+            Err(_) => ui.show_flash(Flash::new("The file picker didn't open"), tx),
+        });
+    }
+
+    pub fn pick_subtitles(&self, tx: &mut Tx) {
+        let kinds: [(&str, &[&str]); 1] = [("Subtitles", &subtitles::EXTENSIONS)];
+        Ui::choose_file("Add subtitles", &kinds, tx, |ui, path| {
+            ui.send(Command::AddSubtitles(path));
+        });
+    }
+
+    /// Asks for a file on this PC to watch instead of what the room plays.
+    pub fn pick_copy(&self, tx: &mut Tx) {
+        let kinds: [(&str, &[&str]); 1] = [("Movies", &VIDEO_EXTENSIONS)];
+        Ui::choose_file("Pick your copy of the movie", &kinds, tx, |ui, path| {
+            ui.send(Command::UseCopy(path));
+        });
+    }
+
+    /// The same, for the torrent that's being opened.
+    fn pick_copy_for_torrent(&self, tx: &mut Tx) {
+        let kinds: [(&str, &[&str]); 1] = [("Movies", &VIDEO_EXTENSIONS)];
+        Ui::choose_file("Pick your copy of the movie", &kinds, tx, |ui, path| {
+            ui.own_copy = Some(path);
+        });
     }
 
     // ---- choosing a source for a title ----
@@ -461,15 +552,10 @@ impl Ui {
         }
         let watch = sources.watch.clone();
         let carries_on = sources.playing.is_some();
-        let allowed = self.browse.may_play(&from);
         self.tries += 1;
         let number = self.tries;
         if let Some(sources) = &mut self.browse.sources {
-            sources.trying = allowed.is_ok().then_some(number);
-            sources.problem = allowed.err();
-            if sources.problem.is_some() {
-                return;
-            }
+            (sources.trying, sources.problem) = (Some(number), None);
         }
         let playing = Playing {
             party: Some(self.take_name()),
@@ -479,6 +565,7 @@ impl Ui {
                 id: watch.id,
             }),
             carries_on,
+            own_copy: None,
         };
         self.send(Command::PlayTitle {
             number,
@@ -538,25 +625,13 @@ impl Ui {
     }
 
     fn pick_file(&self, title: Option<PlayingTitle>, tx: &mut Tx) {
-        let mut options = FileDialogOptions {
-            title: "Open a movie or subtitles".into(),
-            ..FileDialogOptions::default()
-        };
-        let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        options.filters = vec![
-            (
-                "Movies and torrents".into(),
-                list(&[&VIDEO_FILES[..], &["torrent"]].concat()),
-            ),
-            (
-                "Subtitles".into(),
-                list(&["srt", "ass", "ssa", "vtt", "sub"]),
-            ),
+        let movies = [&VIDEO_EXTENSIONS[..], &["torrent"]].concat();
+        let kinds: [(&str, &[&str]); 2] = [
+            ("Movies and torrents", &movies),
+            ("Subtitles", &subtitles::EXTENSIONS),
         ];
-        tx.open_file(options, |ui: &mut Ui, picked, _| {
-            if let Ok(Some(path)) = picked {
-                ui.open_path(path, title);
-            }
+        Ui::choose_file("Open a movie or subtitles", &kinds, tx, |ui, path| {
+            ui.open_path(path, title);
         });
     }
 }
@@ -571,7 +646,7 @@ pub fn setup(ui: &mut Ui, waker: Waker) {
             std::thread::sleep(SWEEP_EVERY);
         }
     });
-    match crate::start(ui.library.clone(), waker) {
+    match crate::start(ui.library.clone(), ui.browse.addons(), waker) {
         Ok((mpv, video, engine)) => {
             (ui.mpv, ui.video, ui.engine) = (Some(mpv), Some(video), Some(engine));
             ui.lift_subtitles();
@@ -586,7 +661,7 @@ pub fn setup(ui: &mut Ui, waker: Waker) {
                 ui.send(Command::Open(file, Playing::default()));
             }
             if let Some(magnet) = ui.first_magnet.take() {
-                ui.send(Command::FindTorrent(magnet));
+                ui.send(Command::Find(magnet, Playing::default()));
             }
         }
         Err(e) => ui.broken = Some(e),
@@ -648,7 +723,13 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
     if heard != newest(&before) {
         tx.wake_after(MESSAGE_SHOWS + Duration::from_millis(20));
         let had_room = before.room.as_ref().is_some_and(|r| r.online);
-        ui.heard = heard.filter(|_| had_room).map(|id| (id, Instant::now()));
+        let newest =
+            ui.s.room
+                .as_ref()
+                .and_then(|r| Some((r.chat.last()?, &r.member_id)));
+        let mine = newest.is_some_and(|(message, me)| message.member_id == *me);
+        let shows = had_room && !mine;
+        ui.heard = heard.filter(|_| shows).map(|id| (id, Instant::now()));
     }
     if before.playing != ui.s.playing {
         tx.set_keep_awake(ui.s.playing);
@@ -660,6 +741,7 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
         || ui.at_start()
         || ui.browse.panel.is_some()
         || ui.download_open
+        || !ui.draft.text.is_empty()
         || ui.is_asking();
     let quiet = ui.moved.elapsed();
     ui.set_controls(busy || quiet < HIDE_AFTER);
@@ -674,6 +756,7 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
         lately(ui.copied, COPIED_SHOWS),
         lately(ui.ended, ENDED_SHOWS),
         lately(ui.done, DONE_SHOWS),
+        lately(ui.flash.as_ref().map(|(_, at)| *at), FLASH_SHOWS),
     ];
     let passed = std::mem::replace(&mut ui.passing, passing) != passing;
     news || passed || ui.s.number != before.number
@@ -716,6 +799,25 @@ fn follow_player(ui: &mut Ui, before: &Snapshot, tx: &mut Tx) {
         ui.browse.remember();
     }
     follow_party(ui, before, tx);
+    let flashed = |s: &Snapshot| s.flash.as_ref().map(|(number, _)| *number);
+    if flashed(&ui.s) != flashed(before)
+        && let Some((_, flash)) = ui.s.flash.clone()
+    {
+        ui.show_flash(flash, tx);
+    }
+    let chosen = |s: &Snapshot| s.subtitles.movie.choice.clone();
+    if ui.tracks_open && chosen(&ui.s) != chosen(before) && chosen(&ui.s) != Choice::Off {
+        // An added file, or the host's pick, can be in another language.
+        ui.tab = first_tab(ui);
+    }
+    if ui.s.source != before.source {
+        // The host's next movie is on.
+        ui.host_tools = false;
+        ui.address.replace_text("");
+    }
+    if ui.s.finding.is_none() {
+        ui.own_copy = None;
+    }
     if ui.s.notice != before.notice {
         ui.noticed = Instant::now();
         tx.wake_after(NOTICE_SHOWS + Duration::from_millis(20));
@@ -745,8 +847,15 @@ fn follow_party(ui: &mut Ui, before: &Snapshot, tx: &mut Tx) {
     }
     let version = |s: &Snapshot| Some(s.room.as_ref()?.playback.as_ref()?.version);
     let (now, last) = (version(&ui.s), version(before));
+    let did = |s: &Snapshot| {
+        let playback = s.room.as_ref()?.playback.as_ref()?;
+        Some(playback.last_action.as_ref()?.kind.clone())
+    };
+    // The first copy that's ready starts a new movie. Nobody pressed play.
+    let by_itself =
+        did(before).as_deref() == Some("source") && did(&ui.s).as_deref() == Some("play");
     if !is_new && last.is_some() && now != last && company(&ui.s) {
-        ui.done = Some(Instant::now());
+        ui.done = (!by_itself).then(Instant::now);
         tx.wake_after(DONE_SHOWS + Duration::from_millis(20));
     }
     let number = |s: &Snapshot| s.ended.as_ref().map(|(number, _)| *number);
@@ -754,6 +863,16 @@ fn follow_party(ui: &mut Ui, before: &Snapshot, tx: &mut Tx) {
         ui.ended = Some(Instant::now());
         tx.wake_after(ENDED_SHOWS + Duration::from_millis(20));
     }
+}
+
+/// Keys taken before a text field sees them: Escape while writing in the chat closes it.
+pub fn on_key_first(ui: &mut Ui, e: &KeyEvent, tx: &mut Tx) -> bool {
+    let is_writing = ui.chat_open && !ui.at_start() && !ui.is_asking() && tx.text_focused();
+    if e.key == Key::Escape && is_writing {
+        ui.show_chat(false, tx);
+        return true;
+    }
+    false
 }
 
 pub fn on_key(ui: &mut Ui, e: &KeyEvent, tx: &mut Tx) -> bool {
@@ -765,32 +884,43 @@ pub fn on_key(ui: &mut Ui, e: &KeyEvent, tx: &mut Tx) -> bool {
     if ui.at_start() || ui.is_asking() {
         return false;
     }
-    let volume = ui.s.volume;
+    let subtitles = &ui.s.subtitles.movie;
+    let (shown, had) = (subtitles.choice != Choice::Off, subtitles.last.is_some());
     match &e.key {
         Key::Text(t) if t == " " || t == "k" => ui.send(Command::TogglePlay),
         Key::Text(t) if t == "j" => ui.send(Command::Jump(-JUMP_SEC)),
         Key::Text(t) if t == "l" => ui.send(Command::Jump(JUMP_SEC)),
         Key::Left => ui.send(Command::Jump(-JUMP_SEC)),
         Key::Right => ui.send(Command::Jump(JUMP_SEC)),
-        Key::Up => ui.send(Command::Volume((volume + 5.0).min(100.0))),
-        Key::Down => ui.send(Command::Volume((volume - 5.0).max(0.0))),
-        Key::Text(t) if t == "m" => ui.send(Command::ToggleMute),
+        Key::Up => ui.change_volume(5.0, tx),
+        Key::Down => ui.change_volume(-5.0, tx),
+        Key::Text(t) if t == "m" => {
+            let line = if ui.s.muted {
+                format!("Volume {:.0}%", ui.s.volume)
+            } else {
+                "Muted".into()
+            };
+            ui.send(Command::ToggleMute);
+            ui.show_flash(Flash::new(line), tx);
+        }
         Key::Text(t) if t == "f" => tx.toggle_full_screen(),
-        Key::Text(t) if t == "t" => ui.chat_open = !ui.chat_open,
+        Key::Text(t) if t == "t" && ui.s.room.is_some() => ui.show_chat(true, tx),
         Key::Text(t) if t == "c" => {
-            let on = selected(&ui.s.tracks, "sub").is_some();
-            let first = ui.s.tracks.iter().find(|t| t.kind == "sub").map(|t| t.id);
-            ui.send(Command::Subtitles(if on { None } else { first }));
+            if shown || had {
+                ui.send(Command::ToggleSubtitles);
+            } else {
+                ui.toggle_tracks();
+            }
+        }
+        Key::Text(t) if (t == "[" || t == "]") && shown => {
+            let way = if t == "]" { 1.0 } else { -1.0 };
+            ui.send(Command::ShiftSubtitles(way * OFFSET_STEP_SEC));
         }
         Key::Escape => tx.set_full_screen(false),
         _ => return false,
     }
     ui.moved = Instant::now();
     true
-}
-
-pub fn selected<'a>(tracks: &'a [Track], kind: &str) -> Option<&'a Track> {
-    tracks.iter().find(|t| t.kind == kind && t.selected)
 }
 
 // ---- the window ----
@@ -873,7 +1003,10 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
                 .child(message),
         );
     }
-    if ui.done.is_some_and(|at| at.elapsed() < DONE_SHOWS) {
+    let flashes = |(_, at): &&(Flash, Instant)| at.elapsed() < FLASH_SHOWS;
+    if ui.flash.as_ref().filter(flashes).is_some() {
+        root = root.children(flash_line(ui, width));
+    } else if ui.done.is_some_and(|at| at.elapsed() < DONE_SHOWS) {
         root = root.children(done_by(ui, width));
     }
     let chat = ui.s.room.is_some() && ui.chat_open;
@@ -889,9 +1022,9 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
             .child(top_bar(ui, width))
             .child(bottom_bar(ui, width, height));
         if ui.tracks_open {
-            root = root.child(track_menu(ui));
+            root = root.child(track_menu(ui, height));
         } else if ui.download_open {
-            root = root.children(download_card(ui));
+            root = root.children(copy_card(ui));
         }
     }
     if let Some(panel) = &ui.browse.panel {
@@ -1046,7 +1179,8 @@ fn finding_card(ui: &Ui, finding: &Finding, height: f32) -> El {
     let play = pill("Play", ready, move |ui: &mut Ui| {
         if let Some(index) = picked.filter(|_| ui.rights) {
             (ui.picked, ui.rights) = (None, false);
-            let playing = ui.own_room();
+            let mut playing = ui.own_room();
+            playing.own_copy = ui.own_copy.take();
             ui.send(Command::PlayTorrent(index, playing));
         }
     })
@@ -1070,11 +1204,28 @@ fn finding_card(ui: &Ui, finding: &Finding, height: f32) -> El {
             .min_h(0.0),
     )
     .child(
-        text("It downloads while you watch, and stops when you leave.")
-            .font(style(13.0, 400.0))
-            .color(ink::muted())
-            .wrap(),
+        text(match &ui.own_copy {
+            Some(path) => format!(
+                "You'll watch {}. Friends download the torrent.",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ),
+            None => "It downloads while you watch, and stops when you leave.".into(),
+        })
+        .key("which-copy")
+        .font(style(13.0, 400.0))
+        .color(ink::muted())
+        .wrap(),
     )
+    .child(row().child(match &ui.own_copy {
+        Some(_) => pill("Download it instead", false, |ui: &mut Ui| {
+            ui.own_copy = None;
+        }),
+        None => pill(
+            "Already on your PC? Pick a file",
+            false,
+            |ui: &mut Ui, tx: &mut Tx| ui.pick_copy_for_torrent(tx),
+        ),
+    }))
     .child(rights)
     .child(row().gap(8.0).child(play).child(cancel))
 }

@@ -17,15 +17,33 @@ pub struct Limits {
     pub allow_private: bool,
 }
 
+/// How to ask for something.
+#[derive(Clone, Copy)]
+pub struct Ask {
+    pub timeout: Duration,
+    /// Only the bytes from the first to the second of these, of something read as it comes: the
+    /// timeout is then for the server to start answering.
+    pub range: Option<(u64, u64)>,
+}
+
 /// What a server sent back.
 pub struct Answer {
     pub status: u16,
     pub location: Option<String>,
-    pub body: Box<dyn Read>,
+    /// What kind of thing it is, as the server calls it.
+    pub kind: String,
+    /// The name the server gives the file.
+    pub name: Option<String>,
+    /// The size of the whole file, when only a part was asked for.
+    pub whole: Option<u64>,
+    pub body: Box<dyn Read + Send>,
 }
 
 /// Asks one address, without following redirects. Tests have their own.
-pub type Fetch = Arc<dyn Fn(&Url, Duration) -> Result<Answer, String> + Send + Sync>;
+pub type Fetch = Arc<dyn Fn(&Url, Ask) -> Result<Answer, String> + Send + Sync>;
+
+/// A part of a file is read this long at most before asking for the rest anew.
+const LONGEST_PART: Duration = Duration::from_secs(30 * 60);
 
 /// The real one.
 pub fn fetcher() -> Fetch {
@@ -40,62 +58,101 @@ pub fn fetcher() -> Fetch {
         .http_status_as_error(false)
         .build()
         .into();
-    Arc::new(move |url, timeout| {
-        let answer = agent
-            .get(url.as_str())
-            .config()
-            .timeout_global(Some(timeout))
-            .build()
-            .call()
-            .map_err(|e| match e {
-                ureq::Error::Timeout(_) => "It took too long to answer".to_string(),
-                _ => UNREACHABLE.to_string(),
-            })?;
-        let location = answer
-            .headers()
-            .get("location")
-            .and_then(|l| l.to_str().ok())
-            .map(str::to_string);
+    Arc::new(move |url, ask| {
+        let mut request = agent.get(url.as_str());
+        if let Some((first, last)) = ask.range {
+            // Unpacked bytes wouldn't line up with the part asked for.
+            request = request
+                .header("range", format!("bytes={first}-{last}"))
+                .header("accept-encoding", "identity");
+        }
+        let config = request.config();
+        let config = match ask.range {
+            None => config.timeout_global(Some(ask.timeout)),
+            Some(_) => config
+                .timeout_connect(Some(ask.timeout))
+                .timeout_recv_response(Some(ask.timeout))
+                .timeout_recv_body(Some(LONGEST_PART)),
+        };
+        let answer = config.build().call().map_err(|e| match e {
+            ureq::Error::Timeout(_) => TOO_LONG.to_string(),
+            _ => UNREACHABLE.to_string(),
+        })?;
+        let header = |name: &str| {
+            let value = answer.headers().get(name)?;
+            Some(String::from_utf8_lossy(value.as_bytes()).into_owned())
+        };
         Ok(Answer {
             status: answer.status().as_u16(),
-            location,
+            location: header("location"),
+            kind: header("content-type").unwrap_or_default(),
+            name: header("content-disposition").and_then(|line| file_name(&line)),
+            whole: header("content-range").and_then(|line| whole_size(&line)),
             body: Box::new(answer.into_body().into_reader()),
         })
     })
 }
 
+/// The whole file's size, from "bytes 0-0/12345".
+fn whole_size(range: &str) -> Option<u64> {
+    range.rsplit_once('/')?.1.trim().parse().ok()
+}
+
+/// The name in `attachment; filename="A film.mkv"`.
+fn file_name(disposition: &str) -> Option<String> {
+    let at = disposition.to_ascii_lowercase().find("filename=")?;
+    let name = disposition[at + "filename=".len()..].trim_start_matches('"');
+    let name = name.split(['"', ';']).next()?.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+pub const TOO_LONG: &str = "It took too long to answer";
 pub const UNREACHABLE: &str =
     "Couldn't reach it. Check your internet, and the link if you just added it.";
 
-pub fn fetch(address: &str, limits: Limits, fetch: &Fetch) -> Result<Vec<u8>, String> {
-    let mut url = check(address, limits.allow_private)?;
+/// Asks an address and wherever it leads, checking each.
+pub fn request(
+    address: &str,
+    ask: Ask,
+    allow_private: bool,
+    fetch: &Fetch,
+) -> Result<Answer, String> {
+    let mut url = check(address, allow_private)?;
     for _ in 0..=MAX_REDIRECTS {
-        let answer = fetch(&url, limits.timeout)?;
-        if let (300..400, Some(to)) = (answer.status, &answer.location) {
-            let next = url
-                .join(to)
-                .map_err(|_| "It sent BackRow to an address that isn't one".to_string())?;
-            url = check(next.as_str(), limits.allow_private)?;
-            continue;
-        }
-        if !(200..300).contains(&answer.status) {
-            return Err(format!("It answered with an error ({})", answer.status));
-        }
-        let mut bytes = Vec::new();
-        answer
-            .body
-            .take(limits.max_bytes as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::TimedOut => "It took too long to answer".to_string(),
-                _ => UNREACHABLE.to_string(),
-            })?;
-        if bytes.len() > limits.max_bytes {
-            return Err("Its answer is too big".into());
-        }
-        return Ok(bytes);
+        let answer = fetch(&url, ask)?;
+        let (300..400, Some(to)) = (answer.status, &answer.location) else {
+            return Ok(answer);
+        };
+        let next = url
+            .join(to)
+            .map_err(|_| "It sent BackRow to an address that isn't one".to_string())?;
+        url = check(next.as_str(), allow_private)?;
     }
     Err("Too many redirects".into())
+}
+
+pub fn fetch(address: &str, limits: Limits, fetch: &Fetch) -> Result<Vec<u8>, String> {
+    let ask = Ask {
+        timeout: limits.timeout,
+        range: None,
+    };
+    let answer = request(address, ask, limits.allow_private, fetch)?;
+    if !(200..300).contains(&answer.status) {
+        return Err(format!("It answered with an error ({})", answer.status));
+    }
+    let mut bytes = Vec::new();
+    answer
+        .body
+        .take(limits.max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::TimedOut => TOO_LONG.to_string(),
+            _ => UNREACHABLE.to_string(),
+        })?;
+    if bytes.len() > limits.max_bytes {
+        return Err("Its answer is too big".into());
+    }
+    Ok(bytes)
 }
 
 pub fn check(address: &str, allow_private: bool) -> Result<Url, String> {
@@ -149,6 +206,9 @@ pub mod tests {
         Answer {
             status,
             location: location.map(str::to_string),
+            kind: String::new(),
+            name: None,
+            whole: None,
             body: Box::new(std::io::Cursor::new(body.into())),
         }
     }
@@ -219,6 +279,19 @@ pub mod tests {
             answer(302, Some("http://192.168.1.1/admin"), "")
         });
         assert!(home.unwrap_err().contains("private"));
+    }
+
+    #[test]
+    fn reads_what_a_part_says_of_its_file() {
+        assert_eq!(whole_size("bytes 0-0/12345"), Some(12345));
+        assert_eq!(whole_size("bytes 0-0/*"), None);
+        let name = |line| file_name(line).unwrap_or_default();
+        assert_eq!(
+            name("attachment; filename=\"A film.mkv\"; x=1"),
+            "A film.mkv"
+        );
+        assert_eq!(name("attachment; FileName=film.mkv"), "film.mkv");
+        assert_eq!(name("inline"), "");
     }
 
     #[test]

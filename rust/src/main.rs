@@ -7,11 +7,14 @@ mod addon_parse;
 mod addons;
 mod browse;
 mod browse_view;
+mod captions_view;
 mod catalog;
+mod copies;
 mod disk_cache;
 mod engine;
 mod folders;
 mod library;
+mod links;
 mod mpv;
 mod parties;
 mod pictures;
@@ -19,8 +22,11 @@ mod player;
 mod player_panels;
 mod playing;
 mod protocol;
+mod release;
 mod room;
 mod settings_view;
+mod subtitle_search;
+mod subtitles;
 mod sync;
 mod torrents;
 mod ui;
@@ -28,6 +34,7 @@ mod video;
 mod web;
 mod widgets;
 
+use addons::Addons;
 use engine::Engine;
 use library::Library;
 use mpv::Mpv;
@@ -62,11 +69,12 @@ fn player_options() -> Vec<(String, String)> {
         ("pause", "yes"),
         ("keep-open", "yes"),
         ("hr-seek", "yes"),
-        // Arabic first, then English, from inside the file or a file next to it.
-        ("slang", "ar,ara,en,eng"),
-        ("sub-auto", "fuzzy"),
-        ("subs-fallback", "yes"),
-        ("sub-font-size", "46"),
+        // The engine picks the subtitles.
+        ("sub-auto", "no"),
+        ("sid", "no"),
+        // After a jump, the line that's being said shows too.
+        ("demuxer-mkv-subtitle-preroll", "yes"),
+        ("sub-font-size", "38"),
         ("sub-border-size", "2.5"),
         ("audio-client-name", "BackRow (Rust test)"),
     ]
@@ -84,7 +92,11 @@ fn player_options() -> Vec<(String, String)> {
 }
 
 /// Starts mpv, its picture, and the thread that runs them.
-pub fn start(library: Arc<Library>, waker: Waker) -> Result<(Mpv, Video, Engine), String> {
+pub fn start(
+    library: Arc<Library>,
+    addons: Arc<Addons>,
+    waker: Waker,
+) -> Result<(Mpv, Video, Engine), String> {
     let mut problem = String::new();
     for (layer, extra) in Video::candidates() {
         let options = [player_options(), extra].concat();
@@ -92,7 +104,7 @@ pub fn start(library: Arc<Library>, waker: Waker) -> Result<(Mpv, Video, Engine)
             Mpv::new(&options).and_then(|mpv| Ok((Video::new(layer, &mpv, waker.clone())?, mpv)));
         match started {
             Ok((video, mpv)) => {
-                let engine = Engine::start(mpv.clone(), server(), library, waker);
+                let engine = Engine::start(mpv.clone(), server(), library, addons, waker);
                 return Ok((mpv, video, engine));
             }
             Err(e) => {
@@ -139,5 +151,8 @@ fn main() {
             ui::view,
         )
     };
-    App::new(spec).on_close(ui::close).run();
+    App::new(spec)
+        .on_key_capture(ui::on_key_first)
+        .on_close(ui::close)
+        .run();
 }

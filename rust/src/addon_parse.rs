@@ -620,7 +620,7 @@ fn stream_source(s: &Map<String, Value>) -> Option<StreamSource> {
 }
 
 /// HLS and DASH: lists of many small files, which BackRow doesn't play.
-fn is_playlist(url: &Url) -> bool {
+pub fn is_playlist(url: &Url) -> bool {
     let path = url.path().to_lowercase();
     [".m3u", ".m3u8", ".mpd"]
         .iter()

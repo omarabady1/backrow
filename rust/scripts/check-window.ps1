@@ -90,6 +90,35 @@ function Try-Browsing($name, $video) {
   Remove-Item Env:BACKROW_FOLDER
 }
 
+# Plays the clip with Arabic subtitles that lie beside it, in a box, and opens the subtitle menu.
+# The name is a real movie's, so the menu has something to find online.
+function Try-Subtitles($name, $video) {
+  $env:BACKROW_MPV = "ao=null"
+  $env:BACKROW_LOG = "1"
+  $env:BACKROW_VIDEO = $video
+  $env:BACKROW_FOLDER = Join-Path $env:TEMP "backrow-$name"
+  New-Item -ItemType Directory -Force "$env:BACKROW_FOLDER\.data" | Out-Null
+  $look = '{"look":{"size":"large","position":"high","background":"box"},"movies":[]}'
+  [System.IO.File]::WriteAllText("$env:BACKROW_FOLDER\.data\subtitles.json", $look)
+  $movie = "$env:BACKROW_FOLDER\Charade (1963).mkv"
+  Copy-Item "$PSScriptRoot\..\testdata\clip.mkv" $movie
+  Copy-Item "$PSScriptRoot\..\testdata\arabic.srt" "$env:BACKROW_FOLDER\Charade (1963).ar.srt"
+  $app = Start-Process $Player -ArgumentList "`"$movie`"" -PassThru -RedirectStandardError "$Pictures\$name.log" -RedirectStandardOutput "$Pictures\$name.out"
+  Start-Sleep 5
+  $app.Refresh()
+  [Check.Window]::MoveWindow($app.MainWindowHandle, 0, 0, 1000, 700, $true) | Out-Null
+  Start-Sleep 6
+  Picture "$name-box"
+  Click $app 410 292
+  Start-Sleep 6
+  Picture "$name-menu"
+  if ($app.HasExited) { throw "The player closed by itself ($name), code $($app.ExitCode)" }
+  $app.CloseMainWindow() | Out-Null
+  if (-not $app.WaitForExit(8000)) { $app.Kill(); throw "The player didn't close ($name)" }
+  Get-Content "$Pictures\$name.log" | Select-String 'error|Couldn|panicked|Set property: sub|backrow: [^ ]' | Select-Object -Last 40 | ForEach-Object { Write-Host "$name $_" }
+  Remove-Item Env:BACKROW_FOLDER
+}
+
 # Plays the clip as a torrent that this machine shares with itself, slowly.
 function Try-Torrent($name, $video) {
   $env:BACKROW_MPV = "ao=null"
@@ -110,8 +139,8 @@ function Try-Torrent($name, $video) {
     (New-Object -ComObject WScript.Shell).AppActivate($app.Id) | Out-Null
     Start-Sleep 1
     Picture "$name-pick"
-    Click $app -243 56
-    Click $app -222 101
+    Click $app -242 83
+    Click $app -222 129
     Start-Sleep 5
     Picture "$name-playing"
     Start-Sleep 20
@@ -139,6 +168,7 @@ $env:BACKROW_SERVER = "http://127.0.0.1:9"
 Try-Browsing "browse" ""
 Try-Player "no-card" ""
 Try-Player "no-card-mp4" "" "clip.mp4"
+Try-Subtitles "subtitles" ""
 Try-Torrent "torrent" ""
 $env:WGPU_ADAPTER_NAME = "Microsoft Basic Render Driver"
 $env:WGPU_DX12_PRESENTATION_SYSTEM = "visual"
@@ -148,6 +178,7 @@ $env:RUNE_GPU_LOG = "1"
 Try-Browsing "layer-browse" "layer"
 Try-Player "layer" "layer"
 Try-Player "layer-mp4" "layer" "clip.mp4"
+Try-Subtitles "layer-subtitles" "layer"
 Try-Torrent "layer-torrent" "layer"
 Remove-Item Env:RUNE_CPU_FIRST, Env:RUNE_RESIZE_SYNC, Env:RUNE_GPU_LOG, Env:WGPU_ADAPTER_NAME, Env:WGPU_DX12_PRESENTATION_SYSTEM
 Try-Player "software" "software"

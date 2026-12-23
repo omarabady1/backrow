@@ -1,10 +1,10 @@
 //! What's over the movie: its title and room, the controls, tracks and chat.
 
-use crate::engine::{Command, RoomView, Track};
+use crate::engine::{Command, RoomView};
 use crate::protocol::{Member, Source, Status};
 use crate::sync::format_time;
 use crate::torrents::Progress;
-use crate::ui::{JUMP_SEC, Question, Ui, selected};
+use crate::ui::{JUMP_SEC, Question, Ui};
 use crate::video::Video;
 use crate::widgets::*;
 use rune::{Color, Cursor, El, Phase, ScrollSpec, Transition, Tx, col, el, row, text};
@@ -27,7 +27,7 @@ pub fn middle(ui: &Ui) -> Option<El> {
             "Open your copy of the movie",
             &format!("The room is watching {file}. Pick the same file on this PC."),
             Some(pill("Open my copy", true, |ui: &mut Ui, tx: &mut Tx| {
-                ui.open_file(tx)
+                ui.pick_copy(tx)
             })),
         ));
     }
@@ -46,15 +46,14 @@ pub fn middle(ui: &Ui) -> Option<El> {
                 "On a torrent with few people sharing it, this can take a few minutes.".to_string(),
             ),
         };
-        let guest = s.room.as_ref().is_some_and(|room| !room.is_host);
         return Some(notice(
             &title,
             &body,
-            guest.then(|| {
-                pill("Use my own copy", false, |ui: &mut Ui, tx: &mut Tx| {
-                    ui.open_file(tx)
-                })
-            }),
+            Some(pill(
+                "Use a copy on my PC",
+                false,
+                |ui: &mut Ui, tx: &mut Tx| ui.pick_copy(tx),
+            )),
         ));
     }
     if s.title.is_none() {
@@ -62,28 +61,21 @@ pub fn middle(ui: &Ui) -> Option<El> {
         return Some(if host {
             notice(
                 "Pick a movie for the room",
-                "Drop a movie or a .torrent file here, choose one, or paste a magnet link.",
+                "Drop a movie or a .torrent file here, choose one, or paste a magnet link or a direct \
+                 link to a video.",
                 Some(
                     row()
                         .gap(8.0)
                         .center_y()
                         .child(
                             row()
-                                .w(220.0)
+                                .w(260.0)
                                 .h(36.0)
                                 .px(16.0)
                                 .center_y()
                                 .radius(18.0)
                                 .fill(ink::raised())
-                                .child(
-                                    field(&ui.magnet, "Magnet link", |ui| &mut ui.magnet)
-                                        .key("magnet")
-                                        .label("Magnet link")
-                                        .on_submit(|ui: &mut Ui, _: &mut Tx| {
-                                            ui.find_magnet();
-                                        })
-                                        .grow(1.0),
-                                ),
+                                .child(address_field(ui).grow(1.0)),
                         )
                         .child(pill("Open a movie", true, |ui: &mut Ui, tx: &mut Tx| {
                             ui.open_file(tx)
@@ -176,6 +168,15 @@ pub fn middle(ui: &Ui) -> Option<El> {
         .fill(ink::glass())
         .enter_delay(0.4)
     })
+}
+
+/// Where a magnet link or a link to a video is pasted. Enter opens it.
+pub fn address_field(ui: &Ui) -> El {
+    const WHAT: &str = "Magnet link or https:// link";
+    field(&ui.address, WHAT, |ui| &mut ui.address)
+        .key("address")
+        .label(WHAT)
+        .on_submit(|ui: &mut Ui, _: &mut Tx| ui.find_address())
 }
 
 pub fn looking(since: Instant) -> &'static str {
@@ -386,10 +387,10 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
             .shrink()
             .truncate()
     };
-    let how = match &s.download {
-        // Opens the download's own card.
-        Some(download) => row()
-            .key("download")
+    // Opens the card about this PC's copy.
+    let your_copy = |label: &'static str, word: String| {
+        row()
+            .key("your-copy")
             .h(30.0)
             .px(10.0)
             .shrink()
@@ -402,20 +403,29 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
                 ink::clear()
             })
             .hover_fill(Color::srgb(0xffffff).alpha(0.2))
-            .label("Your download")
-            .help("Your download")
-            .child(line(if tight {
-                format!("{:.0}%", (download.part * 100.0).floor())
-            } else if download.part >= 1.0 {
-                "Downloaded".into()
-            } else {
-                let percent = (download.part * 100.0).floor();
-                format!("{percent:.0}% · {}", speed(download))
-            }))
+            .label(label)
+            .help(label)
+            .child(line(word))
             .on_press(|ui: &mut Ui| {
                 ui.download_open = !ui.download_open;
                 (ui.tracks_open, ui.browse.panel) = (false, None);
-            }),
+            })
+    };
+    let how = match &s.download {
+        _ if s.copy.is_some() => your_copy("Your copy", "Your copy".into()),
+        Some(download) => {
+            let percent = (download.part * 100.0).floor();
+            your_copy(
+                "Your download",
+                if tight {
+                    format!("{percent:.0}%")
+                } else if download.part >= 1.0 {
+                    "Downloaded".into()
+                } else {
+                    format!("{percent:.0}% · {}", speed(download))
+                },
+            )
+        }
         None if tight => el(),
         None => line(format!(
             "Decoded by {}, shown by {}",
@@ -492,15 +502,12 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
             icon::TRACKS,
             "Subtitles and sound",
             ui.tracks_open,
-            |ui: &mut Ui| {
-                ui.tracks_open = !ui.tracks_open;
-                (ui.download_open, ui.browse.panel) = (false, None);
-            },
+            |ui: &mut Ui| ui.toggle_tracks(),
         ))
         .children(s.room.is_some().then(|| {
             let open = ui.chat_open && ui.browse.panel.is_none();
-            icon_button(icon::CHAT, "Chat", open, move |ui: &mut Ui| {
-                (ui.chat_open, ui.browse.panel) = (!open, None);
+            icon_button(icon::CHAT, "Chat", open, move |ui: &mut Ui, tx: &mut Tx| {
+                ui.show_chat(!open, tx);
             })
         }))
         .child(icon_button(
@@ -527,7 +534,7 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
         .transition(Transition::opacity())
         // A near miss of a button isn't a press on the picture, which pauses for everyone.
         .on_background_press(|_: &mut Ui| ())
-        .child(slider(
+        .child(seek_marks(ui, width - 44.0).child(slider(
             "seek",
             "Playback position",
             width - 44.0,
@@ -542,115 +549,30 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
                     ui.scrub = Some(to);
                 }
             },
-        ))
+        )))
         .child(controls)
 }
 
-fn language(code: &str) -> &str {
-    match code {
-        "ar" | "ara" => "Arabic",
-        "en" | "eng" => "English",
-        "fr" | "fre" | "fra" => "French",
-        "es" | "spa" => "Spanish",
-        "de" | "ger" | "deu" => "German",
-        "it" | "ita" => "Italian",
-        "tr" | "tur" => "Turkish",
-        "ja" | "jpn" => "Japanese",
-        "ko" | "kor" => "Korean",
-        other => other,
-    }
-}
-
-pub fn track_menu(ui: &Ui) -> El {
-    let choice = |key: String, label: String, on: bool, command: Box<dyn Fn() -> Command>| {
-        row()
-            .key(key)
-            .h(34.0)
-            .px(12.0)
-            .gap(10.0)
-            .center_y()
-            .radius(10.0)
-            .hover_fill(ink::raised())
-            .child(el().size(7.0, 7.0).radius(3.5).fill(if on {
-                ink::accent()
-            } else {
-                ink::clear()
-            }))
-            .child(
-                text(label)
-                    .font(style(14.0, if on { 600.0 } else { 400.0 }))
-                    .color(if on { ink::text() } else { ink::muted() })
-                    .dir_by_paragraph()
-                    .shrink()
-                    .truncate(),
-            )
-            .on_press(move |ui: &mut Ui| {
-                ui.send(command());
-                ui.tracks_open = false;
-            })
-    };
-    let heading = |label: &str| {
-        text(label.to_string())
-            .font(style(12.0, 600.0))
-            .color(ink::faint())
-            .px(12.0)
-            .pt(8.0)
-    };
-    let name = |t: &Track| {
-        let mut parts: Vec<&str> = Vec::new();
-        parts.extend(t.lang.as_deref().map(language));
-        parts.extend(t.title.as_deref());
-        let codec = t
-            .codec
-            .as_deref()
-            .filter(|_| t.kind == "audio")
-            .map(str::to_uppercase);
-        parts.extend(codec.as_deref());
-        if parts.is_empty() {
-            format!("Track {}", t.id)
-        } else {
-            parts.join(" · ")
-        }
-    };
-    let tracks = |kind: &'static str| ui.s.tracks.iter().filter(move |t| t.kind == kind);
-    let none = selected(&ui.s.tracks, "sub").is_none();
-    let mut list = col()
-        .key("tracks")
-        .child(heading("Subtitles"))
-        .child(choice(
-            "sub-off".into(),
-            "Off".into(),
-            none,
-            Box::new(|| Command::Subtitles(None)),
-        ));
-    for t in tracks("sub") {
-        let id = t.id;
-        list = list.child(choice(
-            format!("sub-{id}"),
-            name(t),
-            t.selected,
-            Box::new(move || Command::Subtitles(Some(id))),
-        ));
-    }
-    list = list.child(heading("Sound"));
-    for t in tracks("audio") {
-        let id = t.id;
-        list = list.child(choice(
-            format!("audio-{id}"),
-            name(t),
-            t.selected,
-            Box::new(move || Command::Audio(id)),
-        ));
-    }
-    col()
-        .key("track-menu")
-        .pin(None, None, Some(22.0), Some(72.0))
-        .w(300.0)
-        .max_h(380.0)
-        .padding(8.0)
-        .radius(16.0)
-        .fill(Color::srgb(0x111111))
-        .child(list.scroll(ScrollSpec::default()).shrink().min_h(0.0))
+/// A tick over the seek bar for every moment someone wrote about.
+fn seek_marks(ui: &Ui, width: f32) -> El {
+    let length = ui.s.duration;
+    let chat = ui.s.room.as_ref().map_or(&[][..], |room| &room.chat);
+    let mut places: Vec<i32> = chat
+        .iter()
+        .filter(|m| length > 0.0 && m.movie_time_sec > 0.0 && m.movie_time_sec <= length)
+        .map(|m| ((m.movie_time_sec / length) as f32 * (width - 12.0) + 5.0) as i32)
+        .collect();
+    places.sort_unstable();
+    places.dedup();
+    el().key("seek-bar")
+        .size(width, 20.0)
+        .children(places.into_iter().map(|at| {
+            el().absolute(at as f32, 0.0)
+                .size(2.0, 5.0)
+                .radius(1.0)
+                .fill(ink::muted())
+                .a11y_hidden()
+        }))
 }
 
 /// How someone's copy of the movie is doing, and whether that holds the room up.
@@ -851,6 +773,26 @@ pub fn chat_panel(ui: &Ui, width: f32, height: f32) -> El {
         .gap(12.0)
         .radius(20.0)
         .fill(ink::glass())
+        .label("Chat")
+        // The movie under it isn't there to press.
+        .on_background_press(|_: &mut Ui| ())
+        .child(
+            row()
+                .center_y()
+                .child(
+                    text("Chat")
+                        .font(style(16.0, 600.0))
+                        .color(ink::text())
+                        .role("heading")
+                        .grow(1.0),
+                )
+                .child(icon_button(
+                    icon::CLOSE,
+                    "Close chat",
+                    false,
+                    |ui: &mut Ui, tx: &mut Tx| ui.show_chat(false, tx),
+                )),
+        )
         .child(
             col()
                 .key("people")
@@ -861,6 +803,15 @@ pub fn chat_panel(ui: &Ui, width: f32, height: f32) -> El {
             col()
                 .key("messages")
                 .gap(12.0)
+                .children(room.chat.is_empty().then(|| {
+                    text(
+                        "No messages yet. Everything you send is stamped with the scene it's \
+                         about.",
+                    )
+                    .font(style(13.0, 400.0))
+                    .color(ink::faint())
+                    .wrap()
+                }))
                 .children(room.chat.iter().map(|m| message(m, true)))
                 .scroll(ScrollSpec::stick_bottom())
                 .grow(1.0)

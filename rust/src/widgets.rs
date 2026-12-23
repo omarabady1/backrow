@@ -62,6 +62,8 @@ pub mod icon {
     pub const STOP: &str = "M7 7h10v10H7z";
     pub const SWAP: &str = "M4 8h14M14.5 4.5L18 8l-3.5 3.5M20 16H6M9.5 12.5L6 16l3.5 3.5";
     pub const EPISODES: &str = "M4 6h16M4 12h9M4 18h9M16.5 12.5v7l5-3.5z";
+    pub const MINUS: &str = "M6 12h12";
+    pub const PLUS: &str = "M6 12h12M12 6v12";
     pub const OPEN: &str =
         "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z";
 }
@@ -132,6 +134,62 @@ pub fn pill<M>(label: &str, primary: bool, press: impl rune::IntoPressHandler<M>
                 .color(color),
         )
         .on_press(press)
+}
+
+/// A button that's only words, for what's done now and then.
+pub fn quiet<M>(label: &str, press: impl rune::IntoPressHandler<M>) -> El {
+    row()
+        .key(format!("quiet-{label}"))
+        .h(30.0)
+        .px(10.0)
+        .center()
+        .radius(15.0)
+        .hover_fill(ink::raised())
+        .child(
+            text(label.to_string())
+                .font(style(13.0, 500.0))
+                .color(ink::muted()),
+        )
+        .on_press(press)
+}
+
+/// A few things of which one is chosen, side by side. `pick` gets which was pressed.
+pub fn segmented(
+    key: &'static str,
+    labels: Vec<(String, bool)>,
+    pick: impl Fn(&mut Ui, usize) + 'static,
+) -> El {
+    let pick = std::rc::Rc::new(pick);
+    row()
+        .key(key)
+        .h(32.0)
+        .padding(2.0)
+        .radius(16.0)
+        .fill(Color::srgb(0x1e1e1e))
+        .children(labels.into_iter().enumerate().map(|(i, (label, on))| {
+            let pick = pick.clone();
+            row()
+                .key(format!("{key}-{i}"))
+                .role("radio")
+                .label(label.clone())
+                .h(28.0)
+                .px(6.0)
+                .grow(1.0)
+                .center()
+                .radius(14.0)
+                .fill(if on {
+                    Color::srgb(0x444444)
+                } else {
+                    ink::clear()
+                })
+                .hover_fill(Color::srgb(if on { 0x444444 } else { 0x2a2a2a }))
+                .child(text(label).font(digits(13.0, 500.0)).color(if on {
+                    ink::text()
+                } else {
+                    ink::muted()
+                }))
+                .on_press(move |ui: &mut Ui| pick(ui, i))
+        }))
 }
 
 pub fn field(

@@ -165,6 +165,11 @@ impl Browse {
         }
     }
 
+    /// For whatever else looks things up in them.
+    pub fn addons(&self) -> Arc<Addons> {
+        self.addons.clone()
+    }
+
     pub fn start(&mut self, waker: Waker) {
         self.waker = Some(waker.clone());
         let (updates, wake) = (self.updates.0.clone(), waker.clone());
@@ -532,14 +537,6 @@ impl Browse {
                 }
             },
         );
-    }
-
-    /// Whether BackRow may open an address an addon gave.
-    pub fn may_play(&self, source: &StreamSource) -> Result<(), String> {
-        match source {
-            StreamSource::Url(url) => self.addons.may_play(url),
-            StreamSource::Torrent { .. } => Ok(()),
-        }
     }
 
     /// The chosen source is what's playing now.

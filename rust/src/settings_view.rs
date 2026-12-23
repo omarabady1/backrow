@@ -181,10 +181,10 @@ fn settings(ui: &Ui) -> El {
             title: "Choose the movies folder".into(),
             ..FileDialogOptions::default()
         };
-        tx.open_folder(options, |ui: &mut Ui, picked, _| {
-            if let Ok(Some(folder)) = picked {
-                ui.settings_problem = ui.library.set_folder(folder).err();
-            }
+        tx.open_folder(options, |ui: &mut Ui, picked, _| match picked {
+            Ok(Some(folder)) => ui.settings_problem = ui.library.set_folder(folder).err(),
+            Ok(None) => {}
+            Err(_) => ui.settings_problem = Some("The folder picker didn't open".into()),
         });
     });
     col()
@@ -225,6 +225,16 @@ fn settings(ui: &Ui) -> El {
                     None,
                 ))
                 .child(limits(ui)),
+        )
+        .child(
+            col()
+                .gap(10.0)
+                .child(setting(
+                    "Subtitles",
+                    "How they look on your screen. You can also change this while you watch.",
+                    None,
+                ))
+                .child(crate::captions_view::look_fields(ui)),
         )
         .child(setting(
             "Always keep",

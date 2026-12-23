@@ -410,19 +410,14 @@ impl Addons {
             .map_err(|e| format!("{name} didn't answer: {e}"))
     }
 
-    /// Whether video at this address may be played: anything public over https, and what an addon
-    /// on the person's own network has there too.
-    pub fn may_play(&self, address: &str) -> Result<(), String> {
-        let own = |url: &Url| {
-            let saved = self.saved.lock().unwrap();
-            saved
-                .iter()
-                .filter(|a| a.enabled)
-                .filter_map(|a| Url::parse(&a.url).ok())
-                .any(|addon| addon.host() == url.host())
-        };
-        let is_own = Url::parse(address).is_ok_and(|url| web::is_private(&url) && own(&url));
-        web::check(address, is_own).map(|_| ())
+    /// Whether an address is on the same PC as an addon the person added themselves.
+    pub fn is_own(&self, url: &Url) -> bool {
+        let saved = self.saved.lock().unwrap();
+        let mut hosts = saved
+            .iter()
+            .filter(|addon| addon.enabled)
+            .filter_map(|addon| Url::parse(&addon.url).ok());
+        hosts.any(|addon| addon.host() == url.host())
     }
 
     /// A poster or backdrop.
@@ -531,7 +526,7 @@ pub fn write_whole(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// Does the same with each, all at the same time.
-fn at_once<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub fn at_once<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
     if let [one] = all {
         return vec![work(one)];
     }
@@ -864,10 +859,9 @@ mod tests {
         );
         let addons = web.open(dir.path());
         addons.add("http://192.168.1.5:7000/manifest.json").unwrap();
-        assert!(addons.may_play("http://192.168.1.5:8080/a.mkv").is_ok());
-        assert!(addons.may_play("http://192.168.1.1/a.mkv").is_err());
-        assert!(addons.may_play("https://films.test/a.mkv").is_ok());
-        assert!(addons.may_play("file:///c:/secret.mp4").is_err());
+        let is_own = |address| addons.is_own(&Url::parse(address).unwrap());
+        assert!(is_own("http://192.168.1.5:8080/a.mkv"));
+        assert!(!is_own("http://192.168.1.1/a.mkv"));
     }
 
     #[test]

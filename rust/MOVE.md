@@ -43,14 +43,14 @@ it does, so nothing gets lost on the way: `[x]` is here, `[ ]` isn't yet.
 
 - [x] Sound and subtitle tracks from the file, subtitle files from this PC
 - [x] Volume, mute, full screen, keys
-- [ ] Finding subtitles online (Arabic and English), and sharing them with the room
-- [ ] The host's subtitle choice and timing for everyone
-- [ ] Subtitle timing, size, position and background; remembering the choice
-- [ ] Your own copy of the movie instead of the download: remembered, checked, with its own timing
+- [x] Finding subtitles online (Arabic and English), and sharing them with the room
+- [x] The host's subtitle choice and timing for everyone
+- [x] Subtitle timing, size, position and background; remembering the choice
+- [x] Your own copy of the movie instead of the download: remembered, checked, with its own timing
 - [x] The episode list in the player, and changing the source from the same spot
-- [ ] The host's tools: load a movie, pick a file, a link or a torrent
-- [ ] Direct links checked at every redirect, as the app does (here only the link itself is)
-- [ ] Chat opened and closed over the movie the way the app does it
+- [x] The host's tools: load a movie, pick a file, a link or a torrent
+- [x] Direct links checked at every redirect, as the app does
+- [x] Chat opened and closed over the movie the way the app does it
 
 ## 4. Becoming BackRow
 

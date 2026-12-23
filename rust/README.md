@@ -21,9 +21,14 @@ it isn't signed: More info, then Run anyway.
   takes one, and lists the parties you were in: rejoin one, start a closed one again, or read its
   chat. The room is a normal one, so friends can be in this app or in BackRow 0.2.0. Host tools ends
   the party or stops waiting for slow connections; the cross by a name removes them.
+- **Subtitles:** the button in the player, with what's in the file and what OpenSubtitles has in
+  Arabic and English, closest to your file first. Files beside the movie are found too, and you can
+  add one. What's picked is shared with the room, and the host's pick and timing go for everyone.
+  Size, position and background are your own, and remembered.
 - **Your own movies and torrents:** drop a movie, a subtitle file or a `.torrent` file on the window,
-  or open one or a magnet link under Join party. In a room, everyone downloads a torrent by
-  themselves. Pressing how much is here opens the download: pause it, or limit its speed.
+  or open one, a magnet link or a direct link under Join party. Host tools does the same for
+  everyone in the room, who download a torrent by themselves. Pressing how much is here opens the
+  download: pause it, limit its speed, or use a copy that's on your PC already instead.
 - A torrent only runs while its movie is open. Leaving the movie or closing the app stops it, and
   the next time carries on from what's there. Each movie has its own folder in `Videos\BackRow player
   test`, and is deleted 7 days after its party unless you keep it. The button in the top corner has
@@ -31,7 +36,7 @@ it isn't signed: More info, then Run anyway.
 - A movie file isn't sent to anyone: when the host opens one, friends open their own copy.
 
 Keys: Space or K play and pause, ← → (J L) jump 10 seconds, for everyone. Just for you: ↑ ↓
-volume, M mute, F full screen, C subtitles, T chat.
+volume, M mute, F full screen, C subtitles, [ and ] subtitle timing, T chat, Escape to leave it.
 
 The line above the buttons says how the movie is decoded and shown. On Windows it should say
 "shown by graphics card". For a torrent, it says how much is here, how fast it's coming and from how
@@ -50,15 +55,19 @@ many people.
   there's no web server in between. It only connects outwards, so Windows' firewall doesn't ask.
 - `room.rs` and `protocol.rs` speak to the room server, unchanged. `sync.rs` has the same rules as
   `shared/src/playback.ts`.
+- `subtitles.rs` reads and writes subtitle files and keeps what was chosen, `subtitle_search.rs`
+  finds them online, and `release.rs` reads file names. `links.rs` checks and reads direct links,
+  through another stream of its own. `copies.rs` remembers people's own copies.
 - `library.rs` keeps the list of downloads and the settings, and `parties.rs` the parties this PC was
   in, both in the released app's formats. `playing.rs` knows which title a source was picked for.
-- `engine.rs` runs all of that on a thread of its own and hands the window a snapshot to draw.
+- `engine.rs` runs all of that on a thread of its own and hands the window a snapshot to draw, with
+  the subtitles in `engine/captions.rs` and own copies in `engine/own_copy.rs`.
 - `addons.rs` asks the addons, with `addon_parse.rs` reading their answers, `web.rs` fetching and
   `disk_cache.rs` keeping them. `catalog.rs` decides which lists a screen shows.
 - `browse.rs` is what the browsing screens know and do, `pictures.rs` their posters, and
   `browse_view.rs` how they look.
 - `ui.rs` is the window, `player.rs` what's over the movie, `player_panels.rs` what opens over it
-  (episodes, the download, the host's tools), `settings_view.rs` the downloads and settings, and
+  (episodes, the download, the host's tools), `captions_view.rs` the subtitle menu, `settings_view.rs` the downloads and settings, and
   `widgets.rs` the pieces they use.
 
 ## Build

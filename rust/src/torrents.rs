@@ -4,16 +4,18 @@
 //! ways. What was downloaded stays, and the next time carries on from there. mpv reads the movie
 //! through `TorrentStream`, so there's no web server in between.
 
-use crate::library::{Download, Here, LOWEST_UPLOAD, Library};
+use crate::library::{Download, Here, LOWEST_UPLOAD, Library, State};
 use crate::mpv::{ByteStream, OpenStream};
 use librqbit::dht::DhtPersistenceConfig;
 use librqbit::limits::LimitsConfig;
+use librqbit::storage::{BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage};
 use librqbit::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, Magnet, ManagedTorrent,
-    Session, SessionOptions, api::TorrentIdOrHash,
+    ManagedTorrentShared, Session, SessionOptions, TorrentMetadata, api::TorrentIdOrHash,
 };
+use std::io::{Read, Seek, SeekFrom};
 use std::num::NonZeroU32;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -74,6 +76,8 @@ struct Current {
     file: usize,
     size: u64,
     stop: CancellationToken,
+    /// The person's own file is being shared: nothing downloads.
+    own: bool,
 }
 
 struct Shared {
@@ -101,6 +105,8 @@ pub struct Torrents {
     stop_search: CancellationToken,
     /// Stops the download that's going on.
     stop: CancellationToken,
+    /// The number of the last torrent that was told to stop.
+    stopped: u64,
 }
 
 impl Torrents {
@@ -130,6 +136,7 @@ impl Torrents {
             runtime: Some(runtime),
             stop_search: CancellationToken::new(),
             stop: CancellationToken::new(),
+            stopped: 0,
         })
     }
 
@@ -184,11 +191,48 @@ impl Torrents {
 
     /// Stops searching, downloading and sharing. The files stay.
     pub fn stop(&mut self) {
+        self.stop_all(None);
+    }
+
+    /// The same, for watching an own copy instead: what was downloaded goes, unless it was kept.
+    pub fn stop_for_copy(&mut self, info_hash: &str, copy: &Path) {
+        self.stop_all(Some((info_hash.into(), copy.into())));
+    }
+
+    fn stop_all(&mut self, for_copy: Option<(String, PathBuf)>) {
         self.stop_search();
-        std::mem::take(&mut self.stop).cancel();
         let upto = self.shared.number.load(Ordering::Relaxed);
+        if self.stopped == upto && for_copy.is_none() {
+            return;
+        }
+        self.stopped = upto;
+        std::mem::take(&mut self.stop).cancel();
         let shared = self.shared.clone();
-        self.runtime().spawn(async move { shared.stop(upto).await });
+        self.runtime()
+            .spawn(async move { shared.stop(upto, for_copy).await });
+    }
+
+    /// Checks a file of the person's own against a torrent's. The very same file is shared with
+    /// the people downloading it, and `done` hears whether it is. It's only ever read.
+    pub fn share(
+        &mut self,
+        magnet: String,
+        file: usize,
+        copy: PathBuf,
+        done: impl FnOnce(bool) + Send + 'static,
+    ) {
+        self.shared.starts.fetch_add(1, Ordering::Relaxed);
+        let number = self.shared.number.fetch_add(1, Ordering::Relaxed) + 1;
+        let (shared, stop) = (self.shared.clone(), self.stop.clone());
+        self.runtime().spawn(async move {
+            let shares = shared.share(magnet, file, copy, number, &stop).await;
+            if !stop.is_cancelled() {
+                done(shares.unwrap_or_else(|e| {
+                    eprintln!("{e}");
+                    false
+                }));
+            }
+        });
     }
 
     /// Ends the session soon, unless something is started or still going on.
@@ -229,7 +273,7 @@ impl Torrents {
 
     pub fn progress(&self) -> Option<Progress> {
         let current = self.shared.current.lock().unwrap();
-        let current = current.as_ref()?;
+        let current = current.as_ref().filter(|current| !current.own)?;
         let stats = current.handle.stats();
         let here = stats.file_progress.get(current.file).copied().unwrap_or(0);
         let live = stats.live.as_ref();
@@ -253,7 +297,8 @@ impl Torrents {
         self.runtime().spawn_blocking(move || {
             let handle = {
                 let current = shared.current.lock().unwrap();
-                current.as_ref().map(|current| current.handle.clone())
+                let current = current.as_ref().filter(|current| !current.own);
+                current.map(|current| current.handle.clone())
             };
             let Some(handle) = handle else { return };
             let info_hash = handle.info_hash().as_string();
@@ -313,7 +358,7 @@ impl Drop for Torrents {
         // Writes what has arrived and says goodbye, within reason.
         runtime.block_on(async move {
             let goodbye = async {
-                shared.stop(u64::MAX).await;
+                shared.stop(u64::MAX, None).await;
                 shared.close(shared.starts.load(Ordering::Relaxed)).await;
             };
             tokio::time::timeout(Duration::from_secs(3), goodbye)
@@ -459,7 +504,7 @@ impl Shared {
     ) -> Result<(), String> {
         let session = self.session().await?;
         let _turn = self.turn.lock().await;
-        self.stop_current(u64::MAX).await;
+        self.stop_current(u64::MAX, None).await;
         if stop.is_cancelled() {
             return Ok(());
         }
@@ -499,6 +544,7 @@ impl Shared {
             file,
             size,
             stop: stop.clone(),
+            own: false,
         });
         tokio::select! {
             () = stop.cancelled() => Ok(()),
@@ -529,32 +575,119 @@ impl Shared {
         folder
     }
 
-    async fn stop(&self, upto: u64) {
-        let _turn = self.turn.lock().await;
-        self.stop_current(upto).await;
+    async fn share(
+        &self,
+        magnet: String,
+        file: usize,
+        copy: PathBuf,
+        number: u64,
+        stop: &CancellationToken,
+    ) -> Result<bool, String> {
+        // The pieces' fingerprints come with the file list.
+        let found = tokio::select! {
+            () = stop.cancelled() => return Ok(false),
+            found = self.find(magnet) => found?,
+        };
+        let size = std::fs::metadata(&copy).map_or(0, |file| file.len());
+        let same = |video: &TorrentFile| video.index == file && video.size == size;
+        if !found.videos.iter().any(same) {
+            return Ok(false);
+        }
+        let session = self.session().await?;
+        let turn = self.turn.lock().await;
+        if stop.is_cancelled() {
+            return Ok(false);
+        }
+        self.stop_current(u64::MAX, None).await;
+        let trackers = Magnet::parse(&found.magnet).map_or(Vec::new(), |magnet| magnet.trackers);
+        let options = AddTorrentOptions {
+            // Nothing is wanted from anyone.
+            only_files: Some(Vec::new()),
+            storage_factory: Some(OwnCopy { file, copy }.boxed()),
+            trackers: Some(trackers),
+            initial_peers: Some(found.peers),
+            ..Default::default()
+        };
+        let added = session
+            .add_torrent(AddTorrent::from_bytes(found.bytes), Some(options))
+            .await
+            .map_err(|e| format!("Couldn't share the copy: {e:#}"))?;
+        let handle = added.into_handle().ok_or("That torrent can't be shared.")?;
+        *self.current.lock().unwrap() = Some(Current {
+            number,
+            handle: handle.clone(),
+            file,
+            size,
+            stop: stop.clone(),
+            own: true,
+        });
+        drop(turn);
+        tokio::select! {
+            () = stop.cancelled() => return Ok(false),
+            ready = handle.wait_until_initialized() => {
+                ready.map_err(|e| format!("Couldn't check the copy: {e:#}"))?;
+            }
+        }
+        let here = handle.stats().file_progress.get(file).copied();
+        let piece = handle
+            .with_metadata(|torrent| torrent.lengths().default_piece_length())
+            .map_or(0, u64::from);
+        // The first and last piece may be shared with files next to it, which aren't here.
+        let is_it = here.unwrap_or(0) > 0 && here.unwrap_or(0) + 2 * piece >= size;
+        if !is_it {
+            self.stop(number, None).await;
+        }
+        Ok(is_it)
     }
 
-    async fn stop_current(&self, upto: u64) {
+    async fn stop(&self, upto: u64, for_copy: Option<(String, PathBuf)>) {
+        let _turn = self.turn.lock().await;
+        self.stop_current(upto, for_copy).await;
+    }
+
+    async fn stop_current(&self, upto: u64, for_copy: Option<(String, PathBuf)>) {
+        let ended = self.end_current(upto).await;
+        let library = self.library.clone();
+        if let Some((info_hash, copy)) = for_copy {
+            // Never the copy itself, should someone pick a file BackRow downloaded.
+            let goes = move |download: &Download| {
+                download.state == State::Pending && !copy.starts_with(&download.dir)
+            };
+            let discard = move || {
+                if library.download(&info_hash).is_some_and(|d| goes(&d)) {
+                    library.delete(&info_hash).ok();
+                }
+            };
+            tokio::task::spawn_blocking(discard).await.ok();
+        } else if let Some(download) = ended {
+            (self.on_ended)(download);
+        }
+    }
+
+    /// Returns the download when it waits for an answer now.
+    async fn end_current(&self, upto: u64) -> Option<Download> {
         let ended = self
             .current
             .lock()
             .unwrap()
             .take_if(|current| current.number <= upto);
-        let Some(ended) = ended else { return };
+        let ended = ended?;
         ended.stop.cancel();
         let info_hash = ended.handle.info_hash().as_string();
         let here = self.how_much(&info_hash, &ended.handle);
+        let own = ended.own;
         if let Some(session) = &*self.session.lock().await {
             let id = TorrentIdOrHash::Hash(ended.handle.info_hash());
             session.delete(id, false).await.ok();
         }
         drop(ended);
+        if own {
+            return None;
+        }
         let library = self.library.clone();
         // It may have to wait for the player to let go of the movie.
         let ended = tokio::task::spawn_blocking(move || library.end(&info_hash, here)).await;
-        if let Ok(Some(download)) = ended {
-            (self.on_ended)(download);
-        }
+        ended.ok().flatten()
     }
 
     /// How much of the files played so far is here. None while that isn't known.
@@ -572,6 +705,73 @@ impl Shared {
             bytes: stats.file_progress.iter().sum(),
             progress: sum(&stats.file_progress) as f64 / sum(&sizes).max(1) as f64,
         })
+    }
+}
+
+/// Stands in for a torrent's files with the one the person has. It never writes.
+#[derive(Clone)]
+struct OwnCopy {
+    file: usize,
+    copy: PathBuf,
+}
+
+struct OwnCopyFile {
+    from: OwnCopy,
+    /// Reads take turns: a file has one place it's read from.
+    open: Mutex<std::fs::File>,
+}
+
+impl StorageFactory for OwnCopy {
+    type Storage = OwnCopyFile;
+
+    fn create(&self, _: &ManagedTorrentShared, _: &TorrentMetadata) -> anyhow::Result<OwnCopyFile> {
+        Ok(self.open()?)
+    }
+
+    fn clone_box(&self) -> BoxStorageFactory {
+        self.clone().boxed()
+    }
+}
+
+impl OwnCopy {
+    fn open(&self) -> std::io::Result<OwnCopyFile> {
+        Ok(OwnCopyFile {
+            from: self.clone(),
+            open: Mutex::new(std::fs::File::open(&self.copy)?),
+        })
+    }
+}
+
+impl TorrentStorage for OwnCopyFile {
+    fn init(&mut self, _: &ManagedTorrentShared, _: &TorrentMetadata) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn pread_exact(&self, file: usize, offset: u64, buffer: &mut [u8]) -> anyhow::Result<()> {
+        anyhow::ensure!(file == self.from.file, "only the movie is here");
+        let mut open = self.open.lock().unwrap();
+        open.seek(SeekFrom::Start(offset))?;
+        Ok(open.read_exact(buffer)?)
+    }
+
+    fn pwrite_all(&self, _: usize, _: u64, _: &[u8]) -> anyhow::Result<()> {
+        anyhow::bail!("the person's own file is never changed")
+    }
+
+    fn remove_file(&self, _: usize, _: &Path) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn remove_directory_if_empty(&self, _: &Path) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn ensure_file_length(&self, _: usize, _: u64) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
+        Ok(Box::new(self.from.open()?))
     }
 }
 

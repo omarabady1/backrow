@@ -3,11 +3,15 @@
 
 use crate::addon_parse::Episode;
 use crate::browse::{Panel, episode_title};
-use crate::browse_view::{heading, known_name, picture, season_pill, sheet, tag, words};
+use crate::browse_view::{
+    heading, known_name, line_across, picture, season_pill, sheet, tag, words,
+};
 use crate::catalog::seasons;
-use crate::engine::{Closed, Command};
+use crate::copies::delay_name;
+use crate::engine::{Closed, Command, CopyView, Sharing};
 use crate::library::State;
 use crate::pictures::Size;
+use crate::player::address_field;
 use crate::playing::Watch;
 use crate::settings_view::limits;
 use crate::ui::{Question, Ui};
@@ -220,10 +224,176 @@ fn episode_row(ui: &Ui, panel: &Panel, episode: &Episode, width: f32) -> El {
         .child(play)
 }
 
-// ---- the download ----
+// ---- this PC's copy ----
 
-/// This PC's copy of the movie: how far along it is, pause or carry on, and its speed.
-pub fn download_card(ui: &Ui) -> Option<El> {
+const CARD: f32 = 320.0;
+
+fn small_card(title: &str, beside: Option<String>) -> El {
+    col()
+        .key("copy-card")
+        .pin(None, None, Some(22.0), Some(72.0))
+        .w(CARD + 36.0)
+        .padding(18.0)
+        .gap(12.0)
+        .radius(16.0)
+        .fill(Color::srgb(0x111111))
+        .on_background_press(|_: &mut Ui| ())
+        .child(
+            row()
+                .center_y()
+                .child(heading(title).grow(1.0))
+                .children(beside.map(|beside| {
+                    text(beside)
+                        .key("beside")
+                        .font(digits(13.0, 400.0))
+                        .color(ink::muted())
+                })),
+        )
+}
+
+fn note(line: impl Into<String>) -> El {
+    words(line, ink::muted()).font(style(13.0, 400.0))
+}
+
+/// "Sam's", "the torrent's"
+fn whose(name: &str) -> String {
+    let end = if name.ends_with('s') { "'" } else { "'s" };
+    format!("{name}{end}")
+}
+
+/// The person's own file, the download, or a way to go from one to the other.
+pub fn copy_card(ui: &Ui) -> Option<El> {
+    if let Some(copy) = &ui.s.copy {
+        return Some(own_copy_card(ui, copy));
+    }
+    let pick =
+        |label: &'static str| pill(label, false, |ui: &mut Ui, tx: &mut Tx| ui.pick_copy(tx));
+    let card = download_card(ui)?;
+    Some(card.child(line_across()).children(if ui.s.copy_missing {
+        vec![
+            note(
+                "The file you picked for this movie was moved or changed, so the torrent plays \
+                 for now.",
+            ),
+            row().gap(8.0).child(pick("Pick it again")).child(quiet(
+                "Keep the torrent",
+                |ui: &mut Ui| {
+                    ui.send(Command::UseRoomCopy);
+                },
+            )),
+        ]
+    } else {
+        vec![
+            heading("Have it already?"),
+            note(
+                "Play a copy from your PC instead of downloading this one. It can be another \
+                 release. What's downloaded so far is deleted, unless you kept it.",
+            ),
+            row().child(pick("Use a copy on my PC")),
+        ]
+    }))
+}
+
+fn own_copy_card(ui: &Ui, copy: &CopyView) -> El {
+    let mut notes = Vec::new();
+    let shares = copy.sharing == Some(Sharing::Shares);
+    match copy.sharing {
+        Some(Sharing::Checking) => {
+            notes.push("Checking it against the torrent's file…".to_string());
+        }
+        Some(Sharing::Shares) => notes.push(
+            "It's the torrent's exact file, so friends still downloading get it from you too. \
+             BackRow only reads it."
+                .into(),
+        ),
+        _ => {}
+    }
+    if let Some(compared) = &copy.compared {
+        let whose = whose(&compared.against);
+        let same = compared.is_same_cut();
+        if compared.is_sped_up() {
+            let matches = if same {
+                format!(" Allowing for that, it matches {whose} copy.")
+            } else {
+                String::new()
+            };
+            notes.push(format!(
+                "It runs at another frame rate (PAL), so BackRow plays it at the film's own \
+                 speed.{matches}"
+            ));
+        }
+        if !same {
+            let gap = compared.gap_sec.abs();
+            let gap = if gap < 10.0 {
+                format!("{gap:.1}")
+            } else {
+                format!("{gap:.0}")
+            };
+            let way = if compared.gap_sec > 0.0 {
+                "longer"
+            } else {
+                "shorter"
+            };
+            notes.push(format!(
+                "It's {gap} s {way} than {whose} copy, maybe an extra logo or a trimmed intro. If \
+                 it's out of step, nudge it below."
+            ));
+        } else if !shares && !compared.is_sped_up() {
+            notes.push(format!(
+                "Same length as {whose} copy, so it should line up."
+            ));
+        }
+    }
+    let torrent = copy.sharing.is_some();
+    let step = |label: &'static str, way: f64| {
+        pill(label, false, move |ui: &mut Ui| {
+            ui.send(Command::ShiftCopy(way));
+        })
+        .h(30.0)
+        .px(12.0)
+    };
+    let in_party = ui.has_company().then(|| {
+        col()
+            .key("nudge")
+            .gap(8.0)
+            .child(
+                row()
+                    .gap(10.0)
+                    .center_y()
+                    .child(step("Earlier", -1.0))
+                    .child(
+                        text(delay_name(copy.delay_sec))
+                            .key("delay")
+                            .font(digits(13.0, 500.0))
+                            .color(ink::text()),
+                    )
+                    .child(step("Later", 1.0)),
+            )
+            .child(note(
+                "Ahead of everyone? Press Later. Behind? Press Earlier. Only your screen moves.",
+            ))
+    });
+    small_card("Your copy", Some(size(copy.size)))
+        .child(words(copy.name.clone(), ink::text()))
+        .children(notes.into_iter().map(note))
+        .children(in_party)
+        .child(
+            row()
+                .flex_wrap()
+                .gaps(4.0, 4.0)
+                .child(quiet("Pick another file", |ui: &mut Ui, tx: &mut Tx| {
+                    ui.pick_copy(tx)
+                }))
+                .children(torrent.then(|| {
+                    quiet("Download the torrent instead", |ui: &mut Ui| {
+                        ui.send(Command::UseRoomCopy);
+                    })
+                })),
+        )
+}
+
+/// How far along the download is, pause or carry on, and its speed.
+fn download_card(ui: &Ui) -> Option<El> {
     let download = ui.s.download.as_ref()?;
     let done = download.part >= 1.0;
     let percent = (download.part * 100.0).floor();
@@ -235,39 +405,19 @@ pub fn download_card(ui: &Ui) -> Option<El> {
     } else {
         format!("{percent:.0}% · {}", speed(download.bytes_per_sec))
     };
-    let wide = 300.0;
+    let wide = CARD;
     let line = |w: f32, fill: Color| el().absolute(0.0, 0.0).size(w, 4.0).radius(2.0).fill(fill);
-    let mut card = col()
-        .key("download-card")
-        .pin(None, None, Some(22.0), Some(72.0))
-        .w(wide + 36.0)
-        .padding(18.0)
-        .gap(12.0)
-        .radius(16.0)
-        .fill(Color::srgb(0x111111))
-        .on_background_press(|_: &mut Ui| ())
-        .child(
-            row()
-                .center_y()
-                .child(heading("Your download").grow(1.0))
-                .child(
-                    text(state)
-                        .key("download-state")
-                        .font(digits(13.0, 400.0))
-                        .color(ink::muted()),
-                ),
-        )
-        .child(
-            el().size(wide, 4.0)
-                .role("progressbar")
-                .label("Downloaded")
-                .range_value(download.part, 0.0, 1.0)
-                .child(line(wide, Color::srgb(0xffffff).alpha(0.2)))
-                .child(line(
-                    wide * download.part.clamp(0.0, 1.0) as f32,
-                    ink::text(),
-                )),
-        );
+    let mut card = small_card("Your download", Some(state)).child(
+        el().size(wide, 4.0)
+            .role("progressbar")
+            .label("Downloaded")
+            .range_value(download.part, 0.0, 1.0)
+            .child(line(wide, Color::srgb(0xffffff).alpha(0.2)))
+            .child(line(
+                wide * download.part.clamp(0.0, 1.0) as f32,
+                ink::text(),
+            )),
+    );
     if done {
         return Some(card);
     }
@@ -319,7 +469,30 @@ pub fn host_sheet(ui: &Ui, width: f32, height: f32) -> El {
             )
             .child(button)
     };
+    let mut load = vec![text_field(
+        "Load another movie, for everyone",
+        address_field(ui),
+        Some(pill(
+            if ui.s.trying_link {
+                "Opening…"
+            } else {
+                "Load"
+            },
+            true,
+            |ui: &mut Ui| ui.find_address(),
+        )),
+    )];
+    if let Some(problem) = &ui.s.notice {
+        load.push(words(problem.clone(), ink::warning()).key("problem"));
+    }
+    load.push(row().child(pill(
+        "Open a movie or torrent file",
+        false,
+        |ui: &mut Ui, tx: &mut Tx| ui.open_file(tx),
+    )));
     let body = vec![
+        col().key("load").gap(10.0).children(load),
+        line_across(),
         line(
             "Wait for slow connections",
             "Pause everyone while someone is still loading.",
@@ -404,7 +577,7 @@ pub fn closed_sheet(ui: &Ui, closed: &Closed, width: f32, height: f32) -> El {
     {
         if download.state == State::Pending {
             let (keep, delete) = (info_hash.clone(), info_hash.clone());
-            body.push(crate::browse_view::line_across());
+            body.push(line_across());
             body.push(heading("Keep your copy?"));
             let rest = format!(
                 " ({}) is on this PC. If you don't choose, it's deleted in 7 days.",
