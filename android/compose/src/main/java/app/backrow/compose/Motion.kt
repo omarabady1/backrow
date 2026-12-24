@@ -111,7 +111,8 @@ fun closes(): ExitTransition =
 /** What's coming or going around here, so that its parts can each do that their own way. */
 private val LocalComing = compositionLocalOf<AnimatedVisibilityScope?> { null }
 
-private class Last<T>(var what: T?)
+/** What was there last, for as long as something shows it. */
+class Last<T>(var what: T? = null)
 
 /**
  * Shows [content] while there's something to show. On its way out it still has what was there last.

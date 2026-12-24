@@ -76,13 +76,19 @@ fun SearchScreen(stage: Stage) {
                 change = change,
             )
         }
-        val now = found?.takeIf { it.query == typed.trim() }
-        if (typed.isBlank()) return@Column OwnMovie(stage)
-        val groups = now?.groups ?: return@Column Note("Searching…")
+        val last = remember { Last<Search>() }
+        if (typed.isBlank()) {
+            last.what = null
+            return@Column OwnMovie(stage)
+        }
+        // What the last letters found stays until the next ones have.
+        val now = found?.takeIf { it.query == typed.trim() && it.groups != null } ?: last.what
+        last.what = now
+        val groups = now?.groups ?: return@Column Note("Searching…", Modifier.rising(0.dp, 300))
         if (groups.isEmpty()) {
             if (now.failed.isEmpty()) return@Column Note("Nothing found for “${now.query}”.")
             val why = "Couldn't reach ${now.failed.joinToString(" and ")}, so there's nothing to show."
-            return@Column Note(why, "Try again", Browse::again)
+            return@Column Note(why, button = "Try again", press = Browse::again)
         }
         LazyVerticalGrid(
             GridCells.Adaptive(104.dp),

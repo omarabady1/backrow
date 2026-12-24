@@ -16,6 +16,7 @@ is the Windows app's own Rust code. It isn't released yet.
 - `shared/` is the Kotlin around it: calling Rust, the surface mpv draws on, and choosing a file.
   `MovieFolder.kt` has where movies are saved: Downloads/BackRow, which needs no permission since
   Android 11, or a folder the person picks, which can need one.
+  `Sound.kt` has the movie give way to calls and pulled-out headphones, and follow their buttons.
 - `Updates.kt` in `shared/` and `compose/` finds, downloads and installs newer versions, with the
   Windows app's own `releases.rs` doing the first two.
 - `compose/` is the screens. `Areas.kt` is the other end of `view/`, and a file such as `Movie.kt`
@@ -39,7 +40,9 @@ gradle assembleRelease
 ```
 
 The GitHub check "Android app" does that, and goes through the app on an emulator with
-`scripts/check.py`, with `engine/examples/friend.rs` as someone else in the party.
+`scripts/check.py`, with `engine/examples/friend.rs` as someone else in the party. `scripts/tour.py`
+looks at it as a picky person would: every page on small and large phones and on their side, the back
+button, leaving and coming back, dead sources, no internet, and the animations frame by frame.
 
 `backrowVersion` in `gradle.properties` is the app's version. As it is, this makes the test app,
 "BackRow test", which is signed with a key that's open to anyone, and installs beside the real one.

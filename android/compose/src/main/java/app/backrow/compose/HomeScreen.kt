@@ -98,22 +98,27 @@ private fun Lists(home: Home, movie: Movie, list: LazyListState, openAddons: () 
         }
         items(home.rows, { it.key }, { "row" }) { Box(softly()) { Shelf(it) } }
         when {
-            home.loading -> item("loading") { Note("Loading…") }
+            home.loading -> item("loading") { Note("Loading…", Modifier.rising(0.dp, 400)) }
             home.failed.isNotEmpty() -> item("failed") {
-                Note("Couldn't reach ${home.failed.joinToString(" and ")}.", "Try again") {
+                Note("Couldn't reach ${home.failed.joinToString(" and ")}.", button = "Try again") {
                     Browse.again()
                 }
             }
             home.nothing != null -> item("nothing") {
-                Note(home.nothing.orEmpty(), "Open addons", openAddons)
+                Note(home.nothing.orEmpty(), button = "Open addons", press = openAddons)
             }
         }
     }
 }
 
 @Composable
-fun Note(line: String, button: String? = null, press: () -> Unit = {}) = Column(
-    Modifier.padding(Edge, 18.dp),
+fun Note(
+    line: String,
+    modifier: Modifier = Modifier,
+    button: String? = null,
+    press: () -> Unit = {},
+) = Column(
+    modifier.padding(Edge, 18.dp),
     Arrangement.spacedBy(12.dp),
 ) {
     Words(line, 16)
@@ -271,7 +276,7 @@ private fun Shelf(row: Row) {
     Column(Modifier.padding(top = 10.dp)) {
         Heading(row.title, row.addon)
         if (now?.failed == true && now.titles.isEmpty()) {
-            return@Column Note("Couldn't load this list.", "Try again") { Browse.more(row.key) }
+            return@Column Note("Couldn't load this list.", button = "Try again") { Browse.more(row.key) }
         }
         LazyRow(
             state = list,
@@ -286,7 +291,7 @@ private fun Shelf(row: Row) {
                     Poster(card, Modifier.width(PosterWide), "${row.key} $i")
                 }
                 if (now.failed) {
-                    item { Note("Couldn't load more.", "Try again") { Browse.more(row.key) } }
+                    item { Note("Couldn't load more.", button = "Try again") { Browse.more(row.key) } }
                 }
             }
         }
