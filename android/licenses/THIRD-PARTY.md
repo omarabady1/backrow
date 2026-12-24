@@ -22,6 +22,7 @@ In libmpv.so and libavcodec.so are also:
 - Fontconfig, https://www.freedesktop.org/wiki/Software/fontconfig, MIT License
 - libunibreak, https://github.com/adah1972/libunibreak, zlib License
 - libxml2, https://gitlab.gnome.org/GNOME/libxml2, MIT License
+- Lua 5.2, https://www.lua.org, MIT License
 - dav1d, https://code.videolan.org/videolan/dav1d, BSD 2-Clause License
 - Mbed TLS, https://github.com/Mbed-TLS/mbedtls, Apache License 2.0
 - curl, https://curl.se, curl License

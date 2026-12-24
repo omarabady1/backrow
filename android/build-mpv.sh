@@ -21,9 +21,6 @@ if ! cmp -s "$app/build-mpv.sh" "$work/made-by"; then
   cd "$work/buildscripts"
   sed -i 's/--enable-{gpl,version3}/--enable-version3/' scripts/ffmpeg.sh
   sed -i 's/-Dlibmpv=true/-Dlibmpv=true -Dgpl=false/' scripts/mpv.sh
-  # Nothing in the app uses Lua scripts.
-  sed -i 's/-D{lua,libcurl}=enabled/-Dlua=disabled -Dlibcurl=enabled/' scripts/mpv.sh
-  sed -i '/^dep_mpv=/s/ lua / /' include/depinfo.sh
   # mbedTLS's own build leaves this out, and libmpv.so can't take it in then.
   sed -i 's/^make -j$cores no_test/CFLAGS="-O2 -fPIC" &/' scripts/mbedtls.sh
   # All from GitHub, which is reachable where the projects' own servers aren't.
@@ -32,7 +29,12 @@ if ! cmp -s "$app/build-mpv.sh" "$work/made-by"; then
     -e 's#https://gitlab.freedesktop.org/#https://github.com/#' \
     -e 's#https://gitlab.gnome.org/#https://github.com/#' \
     -e 's#https://curl.se/download/#https://github.com/curl/curl/releases/download/curl-${v_curl//./_}/#' \
-    -e '/^# lua/,/^fi/d' include/download-deps.sh
+    include/download-deps.sh
+  # And Lua from Ubuntu, for the same reason.
+  mkdir -p deps/lua
+  curl -fsSL -o lua.tar.gz http://archive.ubuntu.com/ubuntu/pool/universe/l/lua5.2/lua5.2_5.2.4.orig.tar.gz
+  echo "86fb7e23cbbddfcd92684e5f8017ff41c9112251d1656dbece415a97fad171c0  lua.tar.gz" | sha256sum -c --quiet
+  tar -xzf lua.tar.gz -C deps/lua --strip-components=1
   mkdir -p sdk
   ln -s "${ANDROID_HOME:?}" sdk/android-sdk-linux
   ./include/download-deps.sh
