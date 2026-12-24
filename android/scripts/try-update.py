@@ -179,13 +179,15 @@ if android < 31:
 if not has_version("98.0.0"):
     picture("stuck")
     finish("the first update wasn't installed")
-print("the first update is in")
+print("the first update is in", flush=True)
+updated = time.time()
 
-# The next one: Android 12 and later doesn't ask anymore.
+# The next one: Android 12 and later doesn't ask anymore, unless the last one was under 30 seconds ago.
 release("99.0.0", "99.0.0", key)
 open_app()
 ready("99.0.0")
 picture("5-next-ready")
+time.sleep(max(0, updated + 40 - time.time()))
 tap("Update now")
 if android < 31:
     tap("update|install")
