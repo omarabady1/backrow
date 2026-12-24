@@ -25,7 +25,8 @@ use crate::sound::Sound;
 use crate::subtitle_search::{self, SubtitleSearch};
 use crate::subtitles::{self, Choice, Look};
 use crate::sync::{
-    Aim, ClockSync, Correction, DRIFT_IGNORE_SEC, drift_correction, expected_position, now_ms,
+    Aim, ClockSync, Correction, DRIFT_IGNORE_SEC, DRIFT_SEEK_SEC, drift_correction,
+    expected_position, now_ms,
 };
 use crate::timekeeper::Outcome;
 use crate::torrents::{ADDRESS, Found, PROTOCOL, Progress, TorrentFile, Torrents, read_torrent};
@@ -44,6 +45,8 @@ const TICK: Duration = Duration::from_millis(500);
 const STALL_REPORT: Duration = Duration::from_secs(2);
 /// For this long after a seek began, mpv may still name the place it's leaving.
 const SEEK_BEGINS: Duration = Duration::from_millis(700);
+/// A seek ends on a frame, not always at the very moment that was asked for.
+const ABOUT_A_FRAME: f64 = 0.05;
 /// How long a seek gets before the read in its way is given up.
 const SEEK_SETTLES: Duration = Duration::from_millis(300);
 /// A stall is repeated now and then, so a reconnect doesn't lose it.
@@ -943,6 +946,11 @@ impl Worker {
             Some(aim) => aim.to = to,
             None => self.ask_to_seek(to),
         }
+        // The answer can take a while, most of all while a download fills the connection. The movie
+        // goes there now, and the room and everyone else a moment later.
+        if self.view.room.as_ref().is_some_and(|room| room.online) {
+            self.seek(to);
+        }
         self.view.time = to;
     }
 
@@ -1476,7 +1484,7 @@ impl Worker {
                     self.seek(start_at);
                 }
                 self.offer_movie();
-                self.apply();
+                self.apply(false);
             }
             MpvEvent::Failed(reason) => {
                 self.view.fetching = None;
@@ -1848,13 +1856,14 @@ impl Worker {
                 self.open_movie(source);
             }
         }
-        self.apply();
+        let is_answer = aim.is_some() && action.as_ref().is_some_and(|did| did.kind == "seek");
         if self.follows_room()
             && let Some(to) = aim.and_then(|aim| aim.left_over(action.as_ref()))
         {
             self.ask_to_seek(to);
             self.view.time = to;
         }
+        self.apply(is_answer);
     }
 
     /// Opens this PC's copy of a movie: the person's own file, or what the link or torrent gives.
@@ -1924,18 +1933,31 @@ impl Worker {
         });
     }
 
-    /// Goes where the room is now.
-    fn apply(&mut self) {
+    /// Goes where the room is now. `is_answer` says that the room went where this person asked, so
+    /// the movie is there already.
+    fn apply(&mut self, is_answer: bool) {
         if !self.follows_room() || !self.media.loaded {
             return;
         }
         let playback = self.playback().expect("following it").clone();
         let target = expected_position(&playback, self.room_now());
         let playing = playback.status == Status::Playing;
+        let at = if self.is_leaving() {
+            self.view.time
+        } else {
+            self.time()
+        };
         // While playing, small gaps are left to drift correction; when paused, everyone lands on
         // the same frame.
-        let tolerance = if playing { DRIFT_IGNORE_SEC } else { 0.01 };
-        if (self.time() - target).abs() > tolerance {
+        let tolerance = match (playing, is_answer) {
+            (true, false) => DRIFT_IGNORE_SEC,
+            // It left before the room did. Going there again would only be seen as a stutter.
+            (true, true) => DRIFT_SEEK_SEC,
+            (false, false) => 0.01,
+            (false, true) => ABOUT_A_FRAME,
+        };
+        // Still on the way to where this person asked: what the room says is of before that.
+        if self.sync.aim.is_none() && (at - target).abs() > tolerance {
             self.seek(target);
         }
         self.set_rate(1.0);
@@ -1952,6 +1974,8 @@ impl Worker {
         self.tick_subtitles();
         if self.sync.aim.as_ref().is_some_and(Aim::is_lost) {
             self.sync.aim = None;
+            // The room never went there.
+            self.apply(false);
         }
         if self.media.loaded && self.sync.aim.is_none() && !self.is_leaving() {
             self.view.time = self.time();
@@ -2052,6 +2076,9 @@ impl Worker {
         let held = self.is_held_back(expected);
         if held || self.media.paused {
             return self.pause(held);
+        }
+        if self.sync.aim.is_some() {
+            return;
         }
         let actual = self.time();
         self.view.drift = Some(actual - expected);

@@ -231,6 +231,6 @@ impl Worker {
         self.view.duration = self.media.timing.to_room(self.media.length);
         self.apply_rate();
         self.retime_subtitles();
-        self.apply();
+        self.apply(false);
     }
 }
