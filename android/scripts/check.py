@@ -143,12 +143,16 @@ def size():
     return image.size
 
 
-def has_movie(image):
-    """The sample's red bar and white time are in the picture."""
-    small = image.resize((192, 108))
-    reds = sum(1 for r, g, b in small.getdata() if r > 150 and g < 70 and b < 80)
-    whites = sum(1 for r, g, b in small.getdata() if min(r, g, b) > 200)
-    return reds > 20 and whites > 100
+def has_movie(name):
+    """The sample's red bar and white time are in a picture. The bar goes off the side now and then."""
+    for _ in range(3):
+        small = picture(name).resize((192, 108))
+        reds = sum(1 for r, g, b in small.getdata() if r > 150 and g < 70 and b < 80)
+        whites = sum(1 for r, g, b in small.getdata() if min(r, g, b) > 200)
+        if reds > 20 and whites > 100:
+            return True
+        time.sleep(0.7)
+    return False
 
 
 seeded = Path(tempfile.mkdtemp())
@@ -200,11 +204,11 @@ def finish():
 
 
 def code_for_friends():
+    # A picture first would take so long that the controls are gone again.
     tap_middle()
-    time.sleep(1)
-    picture("09-controls")
     for words, _ in nodes():
         if found := re.search(r"\b(\d{4}) (\d{4})\b", words):
+            picture("09-controls")
             return "".join(found.groups())
 
 
@@ -238,10 +242,10 @@ def addon():
 def movie():
     """A movie, from a torrent, with a friend."""
     need("Search")
-    write("Search movies and shows", "night train")
+    write("Search movies and shows", "ticket check")
     time.sleep(4)
     picture("05-search")
-    need("Night Train")
+    need("Ticket Check")
     time.sleep(3)
     picture("06-title")
     need("Play")
@@ -250,7 +254,7 @@ def movie():
     picture("07-sources")
     need("Play")
     time.sleep(14)
-    expect("the movie doesn't show when it plays alone", has_movie(picture("08-alone")))
+    expect("the movie doesn't show when it plays alone", has_movie("08-alone"))
     print("MEMORY", re.findall(r"TOTAL PSS:\s+(\d+)", shell(f"dumpsys meminfo {package}")))
     print("PROCESSOR\n", shell("top -b -n 1 -m 6 | tail -8"))
 
@@ -262,7 +266,7 @@ def movie():
         with_friend = start(f"{tools}/friend", f"http://127.0.0.1:{ports['room server']}", code, sample, "50",
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         time.sleep(20)
-        expect("the movie doesn't show in a party", has_movie(picture("10-with-friend")))
+        expect("the movie doesn't show in a party", has_movie("10-with-friend"))
         # The first touch brings the controls, and the second pauses for both.
         tap_middle(2)
         time.sleep(1.5)
@@ -306,12 +310,10 @@ def show():
     need("I have the rights to share and watch this show")
     need("Play")
     time.sleep(10)
-    expect("the episode doesn't show", has_movie(picture("15-episode")))
-    tap_middle()
+    expect("the episode doesn't show", has_movie("15-episode"))
+    # Paused, so the controls stay.
+    tap_middle(2)
     time.sleep(1)
-    if find("Episodes", 2) is None:
-        problems.pop()
-        tap_middle()
     need("Episodes")
     time.sleep(2)
     picture("16-episode-panel")
