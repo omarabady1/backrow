@@ -128,14 +128,6 @@ fun PeopleList(room: Room, panels: Panels, modifier: Modifier = Modifier) = Colu
             }
         }
     }
-    if (room.people.size == 1) {
-        Words(
-            "Just you so far. Send friends the code to fill the row.",
-            14,
-            modifier = Modifier.padding(vertical = 8.dp),
-        )
-        CodeButton(room.code)
-    }
 }
 
 /** While the movie is stopped: who has pressed play, and who the others still wait for. */
