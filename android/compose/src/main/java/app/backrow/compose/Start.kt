@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -99,6 +100,9 @@ private fun Browsing(problem: String, stage: Stage) {
     val addons by Addons.now.collectAsState()
     val tabs = rememberSaveableStateHolder()
     BackHandler(tab != Tab.Home) { tab = Tab.Home }
+    val focus = LocalFocusManager.current
+    // The search's keyboard doesn't stay over what was found.
+    LaunchedEffect(title != null) { if (title != null) focus.clearFocus() }
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val hasTabs = title == null && !typing
     Column(
@@ -131,6 +135,8 @@ private fun Browsing(problem: String, stage: Stage) {
                     // These two come over whatever is there.
                     Tab.Addons -> Addons.open()
                     Tab.Join -> joining = true
+                    // Pressed again, it goes back to the first list.
+                    Tab.Home -> if (tab == it) Browse.show("Home") else tab = it
                     else -> tab = it
                 }
             }
