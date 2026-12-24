@@ -5,7 +5,7 @@ name: Android subtitles
 on:
   workflow_dispatch:
   push:
-    branches: [android-subtitles]
+    branches: [android-subtitles, android-lgpl-mpv]
     paths:
       - android/**
       - rust/src/**
@@ -38,6 +38,9 @@ jobs:
             ~/.cargo/git
             android/target
           key: android-x86_64-${{ hashFiles('android/Cargo.lock', 'android/rust-toolchain.toml') }}
+      - uses: ./.github/actions/android-mpv
+        with:
+          abi: x86_64
       - run: ./build-rust.sh x86_64
       - uses: actions/setup-java@v4
         with:

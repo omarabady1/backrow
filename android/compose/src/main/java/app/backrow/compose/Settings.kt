@@ -188,6 +188,7 @@ fun SettingsScreen(folder: MovieFolder, askToDelete: (Kept) -> Unit) = Box(
             Choices(all, { "$it KB/s" }, { it == s.uploadLimit }) { Settings.uploadLimit(it) }
         }
         UpdateSetting()
+        LicensesSetting()
     }
 }
 

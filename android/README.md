@@ -14,22 +14,26 @@ is the Windows app's own Rust code. It isn't released yet.
   takes commands like `{"do": "seek", "to": 12.5}`. Kotlin is told of an area only when its JSON
   changed.
 - `shared/` is the Kotlin around it: calling Rust, the surface mpv draws on, and choosing a file.
+  `MovieFolder.kt` has where movies are saved: Downloads/BackRow, which needs no permission since
+  Android 11, or a folder the person picks, which can need one.
 - `Updates.kt` in `shared/` and `compose/` finds, downloads and installs newer versions, with the
   Windows app's own `releases.rs` doing the first two.
 - `compose/` is the screens. `Areas.kt` is the other end of `view/`, and a file such as `Movie.kt`
   has an area's data and commands.
+- `Motion.kt` has the ways everything comes, goes and moves, at the Windows app's own pace.
 - The movie is on a surface of its own under the screens. mpv draws picture and subtitles there, with
   the phone's video chip decoding. The subtitles use the phone's own fonts.
-- mpv comes ready-made from
-  [libmpv-android](https://github.com/jarnedemeulemeester/libmpv-android), a GPL build, so this app
-  as a whole is under the GPL 3 for now. A released app under BackRow's own license needs an LGPL
-  build.
+- `build-mpv.sh` builds mpv and FFmpeg, the way
+  [libmpv-android](https://github.com/jarnedemeulemeester/libmpv-android) does but without their GPL
+  parts, so the app can stay under BackRow's own license. The app shows what it's made with and under
+  which licenses, from `licenses/`.
 
 ## Build
 
 With the Android SDK, the newest NDK, Rust and Gradle 9.9:
 
 ```sh
+./build-mpv.sh      # once; what it needs is at its top
 ./build-rust.sh
 gradle assembleRelease
 ```

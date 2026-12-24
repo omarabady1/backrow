@@ -20,3 +20,10 @@ for abi in "$@"; do
   mkdir -p "compose/build/rust/$abi"
   cp "target/$target/release/libbackrow_phone.so" "compose/build/rust/$abi/"
 done
+
+# The libraries in it and their licenses, for the list in the app.
+mkdir -p compose/build/licenses
+cargo metadata --format-version 1 --locked --filter-platform aarch64-linux-android | jq -r '
+  [.resolve.nodes[].id] as $used | .packages | map(select(.id | IN($used[])) | select(.source))
+  | sort_by(.name)[] | "- \(.name) \(.version), \(.license // "see its source"): \(.repository // "https://crates.io/crates/\(.name)")"
+' > compose/build/licenses/rust-libraries.txt

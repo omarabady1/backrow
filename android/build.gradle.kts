@@ -50,14 +50,15 @@ subprojects {
                 sourceCompatibility = JavaVersion.VERSION_17
                 targetCompatibility = JavaVersion.VERSION_17
             }
-            // The package's own way into mpv, which the engine doesn't use.
-            packaging { jniLibs.excludes += "**/libplayer.so" }
             sourceSets.getByName("main") {
                 kotlin.directories.add(rootProject.file("shared/src").path)
-                // From build-rust.sh.
+                // From build-rust.sh and build-mpv.sh.
                 jniLibs.directories.add(layout.buildDirectory.dir("rust").get().asFile.path)
+                jniLibs.directories.add(layout.buildDirectory.dir("mpv").get().asFile.path)
+                assets.directories.add(rootProject.file("licenses").path)
+                assets.directories.add(rootProject.file("../rust/installer/licenses").path)
+                assets.directories.add(layout.buildDirectory.dir("licenses").get().asFile.path)
             }
         }
-        dependencies.add("implementation", "dev.jdtech.mpv:libmpv:1.1.0")
     }
 }

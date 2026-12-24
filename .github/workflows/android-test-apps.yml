@@ -4,7 +4,7 @@ name: Android app
 
 on:
   push:
-    branches: [android-test-apps, android-updates, android-party-chat, android-subtitles]
+    branches: [android-test-apps, android-updates, android-party-chat, android-subtitles, android-lgpl-mpv]
     paths:
       - android/**
       - rust/src/**
@@ -38,11 +38,17 @@ jobs:
             ~/.cargo/git
             android/target
           key: android-${{ matrix.abi }}-${{ hashFiles('android/Cargo.lock', 'android/rust-toolchain.toml') }}
+      - uses: ./.github/actions/android-mpv
+        with:
+          abi: ${{ matrix.abi }}
       - run: ./build-rust.sh ${{ matrix.abi }}
       - uses: actions/upload-artifact@v4
         with:
           name: rust-${{ matrix.abi }}
-          path: android/compose/build/rust
+          path: |
+            android/compose/build/rust
+            android/compose/build/mpv
+            android/compose/build/licenses
 
   friend:
     runs-on: ubuntu-24.04
@@ -75,7 +81,7 @@ jobs:
         with:
           pattern: rust-*
           merge-multiple: true
-          path: android/compose/build/rust
+          path: android/compose/build
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
