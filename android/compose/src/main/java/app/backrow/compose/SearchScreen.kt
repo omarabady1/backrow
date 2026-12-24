@@ -80,12 +80,9 @@ fun SearchScreen(stage: Stage) {
         if (typed.isBlank()) return@Column OwnMovie(stage)
         val groups = now?.groups ?: return@Column Note("Searching…")
         if (groups.isEmpty()) {
-            val why = if (now.failed.isEmpty()) {
-                "Nothing found for “${now.query}”."
-            } else {
-                "Couldn't reach ${now.failed.joinToString(" and ")}, so there's nothing to show."
-            }
-            return@Column Note(why)
+            if (now.failed.isEmpty()) return@Column Note("Nothing found for “${now.query}”.")
+            val why = "Couldn't reach ${now.failed.joinToString(" and ")}, so there's nothing to show."
+            return@Column Note(why, "Try again", Browse::again)
         }
         LazyVerticalGrid(
             GridCells.Adaptive(104.dp),

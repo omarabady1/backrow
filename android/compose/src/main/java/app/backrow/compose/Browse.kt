@@ -224,6 +224,8 @@ object Browse {
         Areas.send("browse", what, *with)
 
     fun show(category: String) = send("show", "category" to category)
+
+    /** Asks once more for whatever couldn't be reached. */
     fun again() = send("again")
 
     /** A row came on screen, or is to be tried again. */

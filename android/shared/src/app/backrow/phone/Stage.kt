@@ -123,15 +123,27 @@ class Stage(private val activity: Activity) {
         if (on || picked == null) Native.send("movie", """{"do":"screen","shown":$on}""")
     }
 
-    /** Says whether the internet is one that's paid by how much is used. */
+    /**
+     * Says whether the internet is one that's paid by how much is used, and when it's back after
+     * it was gone.
+     */
     private fun followConnection(app: Context) {
         if (following) return
         following = true
         val network = app.getSystemService(ConnectivityManager::class.java)
         network.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            private var online = false
+
+            override fun onLost(which: Network) {
+                online = false
+            }
+
             override fun onCapabilitiesChanged(which: Network, can: NetworkCapabilities) {
                 val metered = !can.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                 Native.send("movie", """{"do":"connection","metered":$metered}""")
+                val works = can.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (works && !online) Native.send("browse", """{"do":"again"}""")
+                online = works
             }
         })
     }

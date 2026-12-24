@@ -155,6 +155,7 @@ private fun Head(title: Title, stage: Stage, cover: Dp) = Column(
     Column(Modifier.rising(48.dp, 160), Arrangement.spacedBy(16.dp)) {
         if (title.problem != null) {
             Words(title.problem, 15, Ink.warning, 500)
+            WideButton("Try again", Paint.Pink, press = Browse::again)
         } else {
             val strength by animateFloatAsState(
                 if (title.ready) 1f else 0.5f,

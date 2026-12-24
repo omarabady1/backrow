@@ -375,9 +375,7 @@ def trouble():
     shell("svc wifi enable; svc data enable")
     time.sleep(12)
     phone.picture("offline-3-online-again")
-    if phone.there("Try again"):
-        phone.tap("Try again")
-    phone.expect("Home comes back with the internet", "Popular movies", 25)
+    phone.expect("Home comes back by itself with the internet", "Popular movies", 25)
     phone.picture("offline-4-after")
 
 

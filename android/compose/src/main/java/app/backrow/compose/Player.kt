@@ -200,7 +200,15 @@ private fun BoxScope.TopBar(s: Movie, room: Room?, panels: Panels) = BoxWithCons
 private fun BoxScope.Middle(s: Movie, room: Room?, panels: Panels, touched: () -> Unit) {
     val line = if (s.failed) "This can't be played." else s.finding ?: "Opening…"
     Comes(line.takeIf { !s.loaded }, Modifier.align(Alignment.Center), appears(), fadesAway()) {
-        Words(it, 17, Ink.text, 500)
+        Column(
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Words(it, 17, Ink.text, 500)
+            if (s.failed && s.hasSources) {
+                Pill("Choose another source", Paint.Pink, press = Movies::changeSource)
+            }
+        }
     }
     AnimatedVisibility(s.loaded, Modifier.align(Alignment.Center), appears(), fadesAway()) {
         Buttons(s, room, panels, touched)
