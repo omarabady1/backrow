@@ -20,17 +20,28 @@ if [ ! -d "$work/buildscripts/deps/mpv" ]; then
   cd "$work/buildscripts"
   sed -i 's/--enable-{gpl,version3}/--enable-version3/' scripts/ffmpeg.sh
   sed -i 's/-Dlibmpv=true/-Dlibmpv=true -Dgpl=false/' scripts/mpv.sh
-  # Its own build leaves this out, and libmpv.so can't take it in then.
+  # Nothing in the app uses Lua scripts.
+  sed -i 's/-D{lua,libcurl}=enabled/-Dlua=disabled -Dlibcurl=enabled/' scripts/mpv.sh
+  sed -i '/^dep_mpv=/s/ lua / /' include/depinfo.sh
+  # mbedTLS's own build leaves this out, and libmpv.so can't take it in then.
   sed -i 's/^make -j$cores no_test/CFLAGS="-O2 -fPIC" &/' scripts/mbedtls.sh
-  grep -q fPIC scripts/mbedtls.sh
+  # All from GitHub, which is reachable where the projects' own servers aren't.
+  sed -i -e 's#https://code.videolan.org/videolan/dav1d#https://github.com/videolan/dav1d#' \
+    -e 's#https://code.videolan.org/videolan/libplacebo#https://github.com/haasn/libplacebo#' \
+    -e 's#https://gitlab.freedesktop.org/#https://github.com/#' \
+    -e 's#https://gitlab.gnome.org/#https://github.com/#' \
+    -e 's#https://curl.se/download/#https://github.com/curl/curl/releases/download/curl-${v_curl//./_}/#' \
+    -e '/^# lua/,/^fi/d' include/download-deps.sh
   mkdir -p sdk
   ln -s "${ANDROID_HOME:?}" sdk/android-sdk-linux
-  IN_CI=1 ANDROID_HOME=$PWD/sdk/android-sdk-linux ./include/download-sdk.sh
   ./include/download-deps.sh
 fi
 
 cd "$work/buildscripts"
 source include/depinfo.sh
+if [ ! -d "$ANDROID_HOME/ndk/$v_ndk" ]; then
+  yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "ndk;$v_ndk" > /dev/null || true
+fi
 bin=$PWD/sdk/android-sdk-linux/ndk/$v_ndk/toolchains/llvm/prebuilt/linux-x86_64
 for abi in "$@"; do
   case "$abi" in
@@ -45,7 +56,8 @@ for abi in "$@"; do
   for library in mpv avcodec avdevice avfilter avformat avutil swresample swscale; do
     "$bin/bin/llvm-strip" --strip-unneeded -o "$to/lib$library.so" "prefix/$abi/lib/lib$library.so"
   done
-  cp "$bin/sysroot/usr/lib/$triple/libc++_shared.so" "$to/"
+  "$bin/bin/llvm-strip" --strip-unneeded -o "$to/libc++_shared.so" \
+    "$bin/sysroot/usr/lib/$triple/libc++_shared.so"
   # FFmpeg says which license it was built under.
   strings "$to/libavcodec.so" | grep "license: LGPL version 3 or later$" || {
     echo "This FFmpeg isn't under the LGPL:" >&2
