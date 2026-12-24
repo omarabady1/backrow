@@ -19,7 +19,8 @@ HERE = f"http://127.0.0.1:{PORT}"
 SHOW = "check:show"
 NAMES = [
     "The Long Way Home", "Ticket Check", "A Cup of Tea", "Lighthouse", "Paper Boats", "The Quiet Hour",
-    "Two Rivers", "Snow on the Roof", "Old Friends", "The Last Reel", "Sunday Market", "Blue Door",
+    "Two Rivers", "Snow on the Roof", "Old Friends", "The Last Reel", "Sunday Market",
+    "Blue Door Check",
 ]
 STORY = (
     "Two friends find an old projector in a closed cinema, and spend one summer bringing it back "
@@ -91,7 +92,7 @@ def answer(path):
         more = {"runtime": "1 h 34 min", "genres": ["Drama"], "imdbRating": "7.4",
                 "director": ["Sam Check"], "cast": ["Ada Check", "Noor Check"]}
         return {"meta": {**movie_card(int(parts[2].split(":")[1])), **more}}
-    if parts[0] == "stream" and parts[2] == f"check:{NAMES.index('Blue Door')}":
+    if parts[0] == "stream" and parts[2] == f"check:{NAMES.index('Blue Door Check')}":
         return {"streams": [
             {"name": "Check", "description": "Gone", "url": f"{HERE}/gone.mkv"},
             {"name": "Check", "description": "Not a video", "url": f"{HERE}/words.mkv"},

@@ -64,5 +64,9 @@ fun <T> JSONArray.map(read: (JSONObject) -> T): List<T> = List(length()) { read(
 fun <T> JSONObject.list(name: String, read: (JSONObject) -> T): List<T> =
     optJSONArray(name)?.map(read) ?: emptyList()
 
+/** A list on screen can't have two of one key, and an addon may well send something twice. */
+fun <T> JSONObject.list(name: String, key: (T) -> Any, read: (JSONObject) -> T): List<T> =
+    list(name, read).distinctBy(key)
+
 fun JSONObject.words(name: String): List<String> =
     optJSONArray(name)?.let { all -> List(all.length()) { all.getString(it) } } ?: emptyList()

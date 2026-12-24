@@ -141,7 +141,7 @@ object Subtitles {
         id = tab.getString("id"),
         name = tab.getString("name"),
         count = tab.int("count"),
-        rows = tab.list("rows") {
+        rows = tab.list("rows", SubtitleRow::pick) {
             SubtitleRow(
                 name = it.getString("name"),
                 about = it.getString("about"),

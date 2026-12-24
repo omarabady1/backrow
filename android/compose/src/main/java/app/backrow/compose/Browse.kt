@@ -109,7 +109,7 @@ data class Panel(
 private fun JSONObject.episodes() = Episodes(
     seasons = list("seasons") { Season(it.getInt("number"), it.getString("name")) },
     season = getInt("season"),
-    episodes = list("episodes") {
+    episodes = list("episodes", Episode::id) {
         Episode(
             id = it.getString("id"),
             number = it.getInt("number"),
@@ -131,7 +131,7 @@ object Browse {
             loading = json.getBoolean("loading"),
             failed = json.words("failed"),
             nothing = json.text("nothing"),
-            watching = json.list("watching") {
+            watching = json.list("watching", Started::key) {
                 Started(
                     key = it.getString("key"),
                     name = it.getString("name"),
@@ -148,7 +148,7 @@ object Browse {
                     it.text("description"),
                 )
             },
-            rows = json.list("rows") {
+            rows = json.list("rows", Row::key) {
                 Row(it.getString("key"), it.getString("title"), it.text("addon"))
             },
             startAgain = json.optJSONObject("question")?.getString("title"),

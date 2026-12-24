@@ -158,7 +158,10 @@ def open_title(name):
     shell("input text '" + name.lower().replace(" ", "%s") + "'")
     time.sleep(4)
     # What was found has the name in its own letters, and what was typed hasn't.
-    at = phone.there(name) or phone.finish(f"{name} wasn't found")
+    found = [at for words, at in phone.words() if words == name]
+    if not found:
+        phone.finish(f"{name} wasn't found")
+    at = found[0]
     shell(f"input tap {at[0]} {at[1]}")
     phone.wait_for("Play|Play S1 E1")
 
@@ -264,7 +267,9 @@ def away():
     phone.back()
     phone.expect("back clears the search", "Open a file")
     phone.back()
-    phone.back()
+    # The first one may have been for the keyboard.
+    if phone.there("Open a file"):
+        phone.back()
     phone.expect("back from Search goes Home", "Check movies")
 
     play("Ticket Check", "A link")
@@ -341,7 +346,7 @@ def trouble():
     open_app()
     for source in ("Gone", "Not a video", "Silent", "Nobody has it"):
         tag = source.lower().replace(" ", "-")
-        play("Blue Door", source)
+        play("Blue Door Check", source)
         time.sleep(3)
         phone.picture(f"{tag}-1")
         time.sleep(25)
