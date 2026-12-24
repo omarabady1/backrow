@@ -48,6 +48,9 @@ const ENGINE_HEARS: Duration = Duration::from_secs(1);
 const SAME_PLACE_SEC: f64 = 1.0;
 /// A second press on the movie within this long of the first makes it a double-click.
 const SECOND_PRESS: Duration = Duration::from_millis(350);
+/// A press on the movie waits this long for a second one before it plays or pauses. Most
+/// double-clicks are faster, and a longer wait feels slow.
+const PRESS_WAITS: Duration = Duration::from_millis(200);
 /// What the player says this soon after it was asked for something is the answer.
 const ANSWER_SHOWS: Duration = Duration::from_millis(500);
 /// "Copied" shows this long.
@@ -342,7 +345,7 @@ impl Ui {
         let again = self.pressed.is_some_and(|at| at.elapsed() < SECOND_PRESS);
         if !again {
             (self.pressed, self.to_toggle) = (Some(Instant::now()), true);
-            tx.wake_after(SECOND_PRESS);
+            tx.wake_after(PRESS_WAITS);
         } else if std::mem::take(&mut self.to_toggle) {
             self.toggle_full_screen(tx);
         }
@@ -353,7 +356,7 @@ impl Ui {
         let Some(at) = self.pressed.filter(|_| self.to_toggle) else {
             return;
         };
-        let left = SECOND_PRESS.saturating_sub(at.elapsed());
+        let left = PRESS_WAITS.saturating_sub(at.elapsed());
         if !left.is_zero() {
             tx.wake_after(left);
         } else {
