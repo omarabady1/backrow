@@ -23,9 +23,11 @@ HIDDEN_AFTER = 6
 
 adb("install", "-r", "-g", apk)
 adb("reverse", "tcp:8787", "tcp:8787")
-adb("push", str(film), "/sdcard/Download/")
-# Android's file picker shows only what its media index knows, and the index can take a while.
-for _ in range(30):
+# Android's file picker shows only what its media index knows, and the index can take a while. A phone
+# that has just started can lose what it's given, so it's given that again.
+for turn in range(30):
+    if turn % 10 == 0:
+        adb("push", str(film), "/sdcard/Download/")
     shell("content call --uri content://media --method scan_volume --arg external_primary")
     if film.name in shell("content query --uri content://media/external/file --projection _display_name"):
         break
@@ -89,8 +91,11 @@ phone.tap("Large")
 phone.tap("Box")
 time.sleep(1)
 phone.picture("4-look")
-# Outside the menu, which closes it.
-phone.tap_at(0.2, 0.3)
+phone.tap("Back to the list")
+phone.tap(r"English  [1-9]\d*")
+phone.picture("4-english")
+phone.tap("Close")
+time.sleep(1)
 press_control(int(phone.size[0] * TALKING), controls["Playback position"][1])
 time.sleep(3)
 phone.picture("5-over-the-controls")
