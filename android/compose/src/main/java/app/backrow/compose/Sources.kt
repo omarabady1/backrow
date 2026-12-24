@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,6 +57,10 @@ data class Source(
     val name: String,
     val about: String?,
     val sharp: String?,
+    /** "2.3 GB" */
+    val size: String?,
+    /** "BluRay" */
+    val madeFrom: String?,
     val isTorrent: Boolean,
     val on: Boolean,
     val mark: String?,
@@ -75,6 +80,8 @@ object Sources {
                                 name = stream.getString("name"),
                                 about = stream.text("about"),
                                 sharp = stream.text("sharp"),
+                                size = stream.text("size"),
+                                madeFrom = stream.text("made_from"),
                                 isTorrent = stream.getBoolean("is_torrent"),
                                 on = stream.getBoolean("on"),
                                 mark = stream.text("mark"),
@@ -192,9 +199,14 @@ private fun SourceLine(source: Source, press: () -> Unit) = Column(
         .padding(16.dp, 12.dp),
     Arrangement.spacedBy(6.dp),
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         source.mark?.let { Tag(it, Ink.pink, Ink.page) }
         source.sharp?.let { Tag(it) }
+        source.size?.let { Tag(it) }
+        source.madeFrom?.let { Tag(it) }
         Tag(if (source.isTorrent) "Torrent" else "Direct")
     }
     Words(source.name, 15, Ink.text, 600, most = 3)

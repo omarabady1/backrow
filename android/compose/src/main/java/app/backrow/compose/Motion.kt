@@ -29,7 +29,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -174,16 +173,13 @@ class Flight(private val scope: SharedTransitionScope, private val later: Corout
     /** Which poster was pressed. Nothing when the page was opened another way. */
     private var from by mutableStateOf<String?>(null)
     var isOpen by mutableStateOf(false)
-
-    /** Counts the pages, so that each begins at its top. */
-    var number by mutableIntStateOf(0)
-        private set
+    private var pressed = false
 
     private val way = BoundsTransform { _, _ -> settles(TRAVELS, Rect.VisibilityThreshold) }
 
     fun open(card: Card, place: String? = null) {
         from = place
-        number += 1
+        pressed = true
         later.launch {
             // The poster has to be measured as the one that goes, before the page is there.
             repeat(2) { withFrameNanos {} }
@@ -205,9 +201,11 @@ class Flight(private val scope: SharedTransitionScope, private val later: Corout
     /** The cover on the page. */
     @Composable
     fun arrives(modifier: Modifier): Modifier {
-        val place = from
+        // For as long as the page is there: another poster can be pressed while it's leaving.
+        val place = remember { from }
         val page = LocalComing.current
-        if (number == 0) return modifier
+        // A page that was open already, as after leaving the movie.
+        if (!remember { pressed }) return modifier
         if (place == null || page == null) return modifier.rising(120.dp)
         return with(scope) {
             modifier.sharedElement(

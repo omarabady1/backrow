@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -105,7 +106,16 @@ fun BackRow(stage: Stage, problem: String) {
 
 /** Everything there is while no movie or party is open. */
 @Composable
-private fun Browsing(problem: String, stage: Stage) = SharedTransitionLayout {
+private fun Browsing(problem: String, stage: Stage) {
+    SharedTransitionLayout { Pages(problem, stage) }
+    // Over a poster that's still on its way.
+    val addons by Addons.now.collectAsState()
+    Comes(addons) { AddonsScreen(it) }
+}
+
+/** The tabs' pages, and a title's page over them. */
+@Composable
+private fun SharedTransitionScope.Pages(problem: String, stage: Stage) {
     val later = rememberCoroutineScope()
     val flight = remember { Flight(this, later) }
     val title by Browse.title.collectAsState()
@@ -119,20 +129,18 @@ private fun Browsing(problem: String, stage: Stage) = SharedTransitionLayout {
                 .imePadding()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         ) {
-            Pages(problem, stage)
+            Tabbed(problem, stage)
             // It leaves the way it came: down, while the cover goes back to its row.
             Comes(title, enter = appears(), exit = sinks(90.dp)) {
-                key(flight.number) { TitleScreen(it, stage) }
+                key(it.id) { TitleScreen(it, stage) }
             }
         }
-        val addons by Addons.now.collectAsState()
-        Comes(addons) { AddonsScreen(it) }
     }
 }
 
 /** The tabs, and the page of the one that's picked. */
 @Composable
-private fun Pages(problem: String, stage: Stage) {
+private fun Tabbed(problem: String, stage: Stage) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var joining by rememberSaveable { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Kept?>(null) }
@@ -157,7 +165,7 @@ private fun Pages(problem: String, stage: Stage) {
                 tabs.SaveableStateProvider(it) {
                     when (it) {
                         Tab.Search -> SearchScreen(stage)
-                        Tab.Settings -> SettingsScreen { deleting = it }
+                        Tab.Settings -> SettingsScreen(stage.folder) { deleting = it }
                         else -> HomeScreen(Addons::open)
                     }
                 }
@@ -178,6 +186,18 @@ private fun Pages(problem: String, stage: Stage) {
         }
     }
     if (joining) JoinParty { joining = false }
+    val asks by stage.folder.needsPermission.collectAsState()
+    Comes(Unit.takeIf { asks }) {
+        Ask(
+            "Let BackRow save there?",
+            "Android keeps apps out of that folder. On the next screen, turn on access to files for " +
+                "BackRow, and then come back.",
+            "Open the phone's settings",
+            "Not now",
+            stage.folder::forget,
+            stage.folder::allow,
+        )
+    }
     Comes(deleting) {
         Ask(
             "Delete this movie?",

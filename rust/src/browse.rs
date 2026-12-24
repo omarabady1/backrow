@@ -1035,6 +1035,7 @@ mod tests {
             name: name.into(),
             description: None,
             group: None,
+            size: None,
             from: StreamSource::Url(format!("https://films.test/{name}")),
         };
         let addon = |id: &str, answer| SourceAddon {
@@ -1103,6 +1104,7 @@ mod tests {
                     name: name.into(),
                     description: None,
                     group: None,
+                    size: None,
                     from: StreamSource::Url(format!("https://films.test/{name}")),
                 }],
                 unplayable: 0,

@@ -92,8 +92,9 @@ def answer(path):
         return {"meta": {**movie_card(int(parts[2].split(":")[1])), **more}}
     if parts[0] == "stream":
         return {"streams": [
-            {"name": "Check\n1080p", "description": "A link", "url": f"{HERE}/video/{parts[2]}.mkv"},
-            {"name": "Check\n1080p", "description": "A torrent", "infoHash": info_hash,
+            {"name": "Check\n1080p", "description": "A link", "url": f"{HERE}/video/{parts[2]}.mkv",
+             "behaviorHints": {"videoSize": 1_400_000_000, "filename": "Check.1080p.WEB-DL.mkv"}},
+            {"name": "Check\n1080p BluRay", "description": "A torrent", "infoHash": info_hash,
              "fileIdx": 0, "sources": [f"tracker:{HERE}/announce"]},
         ]}
     return None

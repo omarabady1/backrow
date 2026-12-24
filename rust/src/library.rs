@@ -158,11 +158,13 @@ impl Library {
         folder.unwrap_or_else(|| self.suggested.clone())
     }
 
-    /// Changes the movies folder, after checking that folders can be made in it.
+    /// Changes the movies folder, after checking that a movie can be saved in it.
     pub fn set_folder(&self, folder: PathBuf) -> Result<(), String> {
         let trial = folder.join(format!("backrow-{}", now()));
+        // Android takes only some kinds of files in some folders.
         std::fs::create_dir_all(&trial)
-            .and_then(|()| std::fs::remove_dir(&trial))
+            .and_then(|()| std::fs::write(trial.join("trial.part"), ""))
+            .and_then(|()| std::fs::remove_dir_all(&trial))
             .map_err(|e| format!("BackRow can't save movies there: {e}"))?;
         self.change_settings(|settings| settings.folder = Some(folder))
     }

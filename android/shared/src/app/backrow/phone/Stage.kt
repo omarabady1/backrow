@@ -24,6 +24,7 @@ class Stage(private val activity: Activity) {
     // The activity has no context yet while it's being made.
     private val files by lazy { PickedFiles(activity.applicationContext) }
     private var watching = false
+    val folder = MovieFolder(activity)
 
     private var picked: ((String) -> Unit)? = null
 
@@ -32,14 +33,17 @@ class Stage(private val activity: Activity) {
         val app = activity.applicationContext
         Native.load()
         Native.files = files
-        val movies = app.getExternalFilesDir(null) ?: app.filesDir
-        Native.prepare(app, app.filesDir.path, movies.path, activity.testing("server").orEmpty())
+        val movies = MovieFolder.usual(app).path
+        Native.prepare(app, app.filesDir.path, movies, activity.testing("server").orEmpty())
     }
 
     /** Starts the Rust part, or finds it running. Gives what went wrong, or nothing. */
     fun start(): String {
         val problem = Native.start()
-        if (problem.isEmpty()) followConnection(activity.applicationContext)
+        if (problem.isEmpty()) {
+            followConnection(activity.applicationContext)
+            folder.start()
+        }
         return problem
     }
 
@@ -56,7 +60,7 @@ class Stage(private val activity: Activity) {
 
     /** Whether the result was this one's. */
     fun onResult(request: Int, result: Int, data: Intent?): Boolean {
-        if (request != PICK) return false
+        if (request != PICK) return folder.onResult(request, result, data)
         val uri = data?.data
         if (result == Activity.RESULT_OK && uri != null) {
             files.keep(uri)

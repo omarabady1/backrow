@@ -6,6 +6,7 @@ use crate::app::Glue;
 use crate::library::{Download, State, size};
 use crate::sync::now_ms;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 #[derive(Serialize)]
 pub struct Page {
@@ -14,6 +15,10 @@ pub struct Page {
     /// How much room they take together.
     total: String,
     always_keep: bool,
+    /// Where new downloads go.
+    folder: PathBuf,
+    /// Whether the person picked it.
+    folder_picked: bool,
     limits: Vec<Limit>,
     /// In KB/s.
     upload_limit: u32,
@@ -67,6 +72,8 @@ pub fn shows(app: &Glue) -> Page {
         total: size(downloads.iter().map(|d| d.size_bytes).sum()),
         downloads: downloads.iter().map(kept).collect(),
         always_keep: settings.always_keep,
+        folder: app.library.folder(),
+        folder_picked: settings.folder.is_some(),
         limits: limits(app),
         upload_limit: settings.upload_limit,
         problem: app.settings_problem.clone(),
@@ -83,6 +90,12 @@ pub enum Command {
     AlwaysKeep {
         on: bool,
     },
+    /// The folder for new downloads. None when what was picked isn't on the phone.
+    Folder {
+        path: Option<PathBuf>,
+    },
+    /// Back to the one from before any was picked.
+    UsualFolder,
     DownloadLimit {
         kilobytes: u32,
     },
@@ -103,6 +116,8 @@ pub fn take(app: &mut Glue, command: Command) {
     match command {
         Command::Name { name } => app.set_name(&name),
         Command::AlwaysKeep { on } => app.change_settings(|settings| settings.always_keep = on),
+        Command::Folder { path } => app.set_folder(path),
+        Command::UsualFolder => app.change_settings(|settings| settings.folder = None),
         Command::DownloadLimit { kilobytes } => {
             app.change_settings(|settings| settings.download_limit = kilobytes);
         }

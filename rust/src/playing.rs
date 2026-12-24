@@ -194,6 +194,7 @@ mod tests {
             name: name.into(),
             description: None,
             group: group.map(Into::into),
+            size: None,
             from: StreamSource::Torrent {
                 magnet: format!("magnet:?xt=urn:btih:{}", hash.to_string().repeat(40)),
                 file_index,
@@ -253,6 +254,7 @@ mod tests {
             name: name.into(),
             description: Some(about.into()),
             group: None,
+            size: None,
             from: StreamSource::Url(url.into()),
         };
         let source = |url: &str| Source::Url {

@@ -3,9 +3,12 @@
 use crate::addon_parse::{Stream, StreamSource};
 use crate::app::Glue;
 use crate::browse::{SourceAddon, Sources};
+use crate::library::size;
 use crate::playing::is_playing;
 use crate::release::sharpness;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
 
 #[derive(Serialize)]
 pub struct Sheet {
@@ -38,6 +41,10 @@ struct Source {
     about: Option<String>,
     /// "1080p"
     sharp: Option<&'static str>,
+    /// "2.3 GB"
+    size: Option<String>,
+    /// What the video was made from: "BluRay"
+    made_from: Option<&'static str>,
     is_torrent: bool,
     on: bool,
     /// "Playing now"
@@ -104,6 +111,36 @@ fn addon(sources: &Sources, at: usize, addon: &SourceAddon) -> Addon {
     }
 }
 
+/// The size that an addon writes in its words.
+fn size_in(words: &str) -> Option<String> {
+    static SIZE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(\d+(?:[.,]\d+)?) ?([GM])i?B\b(/s)?").expect("a valid pattern")
+    });
+    // Not how fast it is.
+    let found = SIZE.captures_iter(words).find(|c| c.get(3).is_none())?;
+    let number = found[1].replace(',', ".");
+    Some(format!("{number} {}B", found[2].to_uppercase()))
+}
+
+/// What the video was made from, as such files are named.
+fn made_from(words: &str) -> Option<&'static str> {
+    static KINDS: LazyLock<[(Regex, &str); 5]> = LazyLock::new(|| {
+        [
+            (r"remux", "Remux"),
+            (r"blu[-_. ]?ray|b[dr][-_. ]?rip", "BluRay"),
+            (r"web[-_. ]?(?:dl|rip)|web", "Web"),
+            (r"hdtv|pdtv", "TV"),
+            (r"dvd(?:[-_. ]?rip)?", "DVD"),
+        ]
+        .map(|(kind, name)| {
+            let whole = format!(r"(?i)(?:^|[^a-z0-9])(?:{kind})(?:$|[^a-z0-9])");
+            (Regex::new(&whole).expect("a valid pattern"), name)
+        })
+    });
+    let found = KINDS.iter().find(|(kind, _)| kind.is_match(words));
+    found.map(|(_, name)| *name)
+}
+
 fn source(sources: &Sources, at: (usize, usize), stream: &Stream) -> Source {
     // Until another is chosen, the one that's playing stands out as the chosen one does.
     let is_now = sources.chosen.is_none() && sources.playing.is_some();
@@ -114,10 +151,18 @@ fn source(sources: &Sources, at: (usize, usize), stream: &Stream) -> Source {
     let about = stream.description.as_deref().unwrap_or_default();
     // Addons break names over lines to fit a narrow list.
     let name: Vec<&str> = stream.name.lines().map(str::trim).collect();
+    let file = match &stream.from {
+        StreamSource::Torrent { file_name, .. } => file_name.as_deref().unwrap_or_default(),
+        StreamSource::Url(_) => "",
+    };
     Source {
         name: name.join(" "),
         about: stream.description.clone(),
         sharp: sharpness(&stream.name).or_else(|| sharpness(about)),
+        size: (stream.size.map(size))
+            .or_else(|| size_in(&stream.name))
+            .or_else(|| size_in(about)),
+        made_from: [&stream.name, about, file].into_iter().find_map(made_from),
         is_torrent: matches!(stream.from, StreamSource::Torrent { .. }),
         on: sources.chosen == Some(at) || (is_now && sources.used_at() == Some(at)),
         mark: (playing || sources.is_used(at)).then_some(if sources.playing.is_some() {
@@ -143,5 +188,22 @@ pub fn take(app: &mut Glue, command: Command) {
         Command::ToggleRights => app.browse.toggle_rights(),
         Command::Play => app.play_source(),
         Command::Close => app.close_sources(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_size_and_what_it_was_made_from() {
+        let size = |words| size_in(words).unwrap_or_default();
+        assert_eq!(size("Charade 1080p, 2.31 GB"), "2.31 GB");
+        assert_eq!(size("up to 3 MB/s, 700MiB in all"), "700 MB");
+        assert_eq!(size("1080p"), "");
+        assert_eq!(made_from("Charade.1963.1080p.BluRay.x264"), Some("BluRay"));
+        assert_eq!(made_from("Charade 2160p BluRay REMUX"), Some("Remux"));
+        assert_eq!(made_from("Charade.720p.WEB-DL"), Some("Web"));
+        assert_eq!(made_from("Charlotte's Webcam"), None);
     }
 }

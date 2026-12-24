@@ -693,6 +693,13 @@ impl Glue {
         self.send(Command::ApplyLimits);
     }
 
+    pub fn set_folder(&mut self, folder: Option<PathBuf>) {
+        let set = folder
+            .ok_or_else(|| "Pick a folder on this phone or on the card in it.".into())
+            .and_then(|folder| self.library.set_folder(folder));
+        self.settings_problem = set.err();
+    }
+
     pub fn keep_download(&mut self, info_hash: &str) {
         self.settings_problem = self.library.keep(info_hash).err();
     }

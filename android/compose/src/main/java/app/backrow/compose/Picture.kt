@@ -36,9 +36,12 @@ private object Pictures {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val few = Dispatchers.IO.limitedParallelism(8)
 
-    fun known(address: String, wide: Int): ImageBitmap? = kept.get("$wide $address")
+    /** What there is of it already, in the size that fits best. */
+    fun known(address: String, wide: Int): ImageBitmap? =
+        (Sizes.filter { it >= wide } + Sizes.filter { it < wide }.reversed())
+            .firstNotNullOfOrNull { kept.get("$it $address") }
 
-    suspend fun get(address: String, wide: Int): ImageBitmap? = known(address, wide)
+    suspend fun get(address: String, wide: Int): ImageBitmap? = kept.get("$wide $address")
         ?: withContext(few) {
             Native.picture(address)?.let { decode(it, wide) }?.also { kept.put("$wide $address", it) }
         }
@@ -69,15 +72,15 @@ fun Picture(
 ) = BoxWithConstraints(modifier.background(fill), contentAlignment = Alignment.Center) {
     // One of a few sizes, so that a picture that's growing isn't decoded again and again.
     val wide = Sizes.find { it >= constraints.maxWidth } ?: Sizes.last()
-    val known = address?.let { Pictures.known(it, wide) }
+    val known = remember(address) { address?.let { Pictures.known(it, wide) } }
     val picture by produceState(known, address, or, wide) {
         value = listOfNotNull(address, or).firstNotNullOfOrNull { Pictures.get(it, wide) }
     }
-    val shown = picture
-    if (shown == null) return@BoxWithConstraints Box(contentAlignment = Alignment.Center) { behind() }
     // One that was waited for comes in softly.
     val strength = remember { Animatable(if (known != null) 1f else 0f) }
-    LaunchedEffect(Unit) { strength.animateTo(1f, settles(TRAVELS)) }
+    LaunchedEffect(picture != null) { if (picture != null) strength.animateTo(1f, settles(TRAVELS)) }
+    if (strength.value < 1f) Box(contentAlignment = Alignment.Center) { behind() }
+    val shown = picture ?: return@BoxWithConstraints
     Image(
         shown,
         contentDescription = null,

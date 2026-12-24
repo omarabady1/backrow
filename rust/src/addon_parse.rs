@@ -87,6 +87,9 @@ pub struct Stream {
     pub description: Option<String>,
     /// What the addon calls sources of the same kind, for the next episode.
     pub group: Option<String>,
+    /// How large the video is, in bytes. Only the phone shows it.
+    #[allow(dead_code)]
+    pub size: Option<u64>,
     pub from: StreamSource,
 }
 
@@ -564,6 +567,7 @@ pub fn streams(json: &Value, addon_name: &str) -> Streams {
                 // "title" is the older name for it.
                 description: text(&s["description"], 1000).or_else(|| text(&s["title"], 1000)),
                 group: text(&s["behaviorHints"]["bingeGroup"], 200),
+                size: s["behaviorHints"]["videoSize"].as_u64(),
             })
         })
         .collect();
@@ -859,7 +863,8 @@ mod tests {
                 { "name": "1080p", "title": "Restored", "url": "https://films.test/charade.mkv" },
                 { "infoHash": hash, "fileIdx": 2,
                   "sources": ["tracker:udp://tracker.test:80/announce", "dht:abc", "tracker:file:///c:/x"],
-                  "behaviorHints": { "filename": "Charade.mkv", "bingeGroup": "films|1080p" } },
+                  "behaviorHints": { "filename": "Charade.mkv", "bingeGroup": "films|1080p",
+                                     "videoSize": 1_500_000_000 } },
             ] }),
             "Films",
         );
@@ -871,12 +876,14 @@ mod tests {
                     name: "1080p".into(),
                     description: Some("Restored".into()),
                     group: None,
+                    size: None,
                     from: StreamSource::Url("https://films.test/charade.mkv".into()),
                 },
                 Stream {
                     name: "Films".into(),
                     description: None,
                     group: Some("films|1080p".into()),
+                    size: Some(1_500_000_000),
                     from: StreamSource::Torrent {
                         magnet: format!(
                             "magnet:?xt=urn:btih:{}&tr=udp%3A%2F%2Ftracker.test%3A80%2Fannounce",

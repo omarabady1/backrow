@@ -243,6 +243,52 @@ def addon():
     expect("the addon's list isn't on Home", scroll_to("Check movies"))
 
 
+def folder():
+    """Another folder for movies, which this phone has to be asked for."""
+    need("Settings")
+    expect("Downloads isn't where movies go", scroll_to("Downloads/BackRow"))
+    shell("mkdir -p /sdcard/Movies/Films")
+    need("Change folder")
+    time.sleep(3)
+    picture("20-choosing")
+    tap("Films")
+    need("Use this folder")
+    need("Allow")
+    time.sleep(2)
+    picture("21-asking")
+    need("Open the phone's settings")
+    time.sleep(3)
+    picture("22-allowing")
+    need("Allow access to manage all files")
+    shell("input keyevent BACK")
+    time.sleep(3)
+    picture("23-folder")
+    expect("the folder wasn't changed", find("Movies/Films"))
+    need("Use Downloads")
+    expect("it didn't go back to Downloads", find("Downloads/BackRow"))
+
+
+def quick():
+    """One title right after another: the first one's cover doesn't stay in front of the second."""
+    scroll_to("Check movies")
+    shell("input swipe 500 1300 500 900 400")
+    time.sleep(3)
+    second = find("Ticket Check")
+    if not second:
+        raise Stuck
+    need("The Long Way Home")
+    time.sleep(3)
+    shell(f"input keyevent BACK; sleep 0.2; input tap {second[0]} {second[1]}")
+    for moment in "abc":
+        picture(f"24-second-{moment}")
+    time.sleep(3)
+    picture("25-second")
+    shell("input keyevent BACK")
+    picture("26-closing")
+    time.sleep(2)
+    picture("27-closed")
+
+
 def movie():
     """A movie, from a torrent, with a friend."""
     need("Search")
@@ -318,6 +364,25 @@ def show():
     # Paused, so the controls stay.
     tap_middle(2)
     time.sleep(1)
+    need("Subtitles")
+    need("Turn off")
+    shell("input keyevent BACK")
+    need("Next episode")
+    time.sleep(12)
+    expect("the next episode doesn't show", has_movie("15-next"))
+    tap_middle(2)
+    time.sleep(1)
+    expect("it isn't the next episode", any("S01E03" in words for words, _ in nodes()))
+    need("Subtitles")
+    time.sleep(1)
+    picture("15-subtitles-still-off")
+    expect("the subtitles didn't stay off", not any(words == "Turn off" for words, _ in nodes()))
+    shell("input keyevent BACK")
+    need("Previous episode")
+    time.sleep(12)
+    tap_middle(2)
+    time.sleep(1)
+    expect("it isn't the previous episode", any("S01E02" in words for words, _ in nodes()))
     need("Episodes")
     time.sleep(2)
     picture("16-episode-panel")
@@ -327,7 +392,9 @@ def show():
 
 
 def settings():
-    """The download that stayed."""
+    """The download that stayed, and where it is."""
+    here = shell("ls -R /sdcard/Download/BackRow")
+    expect(f"the movie isn't in Downloads: {here}", "sample.mkv" in here)
     need("Settings")
     time.sleep(1)
     picture("18-settings")
@@ -335,7 +402,7 @@ def settings():
 
 
 # Each from the start, so one that gets stuck doesn't keep the others from being tried.
-for part in (addon, movie, show, settings):
+for part in (addon, quick, movie, show, settings, folder):
     open_app()
     try:
         part()

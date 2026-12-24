@@ -40,6 +40,7 @@ class MovieActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        stage.folder.shown()
         Updates.shown()
     }
 
