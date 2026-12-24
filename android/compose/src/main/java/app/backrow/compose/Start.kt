@@ -7,14 +7,23 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -85,12 +95,22 @@ private fun Browsing(problem: String, stage: Stage) {
     val addons by Addons.now.collectAsState()
     val tabs = rememberSaveableStateHolder()
     BackHandler(tab != Tab.Home) { tab = Tab.Home }
+    val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val hasTabs = title == null && !typing
     Column(
         Modifier
             .fillMaxSize()
-            .background(Ink.page),
+            .background(Ink.page)
+            .imePadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
     ) {
-        Box(Modifier.weight(1f)) {
+        // The tabs keep clear of the phone's own bar, so what's above them needn't.
+        val below = if (hasTabs) WindowInsets.navigationBars else WindowInsets(0)
+        Box(
+            Modifier
+                .weight(1f)
+                .consumeWindowInsets(below),
+        ) {
             tabs.SaveableStateProvider(tab) {
                 when (tab) {
                     Tab.Home, Tab.Addons -> HomeScreen(stage, Addons::open)
@@ -102,7 +122,7 @@ private fun Browsing(problem: String, stage: Stage) {
             title?.let { TitleScreen(it, stage) }
         }
         if (problem.isNotEmpty()) Note("The player couldn't start: $problem")
-        if (title == null) Tabs(tab) { if (it == Tab.Addons) Addons.open() else tab = it }
+        if (hasTabs) Tabs(tab) { if (it == Tab.Addons) Addons.open() else tab = it }
     }
     addons?.let { AddonsScreen(it) }
     deleting?.let {

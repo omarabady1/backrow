@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -34,6 +33,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -59,15 +59,18 @@ fun HomeScreen(stage: Stage, openAddons: () -> Unit) {
     val movie by Movies.now.collectAsState()
     BackHandler(home.category != "Home") { Browse.show("Home") }
     // Each of the four stays where it was scrolled to.
-    val list = rememberSaveable(home.category, saver = LazyListState.Saver) {
-        LazyListState()
+    rememberSaveableStateHolder().SaveableStateProvider(home.category) {
+        Lists(home, movie, stage, openAddons)
     }
+}
+
+@Composable
+private fun Lists(home: Home, movie: Movie, stage: Stage, openAddons: () -> Unit) {
     LazyColumn(
         Modifier
             .fillMaxSize()
             .background(Ink.page),
-        list,
-        PaddingValues(bottom = 28.dp),
+        contentPadding = PaddingValues(bottom = 28.dp),
     ) {
         item("top", "top") { Top(home) }
         if (movie.notice != null) {
