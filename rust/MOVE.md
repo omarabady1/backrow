@@ -54,7 +54,8 @@ the old one did, kept so nothing gets lost: `[x]` is here, `[ ]` isn't.
 - [x] New: subtitles from another copy of the movie are timed to this one by themselves
 - [x] Your own copy of the movie instead of the download: remembered, checked, with its own timing
 - [x] The episode list in the player, and changing the source from the same spot
-- [x] New here: buttons for the episodes before and after
+- [x] New here: buttons for the episodes before and after, and the time where the mouse is on the
+      seek bar
 - [x] The host's tools: load a movie, pick a file, a link or a torrent
 - [x] Direct links checked at every redirect, as the app does
 - [x] Chat opened and closed over the movie the way the app does it

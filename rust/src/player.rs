@@ -10,7 +10,9 @@ use crate::torrents::Progress;
 use crate::ui::{Copied, JUMP_SEC, Ui};
 use crate::video::Video;
 use crate::widgets::*;
-use rune::{Cursor, Direction, El, Phase, ScrollSpec, Transition, Tx, col, el, row, text};
+use rune::{
+    Cursor, Direction, El, Phase, PointerEvent, ScrollSpec, Transition, Tx, col, el, row, text,
+};
 use std::time::{Duration, Instant};
 
 /// With the chat closed, a new message shows over the movie this long.
@@ -559,6 +561,7 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
             false,
             |ui: &mut Ui, tx: &mut Tx| ui.toggle_full_screen(tx),
         ));
+    let bar = width - 2.0 * pad;
     let part = if s.duration > 0.0 {
         (shown / s.duration).clamp(0.0, 1.0) as f32
     } else {
@@ -575,21 +578,25 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
         .transition(Transition::opacity())
         // A near miss of a button isn't a press on the picture, which pauses for everyone.
         .on_background_press(|_: &mut Ui| ())
-        .child(seek_marks(ui, width - 2.0 * pad).child(slider(
-            "seek",
-            "Playback position",
-            width - 2.0 * pad,
-            part,
-            |ui, part, phase| {
-                let to = f64::from(part) * ui.s.duration;
-                if phase == Phase::Up {
-                    ui.scrub = None;
-                    ui.seek(to);
-                } else {
-                    ui.scrub = Some(to);
-                }
-            },
-        )))
+        .child(
+            seek_marks(ui, bar)
+                .child(slider(
+                    "seek",
+                    "Playback position",
+                    bar,
+                    part,
+                    |ui, part, phase| {
+                        let to = f64::from(part) * ui.s.duration;
+                        if phase == Phase::Up {
+                            ui.scrub = None;
+                            ui.seek(to);
+                        } else {
+                            ui.scrub = Some(to);
+                        }
+                    },
+                ))
+                .children(time_there(ui, bar)),
+        )
         .child(controls)
 }
 
@@ -653,6 +660,48 @@ fn seek_marks(ui: &Ui, width: f32) -> El {
                 .fill(ink::muted())
                 .a11y_hidden()
         }))
+        .on_pointer_move_local(|ui: &mut Ui, at: PointerEvent, tx| {
+            ui.point_at(at.x);
+            tx.instant();
+        })
+        .on_hover_change(|ui: &mut Ui, over, _| {
+            if !over {
+                ui.pointing = None;
+            }
+        })
+}
+
+/// The time at the spot on the seek bar that the mouse is at, or that the playhead is dragged to.
+fn time_there(ui: &Ui, width: f32) -> Option<El> {
+    /// Room for "10:00:00".
+    const WIDE: f32 = 76.0;
+    let length = Some(ui.s.duration).filter(|length| *length > 0.0)?;
+    let (x, time) = match (ui.scrub, ui.pointing) {
+        (Some(to), _) => {
+            let part = (to / length).clamp(0.0, 1.0) as f32;
+            (part * (width - SEEK_KNOB) + SEEK_KNOB / 2.0, to)
+        }
+        (None, Some(x)) => (x, f64::from(part_at(x, width, SEEK_KNOB)) * length),
+        (None, None) => return None,
+    };
+    let left = (x - WIDE / 2.0).clamp(0.0, (width - WIDE).max(0.0));
+    Some(
+        row()
+            .key("time-there")
+            .absolute(left, -32.0)
+            .size(WIDE, 26.0)
+            .justify_center()
+            .a11y_hidden()
+            .child(
+                row()
+                    .h(26.0)
+                    .px(9.0)
+                    .center_y()
+                    .radius(ROUND)
+                    .fill(ink::page())
+                    .child(clock(&format_time(time), 14.0, 600.0, ink::text())),
+            ),
+    )
 }
 
 /// Who did what to the movie, in poster letters under the title: for a moment, or as long as a

@@ -60,6 +60,7 @@ Keys: Space or K play and pause, ← → (J L) jump 10 seconds, for everyone. Ju
 volume, M mute, F full screen, C subtitles, [ and ] subtitle timing, T chat, Escape to leave it.
 A click on the movie plays and pauses, a third of a second later than the button: it waits to see if
 it's a double-click, which fills the screen without pausing anyone.
+Pointing at the seek bar shows the time there.
 Full screen closes the chat and the row of people, and leaving it brings them back.
 
 The line above the buttons says how the movie is decoded and shown. On Windows it should say

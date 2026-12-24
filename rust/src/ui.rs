@@ -167,6 +167,8 @@ pub struct Ui {
     pub tracks_open: bool,
     /// Where the person is dragging the playhead to.
     pub scrub: Option<f64>,
+    /// Where on the seek bar the mouse is, from its left end.
+    pub pointing: Option<f32>,
     /// Where they let go of it, and when, until the engine has heard.
     sought: Option<(f64, Instant)>,
     moved: Instant,
@@ -265,6 +267,7 @@ impl Ui {
             expects_friends: false,
             tracks_open: false,
             scrub: None,
+            pointing: None,
             sought: None,
             moved: Instant::now(),
             controls: true,
@@ -299,9 +302,17 @@ impl Ui {
         self.send(Command::Seek(to));
     }
 
+    /// The mouse is this far along the seek bar.
+    pub fn point_at(&mut self, x: f32) {
+        self.moved = Instant::now();
+        self.set_controls(true);
+        self.pointing = Some(x);
+    }
+
     fn set_controls(&mut self, showing: bool) {
         if self.controls != showing {
             self.controls = showing;
+            self.pointing = None;
             self.lift_subtitles();
         }
     }

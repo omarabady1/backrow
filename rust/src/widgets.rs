@@ -548,6 +548,11 @@ pub fn beside(key: &'static str, close: impl Fn(&mut Ui) + 'static) -> El {
         .on_background_press(close)
 }
 
+/// How far along a line this wide `x` is, from 0 to 1. The knob stays within its ends.
+pub fn part_at(x: f32, width: f32, knob: f32) -> f32 {
+    ((x - knob / 2.0) / (width - knob).max(1.0)).clamp(0.0, 1.0)
+}
+
 /// A line with a knob. `set` gets how far along it was dragged, from 0 to 1.
 pub fn slider(
     key: &'static str,
@@ -564,6 +569,7 @@ pub fn slider(
         (ink::text(), 4.0, 12.0)
     };
     let travel = (width - knob).max(1.0);
+    let part_at = move |x: f32| part_at(x, width, knob);
     let line = |w: f32, fill: Color| {
         el().absolute(0.0, (HEIGHT - thick) / 2.0)
             .size(w.max(0.0), thick)
@@ -582,7 +588,7 @@ pub fn slider(
                 ui.scrub = None;
                 return;
             }
-            set(ui, ((d.x - knob / 2.0) / travel).clamp(0.0, 1.0), d.phase);
+            set(ui, part_at(d.x), d.phase);
             tx.instant();
         })
         .child(line(width, Color::srgb(0xffffff).alpha(0.25)))
