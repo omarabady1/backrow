@@ -93,6 +93,8 @@ time.sleep(1)
 phone.picture("4-look")
 phone.tap("Back to the list")
 phone.tap(r"English  [1-9]\d*")
+# The slow emulator takes a moment to get there.
+time.sleep(1.5)
 phone.picture("4-english")
 phone.tap("Close")
 time.sleep(1)
