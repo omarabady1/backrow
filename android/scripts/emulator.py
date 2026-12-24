@@ -59,6 +59,12 @@ class Phone:
             for words in {node.get("text"), node.get("content-desc")} - {None, ""}:
                 if len(box) == 4:
                     found.append((words, ((box[0] + box[2]) // 2, (box[1] + box[3]) // 2)))
+        # A box about another app that's too slow for the emulator covers ours all the same.
+        at = dict(found)
+        if "Wait" in at and any("isn't responding" in words for words in at):
+            print("Closed a box:", list(at))
+            shell(f"input tap {at['Wait'][0]} {at['Wait'][1]}")
+            return []
         return found
 
     def wait_for(self, pattern, seconds=40):
