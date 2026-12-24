@@ -1,0 +1,131 @@
+package app.backrow.compose
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+
+/** `MAX_CHAT_LENGTH` in `protocol.rs`. */
+private const val MOST_LETTERS = 500
+private val Bubble = RoundedCornerShape(12.dp, 12.dp, 12.dp, 2.dp)
+private val Stamp = Color(0xFFFFB3A8)
+
+/** Whether the keyboard is on screen. */
+@Composable
+fun isTyping(): Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+
+/** What was said, and a field for more. `time` is the movie's, which the next message gets. */
+@Composable
+fun Chat(chat: List<Said>, panels: Panels, time: Double, modifier: Modifier) {
+    val send = {
+        Party.chat(panels.draft)
+        panels.draft = ""
+    }
+    Column(modifier, Arrangement.spacedBy(8.dp)) {
+        if (chat.isEmpty()) {
+            Words(
+                "No messages yet. Everything you send is stamped with the scene it's about.",
+                14,
+                Ink.faint,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            Messages(chat, Modifier.weight(1f))
+        }
+        Entry(
+            "Message",
+            panels.draft,
+            "Message at ${clock(time)}",
+            KeyboardOptions(
+                capitalization = KeyboardCapitalization.Sentences,
+                imeAction = ImeAction.Send,
+            ),
+            done = send,
+            button = {
+                Box(
+                    Modifier
+                        .clip(Corner)
+                        .background(Ink.pink)
+                        .clickable(onClick = send)
+                        .padding(14.dp, 14.dp),
+                ) { Words("Send", 14, Ink.page, 700) }
+            },
+        ) { panels.draft = it.take(MOST_LETTERS) }
+    }
+}
+
+@Composable
+private fun Messages(chat: List<Said>, modifier: Modifier) {
+    val list = rememberLazyListState()
+    // The newest is at the bottom, and stays in view unless someone is reading further up.
+    LaunchedEffect(chat.last().id) {
+        if (list.firstVisibleItemIndex <= 1) list.animateScrollToItem(0)
+    }
+    LazyColumn(modifier.fillMaxWidth(), list, reverseLayout = true) {
+        items(chat.size, { chat[chat.lastIndex - it].id }) {
+            val at = chat.lastIndex - it
+            // The next ones by the same person go without their name.
+            val named = at == 0 || chat[at - 1].who != chat[at].who
+            Message(chat[at], named, Modifier.padding(top = if (named) 9.dp else 5.dp))
+        }
+    }
+}
+
+@Composable
+private fun Message(said: Said, named: Boolean, modifier: Modifier = Modifier) = Column(
+    modifier,
+    Arrangement.spacedBy(4.dp),
+) {
+    if (named) Words(said.name, 13, weight = 700, oneLine = true)
+    Row(
+        Modifier
+            .clip(Bubble)
+            .background(Ink.raised),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            Modifier
+                .clip(Bubble)
+                .clickable(onClickLabel = "Take everyone to this moment") { Movie.seek(said.at) }
+                .padding(start = 13.dp, top = 10.dp, end = 7.dp, bottom = 10.dp),
+        ) { Words(clock(said.at), 14, Stamp, 700, clock = true) }
+        Words(
+            said.text,
+            15,
+            Ink.text,
+            modifier = Modifier.padding(top = 9.dp, end = 13.dp, bottom = 9.dp),
+        )
+    }
+}
+
+/** With the chat closed, a new message shows for a moment. Pressing it opens the chat. */
+@Composable
+fun Heard(said: Said, open: () -> Unit) = Box(
+    Modifier
+        .widthIn(max = SIDE_WIDTH)
+        .clip(RoundedCornerShape(12.dp))
+        .background(Ink.page.copy(alpha = 0.93f))
+        .clickable(onClickLabel = "Open the chat", onClick = open)
+        .padding(14.dp, 10.dp),
+) { Message(said, named = true) }

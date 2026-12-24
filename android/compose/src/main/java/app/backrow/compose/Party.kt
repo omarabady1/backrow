@@ -1,24 +1,52 @@
 package app.backrow.compose
 
-import app.backrow.phone.Native
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class Track(val id: Int, val label: String, val on: Boolean)
-
 data class Person(
+    val id: String,
     val name: String,
     val me: Boolean,
     val host: Boolean,
+    /** Connected. The room keeps the seat of someone who was cut off for a while. */
+    val here: Boolean,
     /** Pressed play since the movie stopped. */
     val ready: Boolean,
-    /** Why the room waits for them, if it does. */
-    val trouble: String?,
+    /** How they're doing, in a word or two. */
+    val state: String,
+    /** The room waits for them. */
+    val holdsUp: Boolean,
+    /** How their download is doing, or whose copy they watch. */
+    val detail: String?,
 )
 
+/** A chat message. */
+data class Said(
+    val id: Long,
+    /** The id of who wrote it, who may be gone since. */
+    val who: String,
+    val name: String,
+    val text: String,
+    /** The movie's time when it was sent. */
+    val at: Double,
+)
+
+/** What was last done to the movie, and by whom. */
+data class Deed(
+    val number: Long,
+    val line: String,
+    /** It's still so, as with a pause. Others are only news for a moment. */
+    val lasts: Boolean,
+)
+
+/** How a party ended for this person. */
+data class Closed(val reason: String, val movie: String?, val people: Int, val messages: Int)
+
 data class Room(
+    val id: String,
+    /** The digits friends type, once the room server gave them. */
     val code: String?,
     val online: Boolean,
     val host: Boolean,
@@ -26,95 +54,88 @@ data class Room(
     /** Stopped, and goes on once everyone has pressed play. */
     val asksEveryone: Boolean,
     val waiting: Boolean,
+    val canRemove: Boolean,
+    val deed: Deed?,
     val driftMs: Int?,
-)
-
-/** Everything the screen shows, as `Snapshot` in `engine.rs` has it. */
-data class Snapshot(
-    val title: String? = null,
-    val loaded: Boolean = false,
-    val loading: Boolean = false,
-    val playing: Boolean = false,
-    val buffering: Boolean = false,
-    val time: Double = 0.0,
-    val duration: Double = 0.0,
-    val subtitles: List<Track> = emptyList(),
-    val how: String = "",
-    val notice: String? = null,
-    val entering: Boolean = false,
-    val needsFile: String? = null,
-    val room: Room? = null,
 ) {
-    val hasMovie get() = loaded || loading
+    val me get() = people.find { it.me }
+    val here get() = people.count { it.here }
+    val hasCompany get() = people.size > 1
 }
 
-/** The Rust part, as the screens see it. */
-object Party {
-    private val state = MutableStateFlow(Snapshot())
-    val snapshot: StateFlow<Snapshot> = state
+data class PartyState(
+    /** Asking the room server for a room, or which one a code is for. */
+    val entering: Boolean = false,
+    val room: Room? = null,
+    val closed: Closed? = null,
+)
 
-    /** What went wrong, or nothing. */
-    fun start(): String {
-        Native.onChange = { state.value = read(Native.snapshot()) }
-        return Native.start()
-    }
+/** The room, as `view/party.rs` has it. */
+object Party {
+    private val partyFlow = MutableStateFlow(PartyState())
+    private val chatFlow = MutableStateFlow(emptyList<Said>())
+    val state: StateFlow<PartyState> = partyFlow
+    val chat: StateFlow<List<Said>> = chatFlow
 
     fun start(name: String) = send("start", "name" to name)
     fun join(name: String, invite: String) = send("join", "name" to name, "invite" to invite)
     fun leave() = send("leave")
-    fun link(address: String) = send("link", "address" to address)
-    fun togglePlay() = send("togglePlay")
-    fun seek(to: Double) = send("seek", "to" to to)
-    fun jump(by: Double) = send("jump", "by" to by)
-    fun subtitle(id: Int?) = send("subtitle", "id" to (id ?: JSONObject.NULL))
-    fun forgetNotice() = send("forgetNotice")
+    fun notReady() = send("notReady")
+    fun chat(text: String) = send("chat", "text" to text)
+    fun stop() = send("stop")
+    fun remove(id: String) = send("remove", "id" to id)
+    fun end() = send("end")
+    fun forgetClosed() = send("forgetClosed")
 
-    private fun send(what: String, vararg with: Pair<String, Any>) {
-        val command = JSONObject().put("do", what)
-        for ((name, value) in with) command.put(name, value)
-        Native.send(command.toString())
+    /** Takes in what the Rust part says of the room. */
+    fun read(json: String) {
+        partyFlow.value = JSONObject(json).run {
+            PartyState(
+                entering = getBoolean("entering"),
+                room = optJSONObject("room")?.let(::readRoom),
+                closed = optJSONObject("closed")?.run {
+                    Closed(getString("reason"), text("movie"), getInt("people"), getInt("messages"))
+                },
+            )
+        }
     }
 
-    private fun read(json: String): Snapshot = JSONObject(json).run {
-        Snapshot(
-            title = text("title"),
-            loaded = getBoolean("loaded"),
-            loading = getBoolean("loading"),
-            playing = getBoolean("playing"),
-            buffering = getBoolean("buffering"),
-            time = getDouble("time"),
-            duration = getDouble("duration"),
-            subtitles = getJSONArray("subtitles").map {
-                Track(it.getInt("id"), it.getString("label"), it.getBoolean("on"))
-            },
-            how = getString("how"),
-            notice = text("notice"),
-            entering = getBoolean("entering"),
-            needsFile = text("needs_file"),
-            room = optJSONObject("room")?.let(::readRoom),
-        )
+    fun readChat(json: String) {
+        chatFlow.value = JSONArray(json).map {
+            Said(
+                id = it.getLong("id"),
+                who = it.getString("who"),
+                name = it.getString("name"),
+                text = it.getString("text"),
+                at = it.getDouble("at"),
+            )
+        }
     }
 
     private fun readRoom(room: JSONObject) = Room(
+        id = room.getString("id"),
         code = room.text("code"),
         online = room.getBoolean("online"),
         host = room.getBoolean("host"),
         people = room.getJSONArray("people").map {
             Person(
+                id = it.getString("id"),
                 name = it.getString("name"),
                 me = it.getBoolean("me"),
                 host = it.getBoolean("host"),
+                here = it.getBoolean("here"),
                 ready = it.getBoolean("ready"),
-                trouble = it.text("trouble"),
+                state = it.getString("state"),
+                holdsUp = it.getBoolean("holds_up"),
+                detail = it.text("detail"),
             )
         },
         asksEveryone = room.getBoolean("asks_everyone"),
         waiting = room.getBoolean("waiting"),
+        canRemove = room.getBoolean("can_remove"),
+        deed = room.optJSONObject("deed")?.run {
+            Deed(getLong("number"), getString("line"), getBoolean("lasts"))
+        },
         driftMs = if (room.isNull("drift_ms")) null else room.getInt("drift_ms"),
     )
-
-    private fun JSONObject.text(name: String) = if (isNull(name)) null else getString(name)
-
-    private fun <T> JSONArray.map(read: (JSONObject) -> T) =
-        List(length()) { read(getJSONObject(it)) }
 }

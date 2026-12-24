@@ -1,0 +1,207 @@
+package app.backrow.compose
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+
+/** With the chat closed, a new message shows over the movie this long. */
+private const val MESSAGE_SHOWS_MS = 3400L
+
+/** What someone else did to the movie shows this long. */
+private const val DEED_SHOWS_MS = 4000L
+
+/** How wide the panel at the side is. */
+val SIDE_WIDTH = 330.dp
+
+enum class Side { People, Chat }
+
+/** What's asked before something that can't be taken back. */
+sealed interface Question {
+    data object Leave : Question
+    data object End : Question
+    data class Remove(val person: Person) : Question
+}
+
+/** What's open of the party, over the movie or before it. */
+@Stable
+class Panels {
+    var side by mutableStateOf<Side?>(null)
+    var hostTools by mutableStateOf(false)
+    var question by mutableStateOf<Question?>(null)
+
+    /** What's being written. It stays when the chat closes. */
+    var draft by mutableStateOf("")
+
+    /** A message that just came, while the chat is closed. */
+    var heard by mutableStateOf<Said?>(null)
+
+    /** What was just done to the movie. */
+    var news by mutableStateOf<Deed?>(null)
+    private var readTo by mutableLongStateOf(-1)
+    private var heardTo = -1L
+    private var toldOf: Long? = null
+
+    /** Leaves, or asks first when friends are here. */
+    fun leave() {
+        if (Party.state.value.room?.hasCompany == true) question = Question.Leave else Party.leave()
+    }
+
+    /** Whether someone wrote something that hasn't been on screen. */
+    fun hasUnread(room: Room, chat: List<Said>) =
+        side != Side.Chat && chat.any { it.id > readTo && it.who != room.me?.id }
+
+    /** Shows what comes in for a moment. */
+    @Composable
+    fun Follow(room: Room, chat: List<Said>) {
+        val newest = chat.lastOrNull()
+        val reads = side == Side.Chat
+        LaunchedEffect(newest?.id, reads, room.online) {
+            heard = null
+            if (!room.online) return@LaunchedEffect
+            val last = newest?.id ?: 0
+            // What was said before this person came isn't news.
+            val isNews = heardTo in 0..<last
+            heardTo = last
+            if (reads || readTo < 0) readTo = last
+            if (isNews && !reads && newest?.who != room.me?.id) {
+                heard = newest
+                delay(MESSAGE_SHOWS_MS)
+                heard = null
+            }
+        }
+        LaunchedEffect(room.deed?.number) {
+            val before = toldOf
+            toldOf = room.deed?.number
+            news = room.deed.takeIf { before != null && room.hasCompany }
+            delay(DEED_SHOWS_MS)
+            news = null
+        }
+    }
+}
+
+/** The panels of the room that's open, new ones for each. */
+@Composable
+fun rememberPanels(room: Room?): Panels = remember(room?.id) { Panels() }
+
+/** The questions, tools and goodbyes, over everything else. */
+@Composable
+fun PartyLayer(party: PartyState, panels: Panels, pickFile: () -> Unit) {
+    val room = party.room
+    BackHandler(panels.side != null) { panels.side = null }
+    if (room != null && panels.hostTools) HostTools(panels, pickFile)
+    panels.question?.let { QuestionCard(it, room) { panels.question = null } }
+    party.closed?.let { Goodbye(it) }
+}
+
+/** The party's own buttons over the movie. */
+@Composable
+fun PartyButtons(room: Room, chat: List<Said>, panels: Panels) {
+    if (!room.hasCompany) CodeButton(room.code)
+    Faces(room) { panels.side = Side.People }
+    if (room.host) {
+        RoundButton(Icon.SETTINGS, "Host tools", 48.dp, 24.dp) { panels.hostTools = true }
+    }
+    Box {
+        val unread = panels.hasUnread(room, chat)
+        RoundButton(Icon.CHAT, if (unread) "Chat, new messages" else "Chat", 48.dp, 24.dp) {
+            panels.side = Side.Chat
+        }
+        if (unread) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(Ink.accent),
+            )
+        }
+    }
+}
+
+/** What was done to the movie, in poster letters. */
+@Composable
+fun News(deed: Deed, modifier: Modifier = Modifier) = Loud(deed.line, 26, modifier)
+
+/** The people or the chat, at the side of the movie. The rest of the screen is still the movie's. */
+@Composable
+fun SidePanel(room: Room, chat: List<Said>, panels: Panels, time: Double) {
+    val side = panels.side ?: return
+    val typing = isTyping()
+    Column(
+        Modifier
+            .safeDrawingPadding()
+            .padding(end = 12.dp, top = 10.dp, bottom = 10.dp)
+            .width(SIDE_WIDTH)
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Ink.page.copy(alpha = 0.93f))
+            // The movie under it isn't there to press.
+            .clickable(remember { MutableInteractionSource() }, indication = null) {}
+            .padding(14.dp, 8.dp),
+    ) {
+        // The keyboard leaves room for little more than the last messages.
+        if (!typing) SideHead(room, side, panels)
+        when (side) {
+            Side.People -> PeopleList(room, panels, Modifier.weight(1f))
+            Side.Chat -> Chat(chat, panels, time, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun SideHead(room: Room, side: Side, panels: Panels) = Row(
+    Modifier
+        .fillMaxWidth()
+        .padding(bottom = 6.dp),
+    Arrangement.spacedBy(6.dp),
+    Alignment.CenterVertically,
+) {
+    @Composable
+    fun Tab(label: String, to: Side) = Box(
+        Modifier
+            .height(44.dp)
+            .clip(Corner)
+            .background(if (side == to) Ink.raised else Color.Transparent)
+            .clickable(role = Role.Tab) { panels.side = to }
+            .semantics { selected = side == to }
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) { Words(label, 15, if (side == to) Ink.text else Ink.muted, 700) }
+    Tab("Chat", Side.Chat)
+    Tab("${room.here} here", Side.People)
+    Spacer(Modifier.weight(1f))
+    RoundButton(Icon.CLOSE, "Close", 44.dp, 20.dp) { panels.side = null }
+}
