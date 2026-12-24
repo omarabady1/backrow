@@ -1,8 +1,38 @@
 # BackRow
 
-Private watch parties for a few friends. BackRow is a Windows app: each person's copy streams
-the movie (a torrent the host has the rights to, or a direct video link) and plays it in sync with
-everyone else. The server only carries rooms, sync and chat; no video goes through it.
+Private watch parties for a few friends. Everyone watches the same movie at the same moment, each on
+their own PC.
+
+**[Download BackRow for Windows](https://github.com/omarabady1/backrow/releases/latest/download/BackRow-Setup.exe)**
+· [Website](https://backrow.abadyapps.workers.dev) · [All versions](https://github.com/omarabady1/backrow/releases)
+
+It runs on Windows 10 and 11, is free, and updates itself. If Windows says it protected your PC,
+choose More info, then Run anyway: the installer isn't signed yet.
+
+## What it does
+
+- **Stays in sync.** Anyone can pause or skip, for everyone, and the movie goes on once everyone has
+  pressed play. When someone's copy is loading or their connection drops, it waits for them.
+- **Invites with a code.** Send friends the 8-digit code or the link. Nobody needs an account.
+- **Chat over the movie.** Every message has the movie's time on it.
+- **Subtitles.** Uses the ones in the file, finds Arabic and English ones on OpenSubtitles, or opens
+  your own. What the host picks goes for everyone, and the size and position are up to each person.
+- **Movies, shows and anime to browse.** The lists come from addons, and you choose which ones to use.
+- **Plays what you have.** A torrent, a direct video link, or a file on your PC (each friend opens
+  their own copy of it). BackRow comes with no movies, and the host confirms having the rights to
+  what they share.
+
+## Start a party
+
+1. Install BackRow and pick a movie, or open one of your own.
+2. Send your friends the code at the top of the window.
+3. They install BackRow, press Join a party and type the code.
+
+## How it works
+
+Each person's copy of BackRow gets the movie by itself and plays it with [mpv](https://mpv.io). The
+server only carries rooms, sync and chat; no video goes through it. The rest of this page is for
+people who want to read, build or run the code.
 
 ## Layout
 
@@ -79,8 +109,8 @@ Every release is approved by hand.
 ## Privacy
 
 BackRow has no accounts or analytics. It talks to the BackRow room server, other BitTorrent peers
-for the movie being played, OpenSubtitles when you search for subtitles, and GitHub to check for
-updates. Details in [PRIVACY.md](PRIVACY.md).
+for the movie being played, the addons you browse with, OpenSubtitles when you search for subtitles,
+and GitHub to check for updates. Details in [PRIVACY.md](PRIVACY.md).
 
 ## License
 

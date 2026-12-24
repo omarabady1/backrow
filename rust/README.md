@@ -1,10 +1,14 @@
-# BackRow in Rust
+# The BackRow app
 
-BackRow being rebuilt in Rust, with [Rune](https://github.com/anomalyco/rune) drawing the window and
-[mpv](https://mpv.io) playing the movie. `MOVE.md` lists what's here and what isn't yet. Until it's
-released, it runs beside the released BackRow app, in folders of its own.
+BackRow's Windows app, in Rust, with [Rune](https://github.com/anomalyco/rune) drawing the window and
+[mpv](https://mpv.io) playing the movie. It replaced the Electron app in 0.3.0; `MOVE.md` lists what
+that one did and what isn't here yet. To use BackRow, get the installer from
+[the releases](https://github.com/omarabady1/backrow/releases).
 
-## Try it
+## Try a build
+
+A copy that wasn't installed, such as one GitHub built from a commit, runs beside the installed
+BackRow, in folders of its own.
 
 Open `backrow-player.exe`, with `libmpv-2.dll` in the same folder. Windows warns about it because
 it isn't signed: More info, then Run anyway.
@@ -22,15 +26,14 @@ party on one PC.
   beside it change the source, and carry on from the same spot. Both are for the host.
 - **With friends:** every movie gets a room of its own, with an 8-digit invite code at the top; a click
   copies it. The seats beside it open the row of who's here, which also has the link, for friends on
-  BackRow 0.2.0 or a room server that doesn't know codes yet. Join a party takes either, and lists the parties you were in: rejoin one, start a closed one again, or read its
-  chat. The room is a normal one, so friends can be in this app or in BackRow 0.2.0. Host tools ends
-  the party; the cross by a name removes them.
+  BackRow 0.2.0. Join a party takes either, and lists the parties you were in: rejoin one, start a
+  closed one again, or read its chat. The room is a normal one, so friends can be in this app or in
+  BackRow 0.2.0. Host tools ends the party; the cross by a name removes them.
 - **Together:** nobody watches without the others. Anyone can pause, and the movie goes on once
   everyone has pressed play; the paused screen shows who has. BackRow 0.2.0 says it in words, and
   its play button counts too. When someone's copy is loading, or their connection drops, the movie
   waits for them. After 30 seconds without them it stays paused until they're back, or the host
-  removes them. While the host is the one who's gone, anyone can remove people. This needs the room
-  server from this branch; with an older one, anyone's play starts the movie for everyone.
+  removes them. While the host is the one who's gone, anyone can remove people.
 - **Subtitles:** the button in the player, with what's in the file and what OpenSubtitles has in
   Arabic and English, closest to your file first. Files beside the movie are found too, and you can
   add one. What's picked is shared with the room, and the host's pick and timing go for everyone.
@@ -40,9 +43,9 @@ party on one PC.
   everyone in the room, who download a torrent by themselves. Pressing how much is here opens the
   download: pause it, limit its speed, or use a copy that's on your PC already instead.
 - A torrent only runs while its movie is open. Leaving the movie or closing the app stops it, and
-  the next time carries on from what's there. Each movie has its own folder in `Videos\BackRow player
-  test`, and is deleted 7 days after its party unless you keep it. The button in the top corner has
-  the downloads and the settings.
+  the next time carries on from what's there. Each movie has its own folder in `Videos\BackRow`
+  (`Videos\BackRow player test` for a copy that wasn't installed), and is deleted 7 days after its
+  party unless you keep it. The button in the top corner has the downloads and the settings.
 - A movie file isn't sent to anyone: when the host opens one, friends open their own copy.
 
 Keys: Space or K play and pause, ← → (J L) jump 10 seconds, for everyone. Just for you: ↑ ↓

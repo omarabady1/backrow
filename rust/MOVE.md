@@ -23,12 +23,11 @@ the old one did, kept so nothing gets lost: `[x]` is here, `[ ]` isn't.
 ## 2. Parties, downloads and settings
 
 - [x] Join by invite link, start a room, invite friends while watching
-- [x] New here: an 8-digit invite code instead of the link (needs the room server from this branch;
-      with an older one, or for friends on 0.2.0, there's the link)
+- [x] New here: an 8-digit invite code beside the link (friends on 0.2.0 need the link)
 - [x] Who's in the room, with their faces and how they're doing, and a button for it at the top
 - [x] In step: play, pause, seek, waiting for someone who's loading
 - [x] New here: a pause ends once everyone has pressed play, and the movie waits for someone whose
-      connection drops (needs the room server from this branch). Carrying on without someone is gone
+      connection drops. Carrying on without someone is gone
 - [x] Chat with the movie's time, jump to a message's time, a pop-up while the chat is closed
 - [x] Every movie gets a room of its own, so inviting friends is one press; with no internet for the
       room, it plays without one
@@ -67,9 +66,6 @@ the old one did, kept so nothing gets lost: `[x]` is here, `[ ]` isn't.
 - [x] Finding the room server by `server.json`
 - [x] The installer, which the released app's updater takes as its next version
 - [x] Updates
-- [ ] The release itself: the installer GitHub built, `latest.yml` and the blockmap, in the public
-      repository
-- [ ] The new website goes live with the release (Omar's choice). A server deploy before then has to
-      leave it out: from b2f481d, or a commit built on it without `website-split-screen`
+- [x] The release itself, 0.3.0, with the new website
 
 Left out on purpose: the film stills of the old first screen, which is gone. The website has none either.
