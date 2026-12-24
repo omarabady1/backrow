@@ -1,25 +1,32 @@
 #!/usr/bin/env python3
-"""Goes through the app on an emulator, as a person would, with a friend in the party.
+"""Goes through the app on an emulator, as a person would: finding something to watch, playing it from
+a torrent with a friend in the party, and the episodes of a show.
 
-check.py APK FRIEND PICTURES      (a room server has to be on port 8787)
+check.py APK TOOLS PICTURES
+
+A room server has to be on port 8787. TOOLS has the examples `friend` and `seed`.
 
 Pictures go to the folder and, small, into the log, where they can be read without downloading.
 """
 import base64
 import io
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from PIL import Image
 
-apk, friend, pictures = sys.argv[1:]
+apk, tools, pictures = sys.argv[1:]
 package = "app.backrow.test"
 activity = f"{package}/app.backrow.compose.MovieActivity"
-sample = str(Path(__file__).parent.parent / "sample/sample.mkv")
+scripts = Path(__file__).parent
+sample = str(scripts.parent / "sample/sample.mkv")
+ports = {"room server": 8787, "addon": 8791, "seeder": 8793}
 pictures = Path(pictures)
 pictures.mkdir(parents=True, exist_ok=True)
 problems = []
@@ -74,16 +81,43 @@ def tap_middle(times=1):
     shell("; sleep 1; ".join([touch] * times))
 
 
-def tap(label):
-    for _ in range(8):
+def find(label, tries=8):
+    """Where it is. What's in front comes last."""
+    found = []
+    for _ in range(tries):
         found = nodes()
-        for words, (x, y) in found:
-            if words.lower() == label.lower():
-                shell(f"input tap {x} {y}")
-                return True
+        for words, at in reversed(found):
+            if re.fullmatch(label, words, re.IGNORECASE):
+                return at
         time.sleep(1)
-    problems.append(f"no '{label}' on screen, only {[words for words, _ in found][:30]}")
-    return False
+    picture(f"stuck-{len(problems)}")
+    problems.append(f"no '{label}' on screen, only {[words for words, _ in found][:40]}")
+    return None
+
+
+def tap(label, tries=8):
+    at = find(label, tries)
+    if at:
+        shell(f"input tap {at[0]} {at[1]}")
+        time.sleep(1)
+    return at
+
+
+def need(label, tries=8):
+    """The same, for what nothing goes on without."""
+    if not tap(label, tries):
+        finish()
+
+
+def write(field, words):
+    need(field)
+    shell("input text '" + words.replace(" ", "%s") + "'")
+    time.sleep(1)
+
+
+def expect(what, holds):
+    if not holds:
+        problems.append(what)
 
 
 def size():
@@ -99,8 +133,25 @@ def has_movie(image):
     return reds > 20 and whites > 100
 
 
+seeded = Path(tempfile.mkdtemp())
+shutil.copy(sample, seeded)
+helpers = []
+
+
+def start(*command, **more):
+    helpers.append(subprocess.Popen(command, text=True, **more))
+    return helpers[-1]
+
+
+tracker = f"http://127.0.0.1:{ports['addon']}/announce"
+seeder = start(f"{tools}/seed", str(seeded / "sample.mkv"), str(ports["seeder"]), tracker,
+               stdout=subprocess.PIPE)
+info_hash = seeder.stdout.readline().strip()
+start(sys.executable, str(scripts / "stand_in.py"), sample, info_hash, str(ports["seeder"]),
+      stdout=(pictures / "addon.txt").open("w"), stderr=subprocess.STDOUT)
 adb("install", "-r", "-g", apk)
-adb("reverse", "tcp:8787", "tcp:8787")
+for port in ports.values():
+    adb("reverse", f"tcp:{port}", f"tcp:{port}")
 shell("settings put secure immersive_mode_confirmations confirmed")
 # The slow emulator's own apps stop answering now and then, and a box about it covers ours.
 shell("settings put global hide_error_dialogs 1")
@@ -113,6 +164,8 @@ logging = subprocess.Popen(["adb", "logcat", "-v", "brief"], stdout=log_file.ope
 def finish():
     """Prints what the app said and what went wrong, and ends."""
     logging.terminate()
+    for helper in helpers:
+        helper.kill()
     log = log_file.read_text(errors="replace").splitlines()
     ours = {pid for line in log for pid in re.findall(rf"Start proc (\d+):{package}", line)}
     wanted = [
@@ -128,64 +181,132 @@ def finish():
     sys.exit(bool(problems))
 
 
-print(shell(f"am start -W -n {activity} --es server http://127.0.0.1:8787"))
-time.sleep(6)
-picture("1-start")
+print(shell(f"am start -W -n {activity} --es server http://127.0.0.1:{ports['room server']}"))
+time.sleep(12)
+picture("01-home")
 if not shell(f"pidof {package}").strip():
     problems.append("the app closed by itself at the start")
     finish()
 
-if tap("Play the sample movie"):
-    time.sleep(12)
-    if not has_movie(picture("2-alone")):
-        problems.append("the movie doesn't show when it plays alone")
+# An addon of their own, and its lists.
+need("Addons")
+write("The addon's link", f"http://127.0.0.1:{ports['addon']}/manifest.json")
+picture("02-addons")
+shell("input keyevent ENTER")
+expect("the addon wasn't added", find("Use Stand-in"))
+picture("03-added")
+shell("input keyevent BACK")
+time.sleep(2)
+need("Shows")
+time.sleep(6)
+picture("04-shows")
+need("Home")
+expect("the addon's list isn't on Home", find("Check movies"))
+
+# A movie, from a torrent, with a friend.
+need("Search")
+write("Search movies and shows", "night train")
+time.sleep(4)
+picture("05-search")
+need("Night Train")
+time.sleep(3)
+picture("06-title")
+need("Play")
+need("A torrent")
+need("I have the rights to share and watch this")
+picture("07-sources")
+need("Play")
+time.sleep(14)
+expect("the movie doesn't show when it plays alone", has_movie(picture("08-alone")))
+print("MEMORY", re.findall(r"TOTAL PSS:\s+(\d+)", shell(f"dumpsys meminfo {package}")))
+print("PROCESSOR\n", shell("top -b -n 1 -m 6 | tail -8"))
+
+
+def code_for_friends():
     tap_middle()
     time.sleep(1)
-    picture("3-controls")
-    print("MEMORY", re.findall(r"TOTAL PSS:\s+(\d+)", shell(f"dumpsys meminfo {package}")))
-    print("PROCESSOR\n", shell("top -b -n 1 -m 6 | tail -8"))
-    shell("input keyevent BACK")
-    time.sleep(2)
+    picture("09-controls")
+    for words, _ in nodes():
+        if found := re.search(r"\b(\d{4}) (\d{4})\b", words):
+            return "".join(found.groups())
 
-if tap("Start a party"):
+
+# The controls come with the first touch, or go when they were still there.
+code = code_for_friends() or code_for_friends()
+if not code:
+    problems.append("no code for friends")
+else:
+    with_friend = start(f"{tools}/friend", f"http://127.0.0.1:{ports['room server']}", code, sample, "50",
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    time.sleep(20)
+    expect("the movie doesn't show in a party", has_movie(picture("10-with-friend")))
+    # The first touch brings the controls, and the second pauses for both.
+    tap_middle(2)
+    time.sleep(1.5)
+    picture("11-paused")
+    # The friend presses play after 4 seconds; then it's this phone's turn.
     time.sleep(5)
-    picture("4-party")
-    codes = [words.replace(" ", "") for words, _ in nodes()]
-    codes = [words for words in codes if re.fullmatch(r"\d{8}", words)]
-    if not codes:
-        problems.append("no code for friends")
-    elif tap("Play the sample movie"):
-        with_friend = subprocess.Popen(
-            [friend, "http://127.0.0.1:8787", codes[0], sample, "55"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        time.sleep(14)
-        if not has_movie(picture("5-with-friend")):
-            problems.append("the movie doesn't show in a party")
-        tap_middle()
-        time.sleep(1.5)
-        picture("6-in-step")
-        time.sleep(6)
-        # The first touch brings the controls, and the second pauses for both.
-        tap_middle(2)
-        time.sleep(1.5)
-        picture("7-paused")
-        # The friend presses play after 4 seconds; then it's this phone's turn.
-        time.sleep(5)
-        tap_middle()
-        time.sleep(7)
-        picture("8-again")
-        said = with_friend.communicate(timeout=90)[0]
-        print("FRIEND\n" + said)
-        lines = said.splitlines()
-        if not any("here=2 playing=true" in line and "drift=Some" in line for line in lines):
-            problems.append("the friend never watched along")
-        paused = [i for i, line in enumerate(lines) if re.search(r"here=2 playing=false at=[1-9]", line)]
-        if not paused:
-            problems.append("a pause on the phone didn't reach the friend")
-        elif not any("playing=true" in line for line in lines[paused[0]:]):
-            problems.append("the movie didn't go on after both pressed play")
+    tap_middle()
+    time.sleep(7)
+    picture("12-again")
+    said = with_friend.communicate(timeout=90)[0]
+    print("FRIEND\n" + said)
+    lines = said.splitlines()
+    along = [line for line in lines if "here=2 playing=true" in line and "drift=Some" in line]
+    expect("the friend never watched along", along)
+    expect("the friend didn't get the torrent", any(re.search(r"from \d|Downloaded", line) for line in lines))
+    paused = [i for i, line in enumerate(lines) if re.search(r"here=2 playing=false at=[1-9]", line)]
+    expect("a pause on the phone didn't reach the friend", paused)
+    if paused:
+        on = any("playing=true" in line for line in lines[paused[0]:])
+        expect("the movie didn't go on after both pressed play", on)
+shell("input keyevent BACK")
+time.sleep(3)
+picture("13-left")
+tap("Keep it")
+shell("input keyevent BACK")
+time.sleep(1)
+
+# A show: the first episode, and the next one from the player.
+need("Home")
+need("Shows")
+for _ in range(6):
+    if any(words == "Check Show" for words, _ in nodes()):
+        break
+    shell("input swipe 500 1500 500 700 400")
+    time.sleep(1)
+need("Check Show")
+time.sleep(3)
+shell("input swipe 500 1700 500 900 400")
+time.sleep(1)
+picture("14-episodes")
+need(r"2\. Second")
+need("A link")
+need("I have the rights to share and watch this show")
+need("Play")
+time.sleep(10)
+expect("the episode doesn't show", has_movie(picture("15-episode")))
+tap_middle()
+time.sleep(1)
+if find("Episodes", 2) is None:
+    problems.pop()
+    tap_middle()
+need("Episodes")
+time.sleep(2)
+picture("16-episode-panel")
+need(r"3\. Third")
+time.sleep(3)
+picture("17-another")
+shell("input keyevent BACK")
+shell("input keyevent BACK")
+time.sleep(2)
+shell("input keyevent BACK")
+time.sleep(3)
+shell("input keyevent BACK")
+time.sleep(1)
+need("Settings")
+time.sleep(1)
+picture("18-settings")
+expect("the download isn't in the list", any("sample.mkv" in words for words, _ in nodes()))
 
 finish()
