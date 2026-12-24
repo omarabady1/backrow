@@ -431,7 +431,10 @@ fn known(browse: &Browse, kind: &str, id: &str) -> Option<parse::Card> {
 /// Asks once more for what couldn't be reached, on every page that's open.
 fn ask_again(app: &mut Glue) {
     let browse = &mut app.browse;
-    let missed = browse.lists.as_ref().is_some_and(|lists| !lists.failed.is_empty());
+    let missed = browse
+        .lists
+        .as_ref()
+        .is_some_and(|lists| !lists.failed.is_empty());
     if missed {
         if browse.rows.is_empty() {
             // It says that it's loading then.
@@ -440,19 +443,35 @@ fn ask_again(app: &mut Glue) {
         browse.load_lists();
     }
     for row in browse.rows.clone() {
-        if browse.shelves.get(&row_key(&row)).is_some_and(|shelf| shelf.failed) {
+        if browse
+            .shelves
+            .get(&row_key(&row))
+            .is_some_and(|shelf| shelf.failed)
+        {
             browse.more(&row);
         }
     }
-    if browse.found.1.as_ref().is_some_and(|found| !found.failed.is_empty()) {
+    if browse
+        .found
+        .1
+        .as_ref()
+        .is_some_and(|found| !found.failed.is_empty())
+    {
         browse.found = Default::default();
         browse.typed();
     }
-    let title = browse.open.as_ref().filter(|open| matches!(open.details, Some(Err(_))));
+    let title = browse
+        .open
+        .as_ref()
+        .filter(|open| matches!(open.details, Some(Err(_))));
     if let Some((card, from)) = title.map(|open| (open.card.clone(), open.from.clone())) {
         browse.open_title(card, from);
     }
-    if browse.panel.as_ref().is_some_and(|panel| matches!(panel.episodes, Some(Err(_)))) {
+    if browse
+        .panel
+        .as_ref()
+        .is_some_and(|panel| matches!(panel.episodes, Some(Err(_))))
+    {
         app.open_episodes();
     }
 }

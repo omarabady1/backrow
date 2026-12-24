@@ -135,11 +135,24 @@ fn start() -> Result<App, String> {
 fn show_on(app: &App, screen: &Screen) {
     // mpv takes the surface as a reference that's good on every thread.
     app.set("wid", &(screen.surface.as_raw() as i64).to_string());
-    if let Some((width, height)) = screen.size {
-        app.set("android-surface-size", &format!("{width}x{height}"));
+    if let Some(size) = screen.size {
+        fit(app, size);
     }
     app.set("force-window", "yes");
     app.set("vo", "gpu");
+}
+
+fn fit(app: &App, (width, height): (jint, jint)) {
+    app.set("android-surface-size", &format!("{width}x{height}"));
+    // mpv makes subtitles as large as goes with the window's height. In a tall window they'd be too
+    // large for the picture, so there they go with that.
+    let (by_window, size) = if height > width {
+        ("no", "66")
+    } else {
+        ("yes", "44")
+    };
+    app.set("sub-scale-with-window", by_window);
+    app.set("sub-font-size", size);
 }
 
 /// Tells FFmpeg where Java is: the video chip is only reached through it.
@@ -367,7 +380,7 @@ pub extern "system" fn Java_app_backrow_phone_Native_surfaceSize(
         return;
     };
     if !again {
-        app.set("android-surface-size", &format!("{width}x{height}"));
+        fit(app, (width, height));
     } else {
         // Moving the picture by less than a pixel is how mpv is made to draw it again.
         let nudged = NUDGED.fetch_xor(true, Ordering::Relaxed);
