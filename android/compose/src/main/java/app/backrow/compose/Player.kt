@@ -114,12 +114,13 @@ fun Player(s: Movie, room: Room?, panels: Panels, stage: Stage) {
             fadesAway(),
         ) { Words("Loading…", 17, Ink.text, 500) }
         if (room != null) PartyOver(room, panels, controls = showing)
-        AnimatedVisibility(tracksOpen, enter = rises(24.dp), exit = sinks(24.dp)) {
-            Box(Modifier.fillMaxSize()) {
-                SubtitleMenu({ stage.pick(Subtitles::add) }) { tracksOpen = false }
-            }
-        }
-        if (!tracksOpen) FlashLine()
+        AnimatedVisibility(
+            tracksOpen,
+            Modifier.align(Alignment.CenterEnd),
+            FromTheSide,
+            ToTheSide,
+        ) { SubtitleMenu({ stage.pick(Subtitles::add) }) { tracksOpen = false } }
+        FlashLine(shows = !tracksOpen)
     }
 }
 

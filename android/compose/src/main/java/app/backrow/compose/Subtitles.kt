@@ -1,6 +1,7 @@
 package app.backrow.compose
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,10 +11,13 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -30,11 +34,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -47,6 +51,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -152,7 +157,7 @@ object Subtitles {
 
 /** What the movie has, what's online, their timing and look, beside the movie. */
 @Composable
-fun BoxScope.SubtitleMenu(addFile: () -> Unit, close: () -> Unit) {
+fun SubtitleMenu(addFile: () -> Unit, close: () -> Unit) {
     val menu by Subtitles.now.collectAsState()
     var tab by remember { mutableStateOf(menu.first) }
     var settings by remember { mutableStateOf(false) }
@@ -160,7 +165,6 @@ fun BoxScope.SubtitleMenu(addFile: () -> Unit, close: () -> Unit) {
     BackHandler { if (settings) settings = false else close() }
     Column(
         Modifier
-            .align(Alignment.CenterEnd)
             .safeDrawingPadding()
             .padding(12.dp)
             .width(400.dp)
@@ -170,67 +174,139 @@ fun BoxScope.SubtitleMenu(addFile: () -> Unit, close: () -> Unit) {
             // A touch between two rows isn't one on the movie.
             .solid()
             .padding(12.dp),
-        Arrangement.spacedBy(8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Named(if (settings) "Timing and look" else "Subtitles", 22, Modifier.weight(1f))
-            if (menu.on && !settings) QuietButton("Turn off", Subtitles::turnOff)
-            QuietButton(if (settings) "Back to the list" else "Timing and look") {
-                settings = !settings
+        AnimatedContent(settings, transitionSpec = { turns(targetState) }, label = "page") { look ->
+            Column(Modifier.fillMaxSize()) {
+                if (look) {
+                    MenuHead("Timing and look", close, back = { settings = false })
+                    Problem(menu)
+                    Settings(menu)
+                } else {
+                    MenuHead("Subtitles", close) { small ->
+                        Comes(Unit.takeIf { menu.on }, enter = appears(), exit = fadesAway()) {
+                            QuietButton("Turn off", Subtitles::turnOff)
+                        }
+                        val look = { settings = true }
+                        if (small) {
+                            RoundButton(Icon.SETTINGS, "Timing and look", 44.dp, 20.dp, press = look)
+                        } else {
+                            QuietButton("Timing and look", look)
+                        }
+                    }
+                    Problem(menu)
+                    Lists(menu, tab, { tab = it }, addFile)
+                }
             }
         }
-        menu.problem?.let { Words(it, 13, Ink.warning) }
-        if (settings) {
-            Settings(menu)
-        } else {
-            Segments(menu.tabs.map { it.id to tabName(it) }, tab) { tab = it }
-            menu.tabs.find { it.id == tab }?.let { key(it.id) { Rows(it, addFile) } }
-        }
+    }
+}
+
+/** Narrower than this, at the usual size of letters, the head has no room for all its words. */
+private const val SMALL_HEAD = 330
+
+@Composable
+private fun MenuHead(
+    name: String,
+    close: () -> Unit,
+    back: (() -> Unit)? = null,
+    buttons: @Composable (small: Boolean) -> Unit = {},
+) = BoxWithConstraints(Modifier.padding(bottom = 8.dp)) {
+    val small = maxWidth < (SMALL_HEAD * LocalDensity.current.fontScale).dp
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        back?.let { RoundButton(Icon.LEFT, "Back to the list", 44.dp, 20.dp, press = it) }
+        Named(name, 22, Modifier.weight(1f).padding(start = if (back == null) 4.dp else 0.dp))
+        buttons(small)
+        RoundButton(Icon.CLOSE, "Close", 44.dp, 20.dp, press = close)
+    }
+}
+
+@Composable
+private fun Problem(menu: SubtitleLists) = Comes(menu.problem, enter = opens(), exit = closes()) {
+    Words(it, 13, Ink.warning, modifier = Modifier.padding(4.dp, 0.dp, 4.dp, 8.dp))
+}
+
+@Composable
+private fun Lists(menu: SubtitleLists, tab: String, pick: (String) -> Unit, addFile: () -> Unit) {
+    fun place(id: String) = menu.tabs.indexOfFirst { it.id == id }
+    Segments(menu.tabs.map { it.id to tabName(it) }, tab, pick = pick)
+    AnimatedContent(
+        tab,
+        Modifier
+            .padding(top = 8.dp)
+            .fillMaxSize()
+            .clipToBounds(),
+        transitionSpec = { turns(place(targetState) > place(initialState)) },
+        label = "tab",
+    ) { id ->
+        Box(Modifier.fillMaxSize()) { menu.tabs.find { it.id == id }?.let { Rows(it, addFile) } }
     }
 }
 
 private fun tabName(tab: SubtitleTab) =
     if (tab.count == null) tab.name else "${tab.name}  ${tab.count}"
 
+/** How long after they came rows still come up one after another, and how far apart. */
+private const val ROWS_COME_MS = 400L
+private const val NEXT_ROW_MS = 25L
+
 @Composable
 private fun Rows(tab: SubtitleTab, addFile: () -> Unit) {
-    val list = rememberLazyListState()
-    val chosen = tab.rows.indexOfFirst { it.on }
+    val chosen = tab.rows.find { it.on }
+    // Begins at the chosen one, with the one before it in sight.
+    val list = rememberLazyListState((tab.rows.indexOf(chosen) - 1).coerceAtLeast(0))
+    val none = tab.rows.isEmpty()
+    // Ones that are scrolled to later are there already.
+    var coming by remember { mutableStateOf(true) }
+    LaunchedEffect(none) {
+        if (none) return@LaunchedEffect
+        delay(ROWS_COME_MS)
+        coming = false
+    }
+    val there by animateFloatAsState(if (none) 0f else 1f, settles(COMES), label = "rows")
+    val fill = Ink.waiting.copy(alpha = there)
     LazyColumn(
         Modifier
-            .fillMaxWidth()
-            .rising(0.dp)
-            .clipToBounds()
-            .marks(list, chosen, Ink.waiting, Ink.pink, Orientation.Vertical) { it is Int },
+            .fillMaxSize()
+            .marks(list, chosen?.pick, fill, Ink.pink, Orientation.Vertical) { it in tab },
         list,
         verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) { listed(tab, addFile) }
+    ) {
+        itemsIndexed(tab.rows, { _, row -> row.pick }) { i, row ->
+            val after = (i - list.firstVisibleItemIndex).coerceAtLeast(0) * NEXT_ROW_MS
+            val comes = remember { coming }
+            ChoiceRow(row, if (comes) Modifier.rising(14.dp, after) else Modifier)
+        }
+        under(tab, addFile)
+    }
 }
 
-private fun LazyListScope.listed(tab: SubtitleTab, addFile: () -> Unit) {
-    itemsIndexed(tab.rows, { i, _ -> i }) { _, row -> ChoiceRow(row) }
+private operator fun SubtitleTab.contains(key: Any) = rows.any { it.pick == key }
+
+private fun LazyListScope.under(tab: SubtitleTab, addFile: () -> Unit) {
     tab.note?.let {
-        item {
+        // Another line is another item, so that it fades in.
+        item(it) {
             Words(
                 it,
                 13,
                 if (tab.failed) Ink.warning else Ink.muted,
-                modifier = Modifier.padding(4.dp, 6.dp),
+                modifier = softly().padding(4.dp, 6.dp),
             )
         }
     }
     if (tab.id != "sound") {
-        item { QuietButton("Add a file from this phone", addFile) }
+        item("add") { Box(softly()) { QuietButton("Add a file from this phone", addFile) } }
     }
 }
 
 @Composable
-private fun ChoiceRow(row: SubtitleRow) = Row(
+private fun ChoiceRow(row: SubtitleRow, modifier: Modifier) = Row(
     Modifier
         .fillMaxWidth()
         .heightIn(min = 48.dp)
         .clip(Corner)
         .selectable(row.on, role = Role.RadioButton) { Subtitles.pick(row) }
+        .then(modifier)
         .padding(14.dp, 8.dp),
     Arrangement.spacedBy(10.dp),
     Alignment.CenterVertically,
@@ -242,9 +318,11 @@ private fun ChoiceRow(row: SubtitleRow) = Row(
         Words(row.name, 14, strong, if (row.on) 700 else 500)
         if (row.about.isNotEmpty()) Words(row.about, 12, soft)
     }
-    when {
-        row.loading -> Words("Loading…", 12, soft)
-        else -> Ticked(row.on) { Drawing(Icon.CHECK, 18.dp, Ink.page) }
+    Box(contentAlignment = Alignment.CenterEnd) {
+        Comes(Unit.takeIf { row.loading }, enter = appears(), exit = fadesAway()) {
+            Words("Loading…", 12, soft)
+        }
+        Ticked(row.on && !row.loading) { Drawing(Icon.CHECK, 18.dp, Ink.page) }
     }
 }
 
@@ -258,7 +336,7 @@ private fun Settings(menu: SubtitleLists) = Column(
             StepButton(Icon.MINUS, "Show subtitles earlier") { Subtitles.shift(-1) }
             Box(
                 Modifier
-                    .width(112.dp)
+                    .width((112 * LocalDensity.current.fontScale).dp)
                     .height(48.dp)
                     .clip(Corner)
                     .clickable(
@@ -279,7 +357,7 @@ private fun Settings(menu: SubtitleLists) = Column(
             Modifier.semantics { contentDescription = "Match the movie" },
         )
     }
-    menu.timed?.let { Words(it, 13) }
+    Comes(menu.timed, enter = opens(), exit = closes()) { Words(it, 13) }
     val look = menu.look
     LookSetting("Size", look.size, "small" to "Small", "medium" to "Medium", "large" to "Large") {
         Subtitles.look(look.copy(size = it))
@@ -302,14 +380,16 @@ private fun LookSetting(
     now: String,
     vararg all: Pair<String, String>,
     pick: (String) -> Unit,
-) = Setting(name) { Segments(all.toList(), now, Modifier.width(250.dp), pick) }
+) = Setting(name) { Segments(all.toList(), now, Modifier.width(228.dp), pick) }
 
 @Composable
-private fun Setting(name: String, choice: @Composable () -> Unit) = Row(
+private fun Setting(name: String, choice: @Composable () -> Unit) = FlowRow(
     Modifier.fillMaxWidth().heightIn(min = 48.dp),
-    verticalAlignment = Alignment.CenterVertically,
+    // Below its name where there isn't room beside it.
+    Arrangement.SpaceBetween,
+    itemVerticalAlignment = Alignment.CenterVertically,
 ) {
-    Words(name, 14, weight = 500, modifier = Modifier.weight(1f))
+    Words(name, 14, weight = 500)
     choice()
 }
 
@@ -323,7 +403,7 @@ private fun Segments(
 ) {
     val at = all.indexOfFirst { it.first == now }.coerceAtLeast(0)
     val mark by animateFloatAsState(at.toFloat(), settles(COMES), label = "mark")
-    Row(
+    BoxWithConstraints(
         modifier
             .height(40.dp)
             .clip(Corner)
@@ -335,11 +415,20 @@ private fun Segments(
                 val round = CornerRadius(6.dp.toPx())
                 drawRoundRect(Ink.accent, Offset(mark * wide, 0f), Size(wide, size.height), round)
             },
-    ) { Parts(all, now, pick) }
+    ) {
+        val room = maxWidth / all.size - 6.dp
+        val size = fitting(all.map { it.second }, 13, room, LocalLetters.current.plain, 500)
+        Row { Parts(all, now, size, pick) }
+    }
 }
 
 @Composable
-private fun RowScope.Parts(all: List<Pair<String, String>>, now: String, pick: (String) -> Unit) {
+private fun RowScope.Parts(
+    all: List<Pair<String, String>>,
+    now: String,
+    size: Int,
+    pick: (String) -> Unit,
+) {
     for ((id, name) in all) {
         val on = id == now
         Box(
@@ -349,7 +438,7 @@ private fun RowScope.Parts(all: List<Pair<String, String>>, now: String, pick: (
                 .clip(RoundedCornerShape(6.dp))
                 .selectable(on, role = Role.RadioButton) { pick(id) },
             contentAlignment = Alignment.Center,
-        ) { Words(name, 13, changing(if (on) Ink.text else Ink.muted), 500, oneLine = true) }
+        ) { Words(name, size, changing(if (on) Ink.text else Ink.muted), 500, oneLine = true) }
     }
 }
 
@@ -369,9 +458,13 @@ private fun StepButton(path: String, label: String, step: () -> Unit) {
     val touches = remember { MutableInteractionSource() }
     val held by touches.collectIsPressedAsState()
     val go by rememberUpdatedState(step)
+    // Letting go after that isn't one step more.
+    var went by remember { mutableStateOf(false) }
     LaunchedEffect(held) {
         if (!held) return@LaunchedEffect
+        went = false
         delay(450)
+        went = true
         while (true) {
             go()
             delay(70)
@@ -381,7 +474,7 @@ private fun StepButton(path: String, label: String, step: () -> Unit) {
         Modifier
             .size(48.dp)
             .clip(Corner)
-            .clickable(touches, null, role = Role.Button, onClick = step)
+            .clickable(touches, ripple(), role = Role.Button) { if (went) went = false else step() }
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) { Drawing(path, 20.dp, Ink.text) }
@@ -389,30 +482,34 @@ private fun StepButton(path: String, label: String, step: () -> Unit) {
 
 /** Something that shows for a moment, such as the host's pick. */
 @Composable
-fun BoxScope.FlashLine() {
+fun BoxScope.FlashLine(shows: Boolean) {
     val latest by Subtitles.flash.collectAsState()
     // One from before this screen opened is old news.
-    val old = remember { latest?.number }
-    val flash = latest ?: return
-    var over by remember(flash.number) { mutableStateOf(flash.number == old) }
-    LaunchedEffect(flash.number) {
+    var over by remember { mutableStateOf(latest?.number) }
+    LaunchedEffect(latest?.number) {
         delay(FLASH_SHOWS_MS)
-        over = true
+        over = latest?.number
     }
-    if (over) return
-    Words(
-        flash.text,
-        14,
-        Ink.text,
-        500,
+    Comes(
+        latest?.takeIf { shows && it.number != over },
         Modifier
             .align(Alignment.TopCenter)
             .safeDrawingPadding()
-            .padding(top = 76.dp)
-            .widthIn(max = 560.dp)
-            .clip(Corner)
-            .background(Ink.page.copy(alpha = 0.88f))
-            .padding(16.dp, 8.dp),
-        oneLine = true,
-    )
+            .padding(top = 76.dp),
+        rises((-16).dp),
+        sinks((-16).dp),
+    ) {
+        Words(
+            it.text,
+            14,
+            Ink.text,
+            500,
+            Modifier
+                .widthIn(max = 560.dp)
+                .clip(Corner)
+                .background(Ink.page.copy(alpha = 0.88f))
+                .padding(16.dp, 8.dp),
+            oneLine = true,
+        )
+    }
 }
