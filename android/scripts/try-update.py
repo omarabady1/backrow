@@ -97,7 +97,8 @@ def nodes():
 
 def finish(problem=None):
     log = adb("logcat", "-d", "-v", "brief").decode(errors="replace").splitlines()
-    ours = [line for line in log if re.search(r"BackRow|PackageInstaller|AndroidRuntime|InstallStag", line)]
+    ours = [line for line in log if re.search(r"BackRow|PackageInstaller|AndroidRuntime|InstallStag", line)
+            and not re.match("[DI]/AndroidRuntime", line)]
     print("LOG\n" + "\n".join(line[:300] for line in ours[-120:]))
     print("PROBLEM", problem)
     sys.exit(problem is not None)
@@ -167,17 +168,17 @@ tap("Settings")
 wait_for("Allow from this source")
 picture("3-allow")
 tap("Allow from this source")
-time.sleep(2)
-shell("input keyevent BACK")
-time.sleep(3)
-picture("4-back")
-# Up to Android 11 the app may be closed for getting the permission.
-if not has_version("98.0.0", 5):
+# Android 12 and later goes on by itself then. Android 11 closes the app, so it's opened again.
+time.sleep(5)
+picture("4-allowed")
+if android < 31:
+    shell("input keyevent BACK")
+    time.sleep(3)
     if not any(re.fullmatch("update|install", words, re.IGNORECASE) for words, _ in nodes()):
         open_app()
         ready("98.0.0")
         tap("Update now")
-    tap("update|install")
+tap("update|install")
 if not has_version("98.0.0"):
     picture("stuck")
     finish("the first update wasn't installed")
