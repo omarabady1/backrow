@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -82,6 +84,9 @@ data class Deed(
     val lasts: Boolean,
 )
 
+/** Who the movie waits for, and why. [remove] is someone who may not come back. */
+data class Waits(val title: String, val why: String, val remove: String?)
+
 /** How a party ended for this person. */
 data class Closed(val reason: String, val movie: String?, val people: Int, val messages: Int)
 
@@ -98,7 +103,8 @@ data class Room(
     val people: List<Person>,
     /** Stopped, and goes on once everyone has pressed play. */
     val asksEveryone: Boolean,
-    val waiting: Boolean,
+    /** The movie waits, and goes on by itself. */
+    val waits: Waits?,
     val canRemove: Boolean,
     val deed: Deed?,
     val driftMs: Int?,
@@ -177,7 +183,9 @@ object Party {
             )
         },
         asksEveryone = room.getBoolean("asks_everyone"),
-        waiting = room.getBoolean("waiting"),
+        waits = room.optJSONObject("waits")?.run {
+            Waits(getString("title"), getString("why"), text("remove"))
+        },
         canRemove = room.getBoolean("can_remove"),
         deed = room.optJSONObject("deed")?.run {
             Deed(getLong("number"), getString("line"), getBoolean("lasts"))
@@ -186,34 +194,58 @@ object Party {
     )
 }
 
-/** Wide enough for the ticket's stub to be beside its main part. */
-private val SideBySide = 720.dp
+/** Wide enough for the ticket's stub to be beside its main part, on a phone that's held so. */
+private const val SideBySide = 520
 
 /** With letters this much larger than usual, the button goes under the code. */
 private const val LARGE_LETTERS = 1.2f
 
-/** Joining friends: a ticket over the page, which their code and your name go on. */
+/** The narrowest place the ticket is made for, and the same with its stub beside it. */
+private val TallTicket = 360.dp
+private val WideTicket = 740.dp
+
+/**
+ * Joining friends: a ticket over the page, which their code and your name go on. Once this person
+ * [isIn], it's torn, over whatever is there by then.
+ */
 @Composable
-fun JoinOver(close: () -> Unit) {
+fun JoinOver(isIn: Boolean, close: () -> Unit) {
     val opening = rememberOpening()
+    LaunchedEffect(isIn) {
+        if (!isIn) return@LaunchedEffect
+        opening.tear()
+        close()
+    }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val leave: () -> Unit = {
         focus.clearFocus()
+        // What was wrong with a code isn't about the page.
+        if (Movies.now.value.notice != null) Movies.forgetNotice()
         scope.launch {
             opening.leave()
             close()
         }
     }
-    BackHandler(onBack = leave)
+    LaunchedEffect(Unit) { if (Movies.now.value.notice != null) Movies.forgetNotice() }
+    BackHandler(!isIn, leave)
+    val phone = LocalConfiguration.current
+    val isSideways = phone.screenWidthDp > phone.screenHeightDp
+    // The movie turns the phone, and the torn ticket doesn't change its shape for that.
+    val beside = remember(isIn, phone.takeIf { !isIn }) {
+        isSideways && phone.screenWidthDp >= SideBySide
+    }
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .drawBehind { drawRect(Ink.night, alpha = 0.8f * opening.dimmed) }
-            .solid(leave)
+            .then(if (isIn) Modifier else Modifier.solid(leave))
             .imePadding(),
     ) {
-        val beside = maxWidth >= SideBySide
+        // Smaller where there's no room for it, rather than cut short.
+        val size = (maxWidth / if (beside) WideTicket else TallTicket).coerceAtMost(1f)
+        val density = LocalDensity.current
+        val smaller = Density(density.density * size, density.fontScale)
         Column(
             Modifier
                 .verticalScroll(rememberScrollState())
@@ -225,7 +257,10 @@ fun JoinOver(close: () -> Unit) {
             Alignment.CenterHorizontally,
         ) {
             // The same way round in every language, since the rest of the app is.
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            CompositionLocalProvider(
+                LocalLayoutDirection provides LayoutDirection.Ltr,
+                LocalDensity provides smaller,
+            ) {
                 Box(Modifier.onPlaced { opening.top = it.positionInRoot().y }) {
                     Ticket(beside, opening)
                 }
@@ -261,9 +296,10 @@ private fun Ticket(beside: Boolean, opening: Opening) {
         Party.forgetInvited()
     }
     val focus = LocalFocusManager.current
+    val entering = party.entering || party.room != null
     val join = {
         focus.clearFocus()
-        if (code.text.isNotBlank() && !party.entering) Party.join(name.text, code.text.trim())
+        if (code.text.isNotBlank() && !entering) Party.join(name.text, code.text.trim())
     }
     val main = @Composable { modifier: Modifier ->
         Row(
@@ -327,7 +363,7 @@ private fun Ticket(beside: Boolean, opening: Opening) {
                         .clickable(role = Role.Button, onClick = join)
                         .padding(horizontal = 16.dp),
                     Alignment.Center,
-                ) { Words(if (party.entering) "Joining…" else "Join them", 15, Ink.text, 700) }
+                ) { Words(if (entering) "Joining…" else "Join them", 15, Ink.text, 700) }
             }
             movie.notice?.let {
                 Words(

@@ -130,7 +130,7 @@ private fun syncLine(s: Movie, room: Room): String = when {
         val drift = "%+d ms".format(room.driftMs)
         if (abs(room.driftMs) < 300) "In sync · $drift" else "Catching up · $drift"
     }
-    room.waiting -> "Waiting for someone's copy"
+    room.waits != null -> "Waiting"
     s.playing -> "Starting…"
     else -> "Connected"
 }
@@ -210,7 +210,13 @@ private fun BoxScope.Middle(s: Movie, room: Room?, panels: Panels, touched: () -
             }
         }
     }
-    AnimatedVisibility(s.loaded, Modifier.align(Alignment.Center), appears(), fadesAway()) {
+    val waits = room?.waits.takeIf { s.loaded }
+    // There's nothing to press then but the way on without them.
+    Comes(waits, Modifier.align(Alignment.Center), rises(24.dp), sinks(24.dp)) {
+        WaitsFor(it, room, panels)
+    }
+    val hasButtons = s.loaded && waits == null
+    AnimatedVisibility(hasButtons, Modifier.align(Alignment.Center), appears(), fadesAway()) {
         Buttons(s, room, panels, touched)
     }
 }

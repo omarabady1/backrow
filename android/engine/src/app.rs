@@ -282,6 +282,10 @@ impl Glue {
                 || ended(&self.s) != ended(&before)
                 || answered(&self.s) != answered(&before);
             self.follow_player(&before);
+            let me = |s: &Snapshot| s.room.as_ref().and_then(|room| room.me()?.ready);
+            if self.s.playing != before.playing || me(&self.s) != me(&before) {
+                self.mind_hidden();
+            }
             self.follow_watching();
         }
         self.mind_connection();
@@ -403,15 +407,34 @@ impl Glue {
         self.connection.hidden = hidden;
         if hidden {
             self.note_watching();
-            self.play(false);
+            self.mind_hidden();
+        } else {
+            self.send(Command::CheckRoom);
         }
     }
 
     /// Plays or pauses it, if it doesn't already.
     pub fn play(&mut self, on: bool) {
-        if self.s.playing != on {
+        if !on {
+            self.send(Command::Pause);
+        } else if !self.s.playing {
             self.send(Command::TogglePlay);
         }
+    }
+
+    /// The movie may also begin by itself while the app is hidden: a friend it waited for is back,
+    /// or was the last to press play.
+    fn mind_hidden(&self) {
+        let me = self.s.room.as_ref().and_then(|room| room.me());
+        let is_ready = me.is_some_and(|me| me.ready == Some(true));
+        if self.connection.hidden && (self.s.playing || is_ready) {
+            self.send(Command::Pause);
+        }
+    }
+
+    /// The phone has another network than before, or one again.
+    pub fn check_room(&self) {
+        self.send(Command::CheckRoom);
     }
 
     // ---- the title that's playing, and its other episodes and sources ----

@@ -178,6 +178,7 @@ fun Loud(
     modifier: Modifier = Modifier,
     color: Color = Ink.text,
     most: Int = Int.MAX_VALUE,
+    align: TextAlign = TextAlign.Unspecified,
 ) = Text(
     line.uppercase(),
     modifier,
@@ -187,6 +188,7 @@ fun Loud(
         fontSize = size.sp,
         lineHeight = (size * 1.08f).sp,
         textDirection = TextDirection.Content,
+        textAlign = align,
     ),
     maxLines = most,
     overflow = TextOverflow.Ellipsis,

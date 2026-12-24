@@ -244,6 +244,8 @@ pub enum Command {
     Connection {
         metered: bool,
     },
+    /// The phone is on another network.
+    NewNetwork,
     /// The app left the screen, or came back to it.
     Screen {
         shown: bool,
@@ -270,6 +272,7 @@ pub fn take(app: &mut Glue, command: Command) {
         Command::AllowDownload => app.allow_download(),
         Command::ForgetNotice => app.send(Do::ForgetNotice),
         Command::Connection { metered } => app.set_metered(metered),
+        Command::NewNetwork => app.check_room(),
         Command::Screen { shown } => app.set_hidden(!shown),
     }
 }

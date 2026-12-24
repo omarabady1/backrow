@@ -124,8 +124,8 @@ class Stage(private val activity: Activity) {
     }
 
     /**
-     * Says whether the internet is one that's paid by how much is used, and when it's back after
-     * it was gone.
+     * Says when it's another one, whether it's one that's paid by how much is used, and when it's
+     * back after it was gone.
      */
     private fun followConnection(app: Context) {
         if (following) return
@@ -137,6 +137,10 @@ class Stage(private val activity: Activity) {
             override fun onLost(which: Network) {
                 online = false
             }
+
+            // The room's connection was on the last one.
+            override fun onAvailable(which: Network) =
+                Native.send("movie", """{"do":"newNetwork"}""")
 
             override fun onCapabilitiesChanged(which: Network, can: NetworkCapabilities) {
                 val metered = !can.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)

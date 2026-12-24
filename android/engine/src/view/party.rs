@@ -134,12 +134,21 @@ struct Room {
     people: Vec<Person>,
     /// Stopped, and goes on once everyone has pressed play.
     asks_everyone: bool,
-    /// The room waits for someone's copy.
-    waiting: bool,
+    /// The movie waits, and goes on by itself.
+    waits: Option<Waits>,
     can_remove: bool,
     deed: Option<Deed>,
     /// How far this phone is from the room, in milliseconds, while playing.
     drift_ms: Option<i64>,
+}
+
+/// Who the movie waits for, and why.
+#[derive(Debug, PartialEq, Serialize)]
+struct Waits {
+    title: String,
+    why: &'static str,
+    /// The id of someone who may not come back, to go on without.
+    remove: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -199,17 +208,21 @@ pub fn shows(app: &Glue) -> Party {
 
 impl Room {
     fn of(room: &RoomView, drift: Option<f64>) -> Room {
-        let status = room.playback.as_ref().map(|playback| playback.status);
         Room {
             id: room.code.clone(),
             code: room.invite_code.as_deref().map(spaced),
             has_no_code: room.has_no_code,
-            link: format!("{}/r/{}#t={}", server::address(), room.code, room.invite_token),
+            link: format!(
+                "{}/r/{}#t={}",
+                server::address(),
+                room.code,
+                room.invite_token
+            ),
             online: room.online,
             host: room.is_host,
             people: room.members.iter().map(|m| person(room, m)).collect(),
             asks_everyone: room.asks_everyone(),
-            waiting: status == Some(Status::Waiting),
+            waits: waits(room),
             can_remove: room.can_remove(),
             deed: deed(room),
             drift_ms: drift.map(|drift| (drift * 1000.0).round() as i64),
@@ -241,6 +254,53 @@ fn person(room: &RoomView, member: &Member) -> Person {
         holds_up,
         detail,
     }
+}
+
+/// In the words of `waiting_for` in the Windows app's `player.rs`.
+fn waits(room: &RoomView) -> Option<Waits> {
+    let playback = room.playback.as_ref()?;
+    if !room.online {
+        // Alone, the movie needs no room to go on.
+        return (room.members.len() > 1 && playback.source.is_some()).then(|| Waits {
+            title: "Connecting again".into(),
+            why: "The connection dropped. The movie waits for you.",
+            remove: None,
+        });
+    }
+    if playback.status != Status::Waiting {
+        return None;
+    }
+    let names = |holds: fn(&Member) -> bool| -> Vec<String> {
+        let held = room.members.iter().filter(|m| holds(m));
+        held.map(|m| match m.id == room.member_id {
+            true => "you".into(),
+            false => format!("\u{2068}{}\u{2069}", m.name),
+        })
+        .collect()
+    };
+    let gone = names(|m| !m.connected);
+    let broken = names(|m| m.connected && m.failed);
+    let (who, why) = if !gone.is_empty() {
+        let why = "The connection dropped. The movie goes on once they're back.";
+        (gone, why)
+    } else if !broken.is_empty() {
+        let why = "The movie doesn't play there yet. It goes on for everyone once it does.";
+        (broken, why)
+    } else {
+        let why = "The movie goes on by itself once everyone is ready.";
+        (names(|m| m.buffering), why)
+    };
+    let stuck = (room.members.iter())
+        .find(|m| (!m.connected || m.failed) && m.id != room.member_id)
+        .filter(|_| room.can_remove());
+    Some(Waits {
+        title: match who.as_slice() {
+            [] => "Waiting for everyone".into(),
+            who => format!("Waiting for {}", who.join(", ")),
+        },
+        why,
+        remove: stuck.map(|m| m.id.clone()),
+    })
 }
 
 /// The movie is a file of the host's, so everyone opens their own.
@@ -414,6 +474,36 @@ mod tests {
         assert_eq!(invited(Some(&room), false, link), waits(true));
         room.code = "ABC234".into();
         assert_eq!(invited(Some(&room), false, link), Invitation::IsHere);
+    }
+
+    #[test]
+    fn says_who_the_movie_waits_for() {
+        let members = |sam: &str| {
+            let me = r#"{"id":"me","name":"Omar","isHost":true,"connected":true,"buffering":true,"ready":false}"#;
+            format!(r#"[{me},{{"id":"s","name":"Sam","isHost":false,{sam},"ready":false}}]"#)
+        };
+        let mut room = party(
+            "waiting",
+            "wait",
+            &members(r#""connected":true,"buffering":true"#),
+        );
+        room.online = true;
+        let all = waits(&room).unwrap();
+        assert_eq!(all.title, "Waiting for you, \u{2068}Sam\u{2069}");
+        assert_eq!(all.remove, None);
+        let mut room = party(
+            "waiting",
+            "wait",
+            &members(r#""connected":false,"buffering":false"#),
+        );
+        (room.online, room.is_host) = (true, true);
+        let gone = waits(&room).unwrap();
+        assert_eq!(gone.title, "Waiting for \u{2068}Sam\u{2069}");
+        assert_eq!(gone.remove.as_deref(), Some("s"));
+        room.online = false;
+        assert_eq!(waits(&room).unwrap().title, "Connecting again");
+        room.members.truncate(1);
+        assert_eq!(waits(&room), None);
     }
 
     #[test]

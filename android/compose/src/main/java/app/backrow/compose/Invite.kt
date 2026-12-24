@@ -30,12 +30,14 @@ private const val COPIED_SHOWS_MS = 1600L
 
 /**
  * The two ways to get friends in, each copied with a press: the code they type, and the link they
- * open. The code's place is there while the room server is still asked for it.
+ * open. The code's place is there while the room server is still asked for it. Not [spelled] where
+ * it's written already.
  */
 @Composable
-fun Invite(room: Room) = Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+fun Invite(room: Room, spelled: Boolean = true) = Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     if (!room.hasNoCode) {
-        CopyButton("Code ${room.code ?: "•••• ••••"}", "Copy the code", room.code, Paint.Pink)
+        val label = if (spelled) "Code ${room.code ?: "•••• ••••"}" else "Copy code"
+        CopyButton(label, "Copy the code", room.code, Paint.Pink)
     }
     val paint = if (room.hasNoCode) Paint.Pink else Paint.Dark
     CopyButton("Copy link", "Copy the invite link", room.link, paint)
@@ -65,8 +67,9 @@ private fun CopyButton(label: String, does: String, text: String?, paint: Paint)
         contentAlignment = Alignment.Center,
     ) {
         // Keeps its width, so that nothing moves.
-        val shown = Modifier.alpha(if (copied) 0f else 1f)
+        val done = changing(if (copied) 1f else 0f)
+        val shown = Modifier.alpha(1f - done)
         Words(label, 14, paint.words, 700, shown, oneLine = true, clock = true)
-        if (copied) Words("Copied", 14, paint.words, 700, oneLine = true)
+        if (done > 0f) Words("Copied", 14, paint.words, 700, Modifier.alpha(done), oneLine = true)
     }
 }

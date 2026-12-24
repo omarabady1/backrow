@@ -2,10 +2,16 @@
 //! play when the room asks, answers in the chat, and prints how far apart the two are.
 //!
 //! `friend SERVER start|CODE MOVIE SECONDS`
+//!
+//! A line it's given, such as `movie {"do":"togglePlay"}`, is what the person does. After `quiet`
+//! it no longer presses play by itself.
 
 use backrow_phone::{App, Start};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+static QUIET: AtomicBool = AtomicBool::new(false);
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -20,7 +26,16 @@ fn main() {
         picked: None,
         player: vec![("vo".into(), "null".into()), ("ao".into(), "null".into())],
     };
-    let app = App::start(start, |_, _| ()).expect("mpv starts");
+    let app = std::sync::Arc::new(App::start(start, |_, _| ()).expect("mpv starts"));
+    let told = app.clone();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines().map_while(Result::ok) {
+            match line.split_once(' ') {
+                Some((area, command)) => told.send(area, command),
+                None => QUIET.store(line == "quiet", Ordering::Relaxed),
+            }
+        }
+    });
     let send = |area: &str, command: Value| app.send(area, &command.to_string());
     let starts = invite == "start";
     send(
@@ -67,7 +82,8 @@ fn main() {
         let people = room["people"].as_array().unwrap();
         let ready = people.iter().any(|p| p["me"] == true && p["ready"] == true);
         let asks = room["asks_everyone"] == true;
-        if asks && !ready && pressed.elapsed() > Duration::from_secs(4) {
+        let presses = asks && !ready && !QUIET.load(Ordering::Relaxed);
+        if presses && pressed.elapsed() > Duration::from_secs(4) {
             pressed = Instant::now();
             send("movie", json!({"do": "togglePlay"}));
         }
