@@ -3,6 +3,7 @@ package app.backrow.compose
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.BoundsTransform
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionScope
@@ -107,6 +108,14 @@ fun sinks(far: Dp, seconds: Float = GOES): ExitTransition {
 /** Slides in from the side of the screen, and is solid all the way. */
 val FromTheSide = slideInHorizontally(moves(GENTLY)) { it }
 val ToTheSide = slideOutHorizontally(moves(GOES_GENTLY)) { it }
+
+/** The next page of a panel comes from its side as this one goes to the other, and back again. */
+fun turns(ahead: Boolean): ContentTransform {
+    val way = if (ahead) 1 else -1
+    val comes = slideInHorizontally(moves(COMES)) { way * it / 4 } + appears()
+    val goes = slideOutHorizontally(moves(COMES)) { -way * it / 4 } + fadesAway()
+    return ContentTransform(comes, goes, sizeTransform = null)
+}
 
 /** Makes room for itself as it fades in, and gives it back. */
 fun opens(): EnterTransition =
@@ -284,8 +293,9 @@ class Flight(private val scope: SharedTransitionScope, private val later: Corout
 val LocalFlight = staticCompositionLocalOf<Flight> { error("Not on a browsing screen") }
 
 /** The mark's way from the place it had, as a part of that way that goes to nothing. */
-private class Slide(val from: Float, val longer: Float) {
+private class Slide(val from: Float, val longer: Float, val isFirst: Boolean = false) {
     val left = Animatable(1f)
+    val shown get() = if (isFirst) 1 - left.value else 1f
     val place get() = from * left.value
     val length get() = longer * left.value
 }
@@ -315,9 +325,11 @@ fun Modifier.marks(
         Snapshot.withoutReadObservation {
             val (old, new) = find(marked.key) to find(chosen)
             val before = marked.slide
+            // There's no other for it to come from, so it fades in.
+            val isFirst = marked.key == null
             marked.key = chosen
             marked.slide = if (old == null || new == null) {
-                Slide(0f, 0f)
+                Slide(0f, 0f, isFirst)
             } else {
                 Slide(old.offset + before.place - new.offset, old.size + before.length - new.size)
             }
@@ -339,6 +351,6 @@ fun Modifier.marks(
         for (item in list.layoutInfo.visibleItemsInfo) {
             if (isOne(item.key)) block(item.offset.toFloat(), item.size.toFloat(), fill)
         }
-        find(chosen)?.let { block(it.offset + slide.place, it.size + slide.length, mark) }
+        find(chosen)?.let { block(it.offset + slide.place, it.size + slide.length, mark.copy(alpha = slide.shown)) }
     }
 }
