@@ -26,7 +26,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
@@ -93,6 +96,9 @@ class Opening {
     private val rest = Animatable(0f)
     val printed get() = print.value
 
+    /** How far down the screen the ticket's place is. */
+    var top by mutableFloatStateOf(0f)
+
     suspend fun play() = coroutineScope {
         // Android's own switch for no animations makes this 0, and then the waiting goes too.
         val pace = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
@@ -116,7 +122,7 @@ class Opening {
     fun whole(beside: Boolean, askew: Float) = Modifier.graphicsLayer {
         // Folded, it's only as tall as its main part.
         val tall = if (beside) size.height else size.height * 0.45f
-        translationY = (slide.value - 1f) * (tall + 40.dp.toPx())
+        translationY = (slide.value - 1f) * (tall + top)
         rotationZ = askew * rest.value
     }
 

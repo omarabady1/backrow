@@ -33,6 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -46,7 +48,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
@@ -200,34 +201,19 @@ fun JoinScreen() = BoxWithConstraints(
             .verticalScroll(rememberScrollState())
             .heightIn(min = maxHeight)
             .fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        Arrangement.Center,
+        Alignment.CenterHorizontally,
     ) {
         val beside = width >= SideBySide
         // The same way round in every language, since the rest of the app is.
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Box(Modifier.padding(16.dp, if (beside) 14.dp else 24.dp)) { Ticket(beside, opening) }
+            Box(
+                Modifier
+                    .padding(16.dp, if (beside) 14.dp else 24.dp)
+                    .onPlaced { opening.top = it.positionInRoot().y },
+            ) { Ticket(beside, opening) }
         }
-        Spacer(
-            Modifier
-                .weight(1f)
-                .heightIn(min = 16.dp),
-        )
-        FrontRow(width)
     }
-}
-
-/** The front row along the bottom, every seat taken and one of them pink. */
-@Composable
-private fun FrontRow(width: Dp) = Row(
-    Modifier
-        .fillMaxWidth()
-        .rising(64.dp)
-        .padding(horizontal = 8.dp),
-    Arrangement.SpaceAround,
-) {
-    val seat = 96.dp
-    val count = ((width - 16.dp) / (seat + 14.dp)).toInt().coerceAtLeast(3)
-    for (i in 0 until count) Seat(i * 3 % 5, i == count / 2, seat)
 }
 
 @Composable
