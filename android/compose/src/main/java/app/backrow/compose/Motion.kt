@@ -36,6 +36,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,11 +53,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlinx.coroutines.CoroutineScope
@@ -247,7 +253,30 @@ class Flight(private val scope: SharedTransitionScope, private val later: Corout
     var isOpen by mutableStateOf(false)
     private var pressed = false
 
+    /** Where the page ends and the tabs begin. A poster that's half behind them stays behind them. */
+    var floor by mutableFloatStateOf(Float.POSITIVE_INFINITY)
+
     private val way = BoundsTransform { _, _ -> settles(TRAVELS, Rect.VisibilityThreshold) }
+
+    private val shape = object : SharedTransitionScope.OverlayClip {
+        private val path = Path()
+
+        override fun getClipPath(
+            sharedContentState: SharedTransitionScope.SharedContentState,
+            bounds: Rect,
+            layoutDirection: LayoutDirection,
+            density: Density,
+        ): Path {
+            path.rewind()
+            path.addOutline(Corner.createOutline(bounds.size, layoutDirection, density))
+            path.translate(bounds.topLeft)
+            if (bounds.bottom > floor) {
+                val page = Path().apply { addRect(bounds.copy(bottom = maxOf(floor, bounds.top))) }
+                path.op(path, page, PathOperation.Intersect)
+            }
+            return path
+        }
+    }
 
     fun open(card: Card, place: String? = null) {
         from = place
@@ -266,7 +295,7 @@ class Flight(private val scope: SharedTransitionScope, private val later: Corout
             rememberSharedContentState(place),
             !isOpen,
             way,
-            clipInOverlayDuringTransition = OverlayClip(Corner),
+            clipInOverlayDuringTransition = shape,
         )
     }
 
@@ -284,7 +313,7 @@ class Flight(private val scope: SharedTransitionScope, private val later: Corout
                 rememberSharedContentState(place),
                 page,
                 way,
-                clipInOverlayDuringTransition = OverlayClip(Corner),
+                clipInOverlayDuringTransition = shape,
             )
         }
     }
