@@ -312,7 +312,7 @@ def movie():
     need("Play")
     time.sleep(14)
     # The emulator's Wi-Fi goes away now and then, and the app asks then.
-    if at := find("Download it now", 1):
+    if at := next((at for words, at in nodes() if words == "Download it now"), None):
         shell(f"input tap {at[0]} {at[1]}")
         time.sleep(10)
     expect("the movie doesn't show when it plays alone", has_movie("08-alone"))

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from functools import partial
 from pathlib import Path
 
 from PIL import Image
@@ -217,9 +218,8 @@ def pages(name):
         shell("input text dune")
         time.sleep(5)
         phone.picture(f"{tag}-4-found")
-        phone.back()
-        phone.back()
-        phone.back()
+        if not phone.there("Settings"):
+            phone.back()
         phone.tap("Settings")
         time.sleep(1.5)
         phone.picture(f"{tag}-5-settings")
@@ -253,11 +253,8 @@ def pages(name):
         phone.back()
 
 
-def away():
-    """The back button, and leaving the app and coming back."""
-    usual()
-    open_app()
-    # Back from everywhere, one step at a time.
+def going_back():
+    """The back button, from everywhere, one step at a time."""
     phone.tap("Movies")
     phone.back()
     phone.expect("back from Movies goes to Home's own list", "Check shows")
@@ -272,6 +269,9 @@ def away():
         phone.back()
     phone.expect("back from Search goes Home", "Check movies")
 
+
+def leaving():
+    """Panels over the movie, and leaving the app and coming back."""
     play("Ticket Check", "A link")
     time.sleep(8)
     controls()
@@ -329,7 +329,9 @@ def away():
     phone.picture("8-opened-again")
     phone.expect("what was playing can be carried on with", "Continue watching|Carry on.*")
 
-    # Turned while something's typed, and in a title's page.
+
+def turning():
+    """Turned while something's typed, and in a title's page."""
     open_title("Ticket Check")
     shell("settings put system user_rotation 1")
     time.sleep(3)
@@ -340,29 +342,28 @@ def away():
     phone.expect("what was typed is still there", "ticket check")
 
 
-def trouble():
-    """Sources that don't work, and no internet."""
-    usual()
-    open_app()
-    for source in ("Gone", "Not a video", "Silent", "Nobody has it"):
-        tag = source.lower().replace(" ", "-")
-        play("Blue Door Check", source)
-        time.sleep(3)
-        phone.picture(f"{tag}-1")
-        time.sleep(25)
-        phone.picture(f"{tag}-2")
-        print(source, [words for words, _ in phone.words()][:30])
-        for _ in range(4):
-            if phone.there("Home") and phone.there("Settings"):
+def bad_source(source):
+    tag = source.lower().replace(" ", "-")
+    play("Blue Door Check", source)
+    time.sleep(3)
+    phone.picture(f"{tag}-1")
+    time.sleep(25)
+    phone.picture(f"{tag}-2")
+    print(source, [words for words, _ in phone.words()][:30])
+    for _ in range(4):
+        if phone.there("Home") and phone.there("Settings"):
+            break
+        phone.back()
+        for answer in ("Leave", "Stop the movie", "Yes, leave"):
+            if at := phone.there(answer):
+                shell(f"input tap {at[0]} {at[1]}")
+                time.sleep(1)
                 break
-            phone.back()
-            for answer in ("Leave", "Stop the movie", "Yes, leave"):
-                if at := phone.there(answer):
-                    shell(f"input tap {at[0]} {at[1]}")
-                    time.sleep(1)
-                    break
-        phone.picture(f"{tag}-3-left")
+    phone.picture(f"{tag}-3-left")
+    phone.expect(f"back leaves {source}", "Use a file on your phone|Settings")
 
+
+def offline():
     shell("svc wifi disable; svc data disable")
     time.sleep(4)
     close_app()
@@ -375,8 +376,7 @@ def trouble():
     time.sleep(6)
     phone.picture("offline-2-search")
     phone.back()
-    phone.back()
-    phone.back()
+    phone.tap("Home")
     shell("svc wifi enable; svc data enable")
     time.sleep(12)
     phone.picture("offline-3-online-again")
@@ -459,15 +459,22 @@ for port in (SERVER, ADDON, SEEDER):
     adb("reverse", f"tcp:{port}", f"tcp:{port}")
 phone.picture("0-phone")
 open_app()
-parts = {"pages": [lambda name=name: pages(name) for name in PHONES],
-         "away": [away], "trouble": [trouble], "motion": [motion]}[which]
+BAD = ("Gone", "Not a video", "Silent", "Nobody has it")
+parts = {
+    "pages": [partial(pages, name) for name in PHONES],
+    "away": [going_back, leaving, turning],
+    "trouble": [*(partial(bad_source, source) for source in BAD), offline],
+    "motion": [motion],
+}[which]
+# Each from the start, so one that gets stuck doesn't keep the others from being tried.
 for part in [add_addon, *parts]:
     try:
         part()
     except Stuck:
-        usual()
-        close_app()
-        open_app()
+        pass
+    usual()
+    close_app()
+    open_app()
 for helper in helpers:
     helper.kill()
 phone.finish()
