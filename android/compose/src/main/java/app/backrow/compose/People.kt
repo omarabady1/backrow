@@ -50,11 +50,12 @@ fun Faces(room: Room, press: () -> Unit) = Row(
         .background(Ink.raised)
         .clickable(role = Role.Button, onClick = press)
         .padding(start = 10.dp, end = 14.dp),
-    Arrangement.spacedBy(4.dp),
-    Alignment.CenterVertically,
+    verticalAlignment = Alignment.CenterVertically,
 ) {
     val seats = everyone(room).filter { it.second != null }.take(MOST_SEATS)
-    Arrivals(seats, { it.first.id }, widens(), narrows()) { (_, head) -> Seat(head, false, 26.dp) }
+    Arrivals(seats, { it.first.id }, widens(), narrows()) { (_, head) ->
+        Seat(head, false, 26.dp, Modifier.padding(end = 4.dp))
+    }
     Words("${room.here} here", 14, Ink.text, 700, Modifier.padding(start = 6.dp))
 }
 
@@ -140,39 +141,42 @@ fun WhoIsReady(room: Room, panels: Panels) = Row(
             }
         }
     }
-    val seated = if (isTight(panels)) emptyList() else everyone(room)
-    Arrivals(seated, { it.first.id }, widens(), narrows()) { (person, head) ->
-        val state = when {
-            !person.here -> "cut off"
-            person.ready -> "ready"
-            else -> "not ready yet"
-        }
-        Column(
-            Modifier
-                .width(60.dp)
-                .clearAndSetSemantics { contentDescription = "${person.name}: $state" },
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box {
-                val strength = changing(if (person.ready) 1f else 0.45f)
-                Seat(head, false, 46.dp, Modifier.alpha(strength))
-                Ticked(person.ready, Modifier.align(Alignment.BottomEnd).offset(4.dp, 2.dp)) {
-                    Box(
-                        Modifier
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .background(Ink.pink),
-                        contentAlignment = Alignment.Center,
-                    ) { Drawing(Icon.CHECK, 13.dp, Ink.page) }
-                }
+    // Each has the space around it to itself, so that it comes and goes with them.
+    if (!isTight(panels)) Row {
+        Arrivals(everyone(room), { it.first.id }, widens(), narrows()) { (person, head) ->
+            val state = when {
+                !person.here -> "cut off"
+                person.ready -> "ready"
+                else -> "not ready yet"
             }
-            Words(
-                if (person.me) "You" else person.name,
-                12,
-                changing(if (person.ready) Ink.text else Ink.faint),
-                700,
-                oneLine = true,
-            )
+            Column(
+                Modifier
+                    .padding(horizontal = 5.dp)
+                    .width(60.dp)
+                    .clearAndSetSemantics { contentDescription = "${person.name}: $state" },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box {
+                    val strength = changing(if (person.ready) 1f else 0.45f)
+                    Seat(head, false, 46.dp, Modifier.alpha(strength))
+                    Ticked(person.ready, Modifier.align(Alignment.BottomEnd).offset(4.dp, 2.dp)) {
+                        Box(
+                            Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(Ink.pink),
+                            contentAlignment = Alignment.Center,
+                        ) { Drawing(Icon.CHECK, 13.dp, Ink.page) }
+                    }
+                }
+                Words(
+                    if (person.me) "You" else person.name,
+                    12,
+                    changing(if (person.ready) Ink.text else Ink.faint),
+                    700,
+                    oneLine = true,
+                )
+            }
         }
     }
     if (gone.isEmpty()) Words(how, 14, Ink.text, 600)
