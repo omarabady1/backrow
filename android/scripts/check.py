@@ -107,10 +107,24 @@ def tap(label, tries=8):
     return at
 
 
+class Stuck(Exception):
+    """What was looked for isn't there, and the rest of the part can't go on without it."""
+
+
 def need(label, tries=8):
-    """The same, for what nothing goes on without."""
+    """The same, for what the part doesn't go on without."""
     if not tap(label, tries):
-        finish()
+        raise Stuck
+
+
+def scroll_to(label):
+    """Down the page until it's there."""
+    for _ in range(8):
+        if any(words == label for words, _ in nodes()):
+            return True
+        shell("input swipe 500 1500 500 700 400")
+        time.sleep(1)
+    return False
 
 
 def write(field, words):
@@ -185,47 +199,6 @@ def finish():
     sys.exit(bool(problems))
 
 
-print(shell(f"am start -W -n {activity} --es server http://127.0.0.1:{ports['room server']}"))
-time.sleep(12)
-picture("01-home")
-if not shell(f"pidof {package}").strip():
-    problems.append("the app closed by itself at the start")
-    finish()
-
-# An addon of their own, and its lists.
-need("Addons")
-write("The addon's link", f"http://127.0.0.1:{ports['addon']}/manifest.json")
-picture("02-addons")
-shell("input keyevent ENTER")
-expect("the addon wasn't added", find("Use Stand-in"))
-picture("03-added")
-shell("input keyevent BACK")
-time.sleep(2)
-need("Shows")
-time.sleep(6)
-picture("04-shows")
-need("Home")
-expect("the addon's list isn't on Home", find("Check movies"))
-
-# A movie, from a torrent, with a friend.
-need("Search")
-write("Search movies and shows", "night train")
-time.sleep(4)
-picture("05-search")
-need("Night Train")
-time.sleep(3)
-picture("06-title")
-need("Play")
-need("A torrent")
-need("I have the rights to share and watch this")
-picture("07-sources")
-need("Play")
-time.sleep(14)
-expect("the movie doesn't show when it plays alone", has_movie(picture("08-alone")))
-print("MEMORY", re.findall(r"TOTAL PSS:\s+(\d+)", shell(f"dumpsys meminfo {package}")))
-print("PROCESSOR\n", shell("top -b -n 1 -m 6 | tail -8"))
-
-
 def code_for_friends():
     tap_middle()
     time.sleep(1)
@@ -235,82 +208,131 @@ def code_for_friends():
             return "".join(found.groups())
 
 
-# The controls come with the first touch, or go when they were still there.
-code = code_for_friends() or code_for_friends()
-if not code:
-    problems.append("no code for friends")
-else:
-    with_friend = start(f"{tools}/friend", f"http://127.0.0.1:{ports['room server']}", code, sample, "50",
-                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    time.sleep(20)
-    expect("the movie doesn't show in a party", has_movie(picture("10-with-friend")))
-    # The first touch brings the controls, and the second pauses for both.
-    tap_middle(2)
-    time.sleep(1.5)
-    picture("11-paused")
-    # The friend presses play after 4 seconds; then it's this phone's turn.
-    time.sleep(5)
-    tap_middle()
-    time.sleep(7)
-    picture("12-again")
-    said = with_friend.communicate(timeout=90)[0]
-    print("FRIEND\n" + said)
-    lines = said.splitlines()
-    along = [line for line in lines if "here=2 playing=true" in line and "drift=Some" in line]
-    expect("the friend never watched along", along)
-    expect("the friend didn't get the torrent", any(re.search(r"from \d|Downloaded", line) for line in lines))
-    paused = [i for i, line in enumerate(lines) if re.search(r"here=2 playing=false at=[1-9]", line)]
-    expect("a pause on the phone didn't reach the friend", paused)
-    if paused:
-        on = any("playing=true" in line for line in lines[paused[0]:])
-        expect("the movie didn't go on after both pressed play", on)
-shell("input keyevent BACK")
-time.sleep(3)
-picture("13-left")
-tap("Keep it")
-shell("input keyevent BACK")
-time.sleep(1)
+def open_app():
+    shell(f"am force-stop {package}")
+    print(shell(f"am start -W -n {activity} --es server http://127.0.0.1:{ports['room server']}"))
+    time.sleep(12)
+    if not shell(f"pidof {package}").strip():
+        problems.append("the app closed by itself at the start")
+        finish()
 
-# A show: the first episode, and the next one from the player.
-need("Home")
-need("Shows")
-for _ in range(6):
-    if any(words == "Check Show" for words, _ in nodes()):
-        break
-    shell("input swipe 500 1500 500 700 400")
+
+def addon():
+    """An addon of their own, and its lists."""
+    picture("01-home")
+    need("Addons")
+    write("The addon's link", f"http://127.0.0.1:{ports['addon']}/manifest.json")
+    picture("02-addons")
+    shell("input keyevent ENTER")
+    expect("the addon wasn't added", find("Use Stand-in"))
+    picture("03-added")
+    shell("input keyevent BACK")
+    time.sleep(2)
+    need("Shows")
+    time.sleep(6)
+    picture("04-shows")
+    need("Home")
+    expect("the addon's list isn't on Home", scroll_to("Check movies"))
+
+
+def movie():
+    """A movie, from a torrent, with a friend."""
+    need("Search")
+    write("Search movies and shows", "night train")
+    time.sleep(4)
+    picture("05-search")
+    need("Night Train")
+    time.sleep(3)
+    picture("06-title")
+    need("Play")
+    need("A torrent")
+    need("I have the rights to share and watch this")
+    picture("07-sources")
+    need("Play")
+    time.sleep(14)
+    expect("the movie doesn't show when it plays alone", has_movie(picture("08-alone")))
+    print("MEMORY", re.findall(r"TOTAL PSS:\s+(\d+)", shell(f"dumpsys meminfo {package}")))
+    print("PROCESSOR\n", shell("top -b -n 1 -m 6 | tail -8"))
+
+    # The controls come with the first touch, or go when they were still there.
+    code = code_for_friends() or code_for_friends()
+    if not code:
+        problems.append("no code for friends")
+    else:
+        with_friend = start(f"{tools}/friend", f"http://127.0.0.1:{ports['room server']}", code, sample, "50",
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        time.sleep(20)
+        expect("the movie doesn't show in a party", has_movie(picture("10-with-friend")))
+        # The first touch brings the controls, and the second pauses for both.
+        tap_middle(2)
+        time.sleep(1.5)
+        picture("11-paused")
+        # The friend presses play after 4 seconds; then it's this phone's turn.
+        time.sleep(5)
+        tap_middle()
+        time.sleep(7)
+        picture("12-again")
+        said = with_friend.communicate(timeout=90)[0]
+        print("FRIEND\n" + said)
+        lines = said.splitlines()
+        along = [line for line in lines if "here=2 playing=true" in line and "drift=Some" in line]
+        expect("the friend never watched along", along)
+        expect("the friend didn't get the torrent", any(re.search(r"from \d|Downloaded", line) for line in lines))
+        paused = [i for i, line in enumerate(lines) if re.search(r"here=2 playing=false at=[1-9]", line)]
+        expect("a pause on the phone didn't reach the friend", paused)
+        if paused:
+            on = any("playing=true" in line for line in lines[paused[0]:])
+            expect("the movie didn't go on after both pressed play", on)
+    shell("input keyevent BACK")
+    time.sleep(3)
+    picture("13-left")
+    tap("Keep it")
+    shell("input keyevent BACK")
     time.sleep(1)
-need("Check Show")
-time.sleep(3)
-shell("input swipe 500 1700 500 900 400")
-time.sleep(1)
-picture("14-episodes")
-need(r"2\. Second")
-need("A link")
-need("I have the rights to share and watch this show")
-need("Play")
-time.sleep(10)
-expect("the episode doesn't show", has_movie(picture("15-episode")))
-tap_middle()
-time.sleep(1)
-if find("Episodes", 2) is None:
-    problems.pop()
-    tap_middle()
-need("Episodes")
-time.sleep(2)
-picture("16-episode-panel")
-need(r"3\. Third")
-time.sleep(3)
-picture("17-another")
-shell("input keyevent BACK")
-shell("input keyevent BACK")
-time.sleep(2)
-shell("input keyevent BACK")
-time.sleep(3)
-shell("input keyevent BACK")
-time.sleep(1)
-need("Settings")
-time.sleep(1)
-picture("18-settings")
-expect("the download isn't in the list", any("sample.mkv" in words for words, _ in nodes()))
 
+
+def show():
+    """The first episode of a show, and the next one from the player."""
+    need("Home")
+    need("Shows")
+    scroll_to("Check Show")
+    need("Check Show")
+    time.sleep(3)
+    shell("input swipe 500 1700 500 900 400")
+    time.sleep(1)
+    picture("14-episodes")
+    need(r"2\. Second")
+    need("A link")
+    need("I have the rights to share and watch this show")
+    need("Play")
+    time.sleep(10)
+    expect("the episode doesn't show", has_movie(picture("15-episode")))
+    tap_middle()
+    time.sleep(1)
+    if find("Episodes", 2) is None:
+        problems.pop()
+        tap_middle()
+    need("Episodes")
+    time.sleep(2)
+    picture("16-episode-panel")
+    need(r"3\. Third")
+    time.sleep(3)
+    picture("17-another")
+
+
+def settings():
+    """The download that stayed."""
+    need("Settings")
+    time.sleep(1)
+    picture("18-settings")
+    expect("the download isn't in the list", any("sample.mkv" in words for words, _ in nodes()))
+
+
+# Each from the start, so one that gets stuck doesn't keep the others from being tried.
+for part in (addon, movie, show, settings):
+    open_app()
+    try:
+        part()
+    except Stuck:
+        problems[-1] = f"{part.__name__}: {problems[-1]}"
 finish()

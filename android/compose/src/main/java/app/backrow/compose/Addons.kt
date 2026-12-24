@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -113,6 +114,7 @@ private fun NewAddon(page: AddonPage) = Column(
 ) {
     var link by rememberSaveable { mutableStateOf("") }
     var asked by rememberSaveable { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
     val adding = page.busy && page.link.isNotEmpty()
     LaunchedEffect(page.busy, page.link) {
         // It worked, so there's room for the next one.
@@ -125,6 +127,8 @@ private fun NewAddon(page: AddonPage) = Column(
         if (link.isNotBlank() && !page.busy) {
             Addons.add(link)
             asked = true
+            // The keyboard makes room for what comes of it.
+            focus.clearFocus()
         }
     }
     Loud("Add one by its link", 30, color = Ink.page)

@@ -81,7 +81,8 @@ def tap(label, tries=6):
     found = []
     for _ in range(tries):
         found = nodes()
-        for words, (x, y) in found:
+        # The last one, since a box to type in comes after its label, which says the same.
+        for words, (x, y) in reversed(found):
             if words.lower() == label.lower():
                 shell(f"input tap {x} {y}")
                 time.sleep(1.2)
@@ -123,8 +124,8 @@ time.sleep(6)
 tap("Settings")
 tap("Your name, for friends in a party")
 shell("input text Omar")
-shell("input keyevent ENTER")
 time.sleep(1)
+tap("Save")
 tap("Home")
 shell("input swipe 500 1700 500 900 400")
 time.sleep(1)
