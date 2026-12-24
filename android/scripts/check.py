@@ -283,11 +283,13 @@ def quick():
         raise Stuck
     need("The Long Way Home")
     time.sleep(3)
-    shell(f"input keyevent BACK; sleep 0.2; input tap {second[0]} {second[1]}")
+    # Its page takes the touches until it's gone.
+    shell(f"input keyevent BACK; sleep 0.5; input tap {second[0]} {second[1]}")
     for moment in "abc":
         picture(f"24-second-{moment}")
     time.sleep(3)
     picture("25-second")
+    expect("the second title didn't open", find("Use a file on your phone"))
     shell("input keyevent BACK")
     picture("26-closing")
     time.sleep(2)
@@ -309,6 +311,10 @@ def movie():
     picture("07-sources")
     need("Play")
     time.sleep(14)
+    # The emulator's Wi-Fi goes away now and then, and the app asks then.
+    if at := find("Download it now", 1):
+        shell(f"input tap {at[0]} {at[1]}")
+        time.sleep(10)
     expect("the movie doesn't show when it plays alone", has_movie("08-alone"))
     print("MEMORY", re.findall(r"TOTAL PSS:\s+(\d+)", shell(f"dumpsys meminfo {package}")))
     print("PROCESSOR\n", shell("top -b -n 1 -m 6 | tail -8"))

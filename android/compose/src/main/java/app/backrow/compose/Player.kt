@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -54,6 +55,9 @@ private const val JUMP_SEC = 10.0
 
 /** How far up from the bottom the seek bar and the buttons below it reach. */
 private const val CONTROLS_TAKE = 120f
+
+/** What a window is that a phone is held upright in, or that shares the screen with another. */
+private val NARROW = 440.dp
 
 /** What's over the movie. */
 @Composable
@@ -153,36 +157,43 @@ fun RoundButton(
 ) { Drawing(path, drawing, color, filled) }
 
 @Composable
-private fun BoxScope.TopBar(s: Movie, room: Room?, panels: Panels) = Column(
+private fun BoxScope.TopBar(s: Movie, room: Room?, panels: Panels) = BoxWithConstraints(
     Modifier.align(Alignment.TopCenter),
-    Arrangement.spacedBy(8.dp),
 ) {
-    Row(
-        Modifier.fillMaxWidth(),
-        Arrangement.spacedBy(12.dp),
-        Alignment.CenterVertically,
-    ) {
-        RoundButton(Icon.LEFT, "Leave", 48.dp, 24.dp, Color.White.copy(alpha = 0.22f)) {
-            panels.leave()
-        }
-        Column(Modifier.weight(1f)) {
+    // In a narrow window the buttons take the whole line, and what's playing has the next one.
+    val narrow = maxWidth < NARROW
+    val about = @Composable { modifier: Modifier ->
+        Column(modifier) {
             Words(s.title.orEmpty(), 17, Ink.text, 500, oneLine = true)
             Words(s.how, 12, Ink.faint, 500, oneLine = true)
             room?.let { Words(syncLine(s, it), 13, weight = 500) }
         }
-        // The panel has the room these take while it's open.
-        if (panels.side == null) {
-            if (s.hasEpisodes) {
-                RoundButton(Icon.EPISODES, "Episodes", 48.dp, 24.dp, press = Movies::episodes)
-            }
-            if (s.hasSources) {
-                RoundButton(Icon.SWAP, "Change source", 48.dp, 24.dp, press = Movies::changeSource)
-            }
-            if (room != null) PartyButtons(room, panels)
-        }
     }
-    NoticeLine(s)
-    if (room != null) News(room, panels)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            Arrangement.spacedBy(if (narrow) 4.dp else 12.dp),
+            Alignment.CenterVertically,
+        ) {
+            RoundButton(Icon.LEFT, "Leave", 48.dp, 24.dp, Color.White.copy(alpha = 0.22f)) {
+                panels.leave()
+            }
+            if (narrow) Spacer(Modifier.weight(1f)) else about(Modifier.weight(1f))
+            // The panel has the room these take while it's open.
+            if (panels.side == null) {
+                if (s.hasEpisodes) {
+                    RoundButton(Icon.EPISODES, "Episodes", 48.dp, 24.dp, press = Movies::episodes)
+                }
+                if (s.hasSources) {
+                    RoundButton(Icon.SWAP, "Change source", 48.dp, 24.dp, press = Movies::changeSource)
+                }
+                if (room != null) PartyButtons(room, panels)
+            }
+        }
+        if (narrow) about(Modifier.fillMaxWidth())
+        NoticeLine(s)
+        if (room != null) News(room, panels)
+    }
 }
 
 @Composable
@@ -201,40 +212,46 @@ private fun BoxScope.Middle(s: Movie, room: Room?, panels: Panels, touched: () -
         Arrangement.spacedBy(14.dp),
         Alignment.CenterHorizontally,
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(36.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (s.hasBefore) {
-                RoundButton(Icon.PREVIOUS, "Previous episode", 56.dp, 28.dp, press = Movies::before)
-            }
-            RoundButton(Icon.BACK, "Back 10 seconds", 56.dp, 30.dp) {
-                touched()
-                Movies.jump(-JUMP_SEC)
-            }
-            val (label, face) = when {
-                s.playing -> "Pause" to Icon.PAUSE
-                ready -> "You're ready. Waiting for the others" to Icon.CHECK
-                else -> "Play" to Icon.PLAY
-            }
-            RoundButton(
-                face,
-                label,
-                76.dp,
-                36.dp,
-                if (ready) Ink.pink else Ink.text,
-                Ink.page,
-                !ready,
+        BoxWithConstraints {
+            val around = 2 + listOf(s.hasBefore, s.hasAfter).count { it }
+            // Closer together, and then smaller, where there isn't room for all of them.
+            val size = if (maxWidth < 76.dp + 56.dp * around) 46.dp else 56.dp
+            val apart = ((maxWidth - 76.dp - size * around) / around).coerceIn(0.dp, 36.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(apart),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                touched()
-                if (ready) Party.notReady() else Movies.togglePlay()
-            }
-            RoundButton(Icon.FORWARD, "Forward 10 seconds", 56.dp, 30.dp) {
-                touched()
-                Movies.jump(JUMP_SEC)
-            }
-            if (s.hasAfter) {
-                RoundButton(Icon.NEXT, "Next episode", 56.dp, 28.dp, press = Movies::after)
+                if (s.hasBefore) {
+                    RoundButton(Icon.PREVIOUS, "Previous episode", size, 28.dp, press = Movies::before)
+                }
+                RoundButton(Icon.BACK, "Back 10 seconds", size, 30.dp) {
+                    touched()
+                    Movies.jump(-JUMP_SEC)
+                }
+                val (label, face) = when {
+                    s.playing -> "Pause" to Icon.PAUSE
+                    ready -> "You're ready. Waiting for the others" to Icon.CHECK
+                    else -> "Play" to Icon.PLAY
+                }
+                RoundButton(
+                    face,
+                    label,
+                    76.dp,
+                    36.dp,
+                    if (ready) Ink.pink else Ink.text,
+                    Ink.page,
+                    !ready,
+                ) {
+                    touched()
+                    if (ready) Party.notReady() else Movies.togglePlay()
+                }
+                RoundButton(Icon.FORWARD, "Forward 10 seconds", size, 30.dp) {
+                    touched()
+                    Movies.jump(JUMP_SEC)
+                }
+                if (s.hasAfter) {
+                    RoundButton(Icon.NEXT, "Next episode", size, 28.dp, press = Movies::after)
+                }
             }
         }
         // The movie goes on once everyone has pressed play: this says who has.
@@ -254,38 +271,50 @@ private fun BoxScope.BottomBar(
     setScrub: (Double?) -> Unit,
     touched: () -> Unit,
     toggleTracks: () -> Unit,
-) = Column(Modifier.align(Alignment.BottomCenter)) {
-    val clock by Movies.clock.collectAsState()
-    val shown = scrub ?: clock.time
-    val chat by Chat.now.collectAsState()
-    SeekBar(shown, clock.duration, chat, setScrub) {
-        touched()
-        Movies.seek(it)
-    }
-    Row(
-        Modifier.fillMaxWidth(),
-        Arrangement.spacedBy(6.dp),
-        Alignment.CenterVertically,
-    ) {
-        Words(clockFace(shown), 16, Ink.text, 700, clock = true)
-        Words("/", 16)
-        Words(clockFace(clock.duration), 16, clock = true)
-        Spacer(Modifier.weight(1f))
-        DownloadLine(touched)
-        RoundButton(Icon.TRACKS, "Subtitles", 48.dp, 24.dp, press = toggleTracks)
+) = BoxWithConstraints(Modifier.align(Alignment.BottomCenter)) {
+    val narrow = maxWidth < NARROW
+    Column {
+        if (narrow) DownloadWords()
+        val clock by Movies.clock.collectAsState()
+        val shown = scrub ?: clock.time
+        val chat by Chat.now.collectAsState()
+        SeekBar(shown, clock.duration, chat, setScrub) {
+            touched()
+            Movies.seek(it)
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            Arrangement.spacedBy(6.dp),
+            Alignment.CenterVertically,
+        ) {
+            Words(clockFace(shown), 16, Ink.text, 700, clock = true)
+            Words("/", 16)
+            Words(clockFace(clock.duration), 16, clock = true)
+            Spacer(Modifier.weight(1f))
+            if (!narrow) DownloadWords()
+            PauseDownload(touched)
+            RoundButton(Icon.TRACKS, "Subtitles", 48.dp, 24.dp, press = toggleTracks)
+        }
     }
 }
 
-/** How far the torrent is, and a pause for it. */
+/** How far the torrent is. */
 @Composable
-private fun DownloadLine(touched: () -> Unit) {
+private fun DownloadWords() {
     val download by Movies.download.collectAsState()
     val now = download ?: return
     if (now.waitsForWifi != null) {
-        return Pill("Waiting for Wi-Fi. Download now", press = Movies::allowDownload)
+        Pill("Waiting for Wi-Fi. Download now", press = Movies::allowDownload)
+    } else {
+        Words(now.line, 14, clock = true, oneLine = true)
     }
-    Words(now.line, 14, clock = true, oneLine = true)
-    if (now.done) return
+}
+
+@Composable
+private fun PauseDownload(touched: () -> Unit) {
+    val download by Movies.download.collectAsState()
+    val now = download ?: return
+    if (now.done || now.waitsForWifi != null) return
     val (label, face) = if (now.paused) {
         "Go on with the download" to Icon.DOWNLOAD
     } else {

@@ -134,7 +134,7 @@ def has_version(version, seconds=60):
 
 def open_app(updates=here):
     shell(f"am force-stop {package}")
-    shell(f"am start -W -n {package}/app.backrow.compose.MovieActivity --es updates {updates}")
+    shell(f"timeout 60 am start -W -n {package}/app.backrow.compose.MovieActivity --es updates {updates}")
 
 
 def ready(version):

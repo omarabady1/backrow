@@ -28,9 +28,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.backrow.phone.Stage
+import kotlin.math.min
 
 /** Everything about a movie or show, and the way to watch it. */
 @Composable
@@ -42,6 +46,8 @@ fun TitleScreen(title: Title, stage: Stage) = BoxWithConstraints(
 ) {
     BackHandler { Browse.close() }
     val wide = maxWidth > 600.dp
+    // A phone on its side: what it's about, and the way to play it, are there without scrolling.
+    val short = maxHeight < SHORT
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 40.dp),
@@ -49,14 +55,24 @@ fun TitleScreen(title: Title, stage: Stage) = BoxWithConstraints(
     ) {
         item("top") {
             Box(Modifier.fillMaxWidth()) {
-                Backdrop(title.background, Modifier.height(if (wide) 340.dp else 320.dp))
+                val tall = when {
+                    short -> 240.dp
+                    wide -> 340.dp
+                    else -> 320.dp
+                }
+                Backdrop(title.background, Modifier.height(tall))
                 Column(
                     Modifier
                         .align(Alignment.TopCenter)
                         .page(),
                 ) {
-                    Spacer(Modifier.height(if (wide) 150.dp else 190.dp))
-                    Head(title, stage, wide)
+                    val clear = when {
+                        short -> 72.dp
+                        wide -> 150.dp
+                        else -> 190.dp
+                    }
+                    Spacer(Modifier.height(clear))
+                    Head(title, stage, if (wide && !short) 150.dp else if (short) 96.dp else 112.dp)
                 }
             }
         }
@@ -96,7 +112,7 @@ private fun Modifier.page() = widthIn(max = 760.dp)
     .padding(horizontal = Edge)
 
 @Composable
-private fun Head(title: Title, stage: Stage, wide: Boolean) = Column(
+private fun Head(title: Title, stage: Stage, cover: Dp) = Column(
     verticalArrangement = Arrangement.spacedBy(16.dp),
 ) {
     Row(
@@ -107,7 +123,7 @@ private fun Head(title: Title, stage: Stage, wide: Boolean) = Column(
         Picture(
             title.poster,
             LocalFlight.current.arrives(Modifier)
-                .width(if (wide) 150.dp else 112.dp)
+                .width(cover)
                 .aspectRatio(2f / 3)
                 .clip(Corner),
         )
@@ -117,7 +133,7 @@ private fun Head(title: Title, stage: Stage, wide: Boolean) = Column(
                 title.name.length > 16 -> 32
                 else -> 42
             }
-            Loud(title.name, size, Modifier.rising(48.dp, 60), most = 4)
+            Named(title.name, size, Modifier.rising(48.dp, 60), most = 4)
             Column(Modifier.rising(48.dp, 110), Arrangement.spacedBy(8.dp)) {
                 if (title.facts.isNotEmpty()) Words(title.facts, 14, weight = 500)
                 title.rating?.let { Words("IMDb $it", 14, Ink.text, 600) }
@@ -185,7 +201,12 @@ fun EpisodeLine(
     Picture(
         episode.picture,
         Modifier
-            .width(124.dp)
+            // Less in a narrow place, for the words beside it.
+            .layout { picture, room ->
+                val wide = min(124.dp.roundToPx(), room.maxWidth / 3)
+                val placed = picture.measure(Constraints.fixedWidth(wide))
+                layout(placed.width, placed.height) { placed.place(0, 0) }
+            }
             .aspectRatio(16f / 9)
             .clip(Corner),
         fill = Ink.raised,

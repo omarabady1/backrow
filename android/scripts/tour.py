@@ -38,7 +38,18 @@ class Person(Phone):
 
     def there(self, pattern):
         return next((at for words, at in reversed(self.words())
-                     if re.fullmatch(pattern, words, re.IGNORECASE)), None)
+                     if re.fullmatch(pattern, words)), None)
+
+    def tap(self, pattern, seconds=40):
+        """Presses what's in front, where the page behind it has the same words."""
+        end = time.time() + seconds
+        while time.time() < end:
+            if at := self.there(pattern):
+                shell(f"input tap {at[0]} {at[1]}")
+                return
+            time.sleep(1)
+        self.picture("stuck")
+        self.finish(f"no '{pattern}' on screen, only {[words for words, _ in self.words()][:30]}")
 
     def expect(self, what, pattern, seconds=8):
         end = time.time() + seconds
@@ -146,7 +157,9 @@ def open_title(name):
         time.sleep(1)
     shell("input text '" + name.lower().replace(" ", "%s") + "'")
     time.sleep(4)
-    phone.tap(name)
+    # What was found has the name in its own letters, and what was typed hasn't.
+    at = phone.there(name) or phone.finish(f"{name} wasn't found")
+    shell(f"input tap {at[0]} {at[1]}")
     phone.wait_for("Play|Play S1 E1")
 
 
@@ -220,7 +233,10 @@ def pages(name):
         phone.back()
         phone.back()
         phone.tap("Home")
-        time.sleep(1)
+        time.sleep(1.5)
+        # Pressed again, it goes up to where the page begins.
+        phone.tap("Home")
+        time.sleep(1.5)
         phone.tap("Shows")
         time.sleep(3)
         phone.scroll_to("Check Show")
@@ -241,7 +257,7 @@ def away():
     # Back from everywhere, one step at a time.
     phone.tap("Movies")
     phone.back()
-    phone.expect("back from Movies goes to Home's own list", "Watch it")
+    phone.expect("back from Movies goes to Home's own list", "Check shows")
     open_title("Ticket Check")
     phone.back()
     phone.expect("back from a title goes to what was found", "Clear search")
@@ -249,7 +265,7 @@ def away():
     phone.expect("back clears the search", "Open a file")
     phone.back()
     phone.back()
-    phone.expect("back from Search goes Home", "Watch it")
+    phone.expect("back from Search goes Home", "Check movies")
 
     play("Ticket Check", "A link")
     time.sleep(8)
@@ -352,7 +368,7 @@ def trouble():
     phone.picture("offline-3-online-again")
     if phone.there("Try again"):
         phone.tap("Try again")
-    phone.expect("Home comes back with the internet", "Watch it", 25)
+    phone.expect("Home comes back with the internet", "Popular movies", 25)
     phone.picture("offline-4-after")
 
 
@@ -373,7 +389,7 @@ def motion():
     press(first)
     time.sleep(3)
     phone.film("3-another-right-after",
-               lambda: shell(f"input keyevent BACK; input tap {second[0]} {second[1]}"), 3)
+               lambda: shell(f"input keyevent BACK; sleep 0.5; input tap {second[0]} {second[1]}"), 3)
     phone.picture("4-the-second")
     phone.back(0)
     phone.back(2)

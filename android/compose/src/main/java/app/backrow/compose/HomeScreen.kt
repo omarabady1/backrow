@@ -36,6 +36,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -49,24 +50,28 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 
 private val Categories = listOf("Home", "Movies", "Shows", "Anime")
 private val PosterWide = 118.dp
 
 /** The first screen: what to carry on with, and the addons' lists. */
 @Composable
-fun HomeScreen(openAddons: () -> Unit) {
+fun HomeScreen(toTop: Flow<Unit>, openAddons: () -> Unit) {
     val home by Browse.home.collectAsState()
     val movie by Movies.now.collectAsState()
     BackHandler(home.category != "Home") { Browse.show("Home") }
     // Each of the four stays where it was scrolled to.
     val lists = Categories.associateWith { key(it) { rememberLazyListState() } }
+    LaunchedEffect(toTop) { toTop.collectLatest { lists.getValue(Categories[0]).animateScrollToItem(0) } }
     Lists(home, movie, lists[home.category] ?: lists.getValue(Categories[0]), openAddons)
 }
 
@@ -117,36 +122,50 @@ private fun Top(home: Home) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     val featured = home.featured
     val flight = LocalFlight.current
     val wide = maxWidth > 600.dp
-    val tall = if (wide) 380.dp else 460.dp
+    // On a phone on its side, the name and the button are there without scrolling.
+    val short = LocalConfiguration.current.screenHeightDp.dp < SHORT
+    val tall = when {
+        short -> 290.dp
+        wide -> 380.dp
+        else -> 460.dp
+    }
     if (featured != null) {
         Backdrop(featured.background, Modifier.height(tall))
     }
     Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
         Row(
-            Modifier.padding(Edge, 14.dp),
+            Modifier.padding(Edge, if (short) 10.dp else 14.dp),
             Arrangement.spacedBy(10.dp),
             Alignment.CenterVertically,
         ) {
             Mark()
             Loud("Back Row", 26)
+            if (short) Categories(home, PaddingValues(start = 10.dp))
         }
-        Choices(Categories, { it }, { it == home.category }, PaddingValues(horizontal = Edge)) {
-            Browse.show(it)
-        }
+        if (!short) Categories(home, PaddingValues(horizontal = Edge))
         if (featured == null) return@Column
-        Spacer(Modifier.height(if (wide) 70.dp else 150.dp))
+        val clear = when {
+            short -> 0.dp
+            wide -> 70.dp
+            else -> 150.dp
+        }
+        Spacer(Modifier.height(clear))
         Column(
             Modifier
                 .padding(Edge, 12.dp)
                 .widthIn(max = 520.dp),
             Arrangement.spacedBy(12.dp),
         ) {
-            Loud(featured.card.name, if (featured.card.name.length > 22) 34 else 46, most = 3)
+            Named(featured.card.name, if (featured.card.name.length > 22) 34 else 46, most = 3)
             featured.description?.let { Words(it, 15, most = 2) }
             Pill("Watch it", Paint.Pink) { flight.open(featured.card) }
         }
     }
 }
+
+@Composable
+private fun Categories(home: Home, edge: PaddingValues) =
+    Choices(Categories, { it }, { it == home.category }, edge) { Browse.show(it) }
 
 /** A wide picture that goes over into the page. */
 @Composable
@@ -194,7 +213,7 @@ private fun Watching(all: List<Started>) = Column(Modifier.padding(top = 10.dp))
                         .semantics { contentDescription = "Carry on with ${one.name}. ${one.line}" },
                 ) {
                     Picture(one.picture ?: one.wide, Modifier.fillMaxSize(), or = one.wide) {
-                        Loud(one.name, 20, Modifier.padding(12.dp), most = 2)
+                        Named(one.name, 20, Modifier.padding(12.dp), most = 2)
                     }
                     RoundButton(
                         Icon.CLOSE,
