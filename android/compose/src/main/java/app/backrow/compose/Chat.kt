@@ -69,13 +69,16 @@ fun isTyping(): Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
 /** What was said, and a field for more. */
 @Composable
-fun ChatPart(panels: Panels, modifier: Modifier) {
+fun ChatPart(room: Room, panels: Panels, modifier: Modifier) {
     val chat by Chat.now.collectAsState()
     // The next message gets the movie's time.
     val clock by Movies.clock.collectAsState()
     val send = {
-        Chat.send(panels.draft)
-        panels.draft = ""
+        // Cut off, it stays here until it can be sent.
+        if (room.online) {
+            Chat.send(panels.draft)
+            panels.draft = ""
+        }
     }
     Column(modifier, Arrangement.spacedBy(8.dp)) {
         if (chat.isEmpty()) {
@@ -91,7 +94,7 @@ fun ChatPart(panels: Panels, modifier: Modifier) {
         Entry(
             "Message",
             panels.draft,
-            "Message at ${clockFace(clock.time)}",
+            if (room.online) "Message at ${clockFace(clock.time)}" else "Connecting again…",
             KeyboardOptions(
                 capitalization = KeyboardCapitalization.Sentences,
                 imeAction = ImeAction.Send,
@@ -101,7 +104,7 @@ fun ChatPart(panels: Panels, modifier: Modifier) {
                 Box(
                     Modifier
                         .clip(Corner)
-                        .background(Ink.pink)
+                        .background(changing(Ink.pink.copy(alpha = if (room.online) 1f else 0.4f)))
                         .clickable(onClick = send)
                         .padding(14.dp, 14.dp),
                 ) { Words("Send", 14, Ink.page, 700) }

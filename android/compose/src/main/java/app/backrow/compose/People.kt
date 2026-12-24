@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -27,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 /** This many seats show at the top. */
@@ -90,6 +93,30 @@ fun PeopleList(room: Room, panels: Panels, modifier: Modifier = Modifier) = Colu
     }
 }
 
+/** The panel at the side leaves a small phone no room for more than a line. It has a list itself. */
+@Composable
+private fun isTight(panels: Panels) = isLow() && panels.side != null
+
+/** Who the movie waits for. It goes on by itself, or without them. */
+@Composable
+fun WaitsFor(waits: Waits, room: Room?, panels: Panels) = Column(
+    Modifier
+        .widthIn(max = 440.dp)
+        .clip(RoundedCornerShape(12.dp))
+        .background(Ink.page.copy(alpha = 0.93f))
+        .padding(if (isLow()) 16.dp else 24.dp, if (isLow()) 12.dp else 18.dp),
+    Arrangement.spacedBy(8.dp),
+    Alignment.CenterHorizontally,
+) {
+    Loud(waits.title, if (isLow()) 22 else 26, most = 2, align = TextAlign.Center)
+    Words(waits.why, if (isLow()) 14 else 15, align = TextAlign.Center)
+    room?.people?.find { it.id == waits.remove && !isTight(panels) }?.let {
+        WideButton("Remove ${it.name}", Paint.Dark, Modifier.padding(top = 4.dp)) {
+            panels.question = PartyQuestion.Remove(it)
+        }
+    }
+}
+
 /** While the movie is stopped: who has pressed play, and who the others still wait for. */
 @Composable
 fun WhoIsReady(room: Room, panels: Panels) = Row(
@@ -101,7 +128,23 @@ fun WhoIsReady(room: Room, panels: Panels) = Row(
     Arrangement.spacedBy(10.dp),
     Alignment.CenterVertically,
 ) {
-    for ((person, head) in everyone(room)) {
+    val gone = room.people.filter { !it.here }
+    val how = when (gone.size) {
+        0 -> "${room.people.count { it.ready }} of ${room.people.size} ready"
+        1 -> "Waiting for ${gone[0].name} to come back"
+        else -> "Waiting for ${gone.size} people to come back"
+    }
+    // Someone who can't come back holds everyone up, so the way out is right here.
+    if (gone.isNotEmpty()) {
+        Words(how, 14, Ink.text, 600)
+        if (room.canRemove && !isTight(panels)) {
+            WideButton("Remove ${gone[0].name}", Paint.Dark, Modifier) {
+                panels.question = PartyQuestion.Remove(gone[0])
+            }
+        }
+    }
+    val seated = if (isTight(panels)) emptyList() else everyone(room)
+    for ((person, head) in seated) {
         val state = when {
             !person.here -> "cut off"
             person.ready -> "ready"
@@ -139,17 +182,5 @@ fun WhoIsReady(room: Room, panels: Panels) = Row(
             )
         }
     }
-    val gone = room.people.filter { !it.here }
-    val how = when (gone.size) {
-        0 -> "${room.people.count { it.ready }} of ${room.people.size} ready"
-        1 -> "Waiting for ${gone[0].name} to come back"
-        else -> "Waiting for ${gone.size} people to come back"
-    }
-    Words(how, 14, Ink.text, 600)
-    // Someone who can't come back holds everyone up, so the way out is right here.
-    if (gone.isNotEmpty() && room.canRemove) {
-        WideButton("Remove ${gone[0].name}", Paint.Dark, Modifier) {
-            panels.question = PartyQuestion.Remove(gone[0])
-        }
-    }
+    if (gone.isEmpty()) Words(how, 14, Ink.text, 600)
 }

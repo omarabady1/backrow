@@ -82,6 +82,9 @@ data class Deed(
     val lasts: Boolean,
 )
 
+/** Who the movie waits for, and why. [remove] is someone who may not come back. */
+data class Waits(val title: String, val why: String, val remove: String?)
+
 /** How a party ended for this person. */
 data class Closed(val reason: String, val movie: String?, val people: Int, val messages: Int)
 
@@ -98,7 +101,8 @@ data class Room(
     val people: List<Person>,
     /** Stopped, and goes on once everyone has pressed play. */
     val asksEveryone: Boolean,
-    val waiting: Boolean,
+    /** The movie waits, and goes on by itself. */
+    val waits: Waits?,
     val canRemove: Boolean,
     val deed: Deed?,
     val driftMs: Int?,
@@ -177,7 +181,9 @@ object Party {
             )
         },
         asksEveryone = room.getBoolean("asks_everyone"),
-        waiting = room.getBoolean("waiting"),
+        waits = room.optJSONObject("waits")?.run {
+            Waits(getString("title"), getString("why"), text("remove"))
+        },
         canRemove = room.getBoolean("can_remove"),
         deed = room.optJSONObject("deed")?.run {
             Deed(getLong("number"), getString("line"), getBoolean("lasts"))
@@ -200,11 +206,14 @@ fun JoinOver(close: () -> Unit) {
     val focus = LocalFocusManager.current
     val leave: () -> Unit = {
         focus.clearFocus()
+        // What was wrong with a code isn't about the page.
+        if (Movies.now.value.notice != null) Movies.forgetNotice()
         scope.launch {
             opening.leave()
             close()
         }
     }
+    LaunchedEffect(Unit) { if (Movies.now.value.notice != null) Movies.forgetNotice() }
     BackHandler(onBack = leave)
     BoxWithConstraints(
         Modifier

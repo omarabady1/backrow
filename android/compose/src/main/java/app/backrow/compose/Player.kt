@@ -126,7 +126,7 @@ private fun syncLine(s: Movie, room: Room): String = when {
         val drift = "%+d ms".format(room.driftMs)
         if (abs(room.driftMs) < 300) "In sync · $drift" else "Catching up · $drift"
     }
-    room.waiting -> "Waiting for someone's copy"
+    room.waits != null -> "Waiting"
     s.playing -> "Starting…"
     else -> "Connected"
 }
@@ -194,51 +194,61 @@ private fun BoxScope.Middle(s: Movie, room: Room?, panels: Panels, touched: () -
         }
         return Words(line, 17, Ink.text, 500, Modifier.align(Alignment.Center))
     }
+    // It can only wait too, so there's nothing to press but the way on without them.
+    Comes(room?.waits, Modifier.align(Alignment.Center), rises(24.dp), sinks(24.dp)) {
+        WaitsFor(it, room, panels)
+    }
     val asks = room?.takeIf { it.asksEveryone }
     val ready = asks?.me?.ready == true
-    Column(
+    AnimatedVisibility(
+        room?.waits == null,
         Modifier.align(Alignment.Center),
-        Arrangement.spacedBy(14.dp),
-        Alignment.CenterHorizontally,
+        appears(),
+        fadesAway(),
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(36.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (s.hasBefore) {
-                RoundButton(Icon.PREVIOUS, "Previous episode", 56.dp, 28.dp, press = Movies::before)
-            }
-            RoundButton(Icon.BACK, "Back 10 seconds", 56.dp, 30.dp) {
-                touched()
-                Movies.jump(-JUMP_SEC)
-            }
-            val (label, face) = when {
-                s.playing -> "Pause" to Icon.PAUSE
-                ready -> "You're ready. Waiting for the others" to Icon.CHECK
-                else -> "Play" to Icon.PLAY
-            }
-            RoundButton(
-                face,
-                label,
-                76.dp,
-                36.dp,
-                if (ready) Ink.pink else Ink.text,
-                Ink.page,
-                !ready,
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(36.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                touched()
-                if (ready) Party.notReady() else Movies.togglePlay()
+                if (s.hasBefore) {
+                    RoundButton(Icon.PREVIOUS, "Previous episode", 56.dp, 28.dp, press = Movies::before)
+                }
+                RoundButton(Icon.BACK, "Back 10 seconds", 56.dp, 30.dp) {
+                    touched()
+                    Movies.jump(-JUMP_SEC)
+                }
+                val (label, face) = when {
+                    s.playing -> "Pause" to Icon.PAUSE
+                    ready -> "You're ready. Waiting for the others" to Icon.CHECK
+                    else -> "Play" to Icon.PLAY
+                }
+                RoundButton(
+                    face,
+                    label,
+                    76.dp,
+                    36.dp,
+                    if (ready) Ink.pink else Ink.text,
+                    Ink.page,
+                    !ready,
+                ) {
+                    touched()
+                    if (ready) Party.notReady() else Movies.togglePlay()
+                }
+                RoundButton(Icon.FORWARD, "Forward 10 seconds", 56.dp, 30.dp) {
+                    touched()
+                    Movies.jump(JUMP_SEC)
+                }
+                if (s.hasAfter) {
+                    RoundButton(Icon.NEXT, "Next episode", 56.dp, 28.dp, press = Movies::after)
+                }
             }
-            RoundButton(Icon.FORWARD, "Forward 10 seconds", 56.dp, 30.dp) {
-                touched()
-                Movies.jump(JUMP_SEC)
-            }
-            if (s.hasAfter) {
-                RoundButton(Icon.NEXT, "Next episode", 56.dp, 28.dp, press = Movies::after)
-            }
+            // The movie goes on once everyone has pressed play: this says who has.
+            Comes(asks, enter = appears(), exit = fadesAway()) { WhoIsReady(it, panels) }
         }
-        // The movie goes on once everyone has pressed play: this says who has.
-        Comes(asks, enter = appears(), exit = fadesAway()) { WhoIsReady(it, panels) }
     }
 }
 

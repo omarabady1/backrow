@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -355,10 +356,20 @@ private fun WaitingRoom(s: Movie, room: Room, panels: Panels, stage: Stage) = Co
         .safeDrawingPadding()
         .verticalScroll(rememberScrollState())
         .padding(Edge, 28.dp)
-        .widthIn(max = 480.dp),
+        // In the middle of a wide screen.
+        .wrapContentWidth()
+        .widthIn(max = 560.dp),
     Arrangement.spacedBy(14.dp),
 ) {
     NoticeLine(s)
+    if (room.people.isEmpty()) {
+        Block {
+            Loud("Finding your seat", 30)
+            Words("Connecting to the party…", 16)
+        }
+        WideButton("Leave", Paint.Dark) { panels.leave() }
+        return@Column
+    }
     // First, since everyone waits for it.
     Block {
         if (s.needsFile != null) {
@@ -390,14 +401,14 @@ private fun WaitingRoom(s: Movie, room: Room, panels: Panels, stage: Stage) = Co
     Block {
         Words("Friends join with this code, on a PC too", 15)
         Loud(room.code ?: "•••• ••••", 52)
-        Invite(room)
+        Invite(room, spelled = false)
     }
     Block {
-        Words(if (room.online) "Who's here" else "Connecting…", 15)
+        Words(if (room.online) "Who's here" else "Connecting again…", 15)
         PeopleList(room, panels)
     }
     if (room.hasCompany) {
-        Block { ChatPart(panels, Modifier.height(260.dp)) }
+        Block { ChatPart(room, panels, Modifier.height(260.dp)) }
     }
     WideButton("Leave", Paint.Dark) { panels.leave() }
 }

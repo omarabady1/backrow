@@ -177,11 +177,23 @@ fun PartyButtons(room: Room, panels: Panels) {
     }
 }
 
+/** A phone this low, held sideways, has little room between the bars over the movie. */
+private const val LOW = 400
+
+@Composable
+fun isLow() = LocalConfiguration.current.screenHeightDp < LOW
+
 /** Who did what to the movie, in poster letters: for a moment, or as long as a pause lasts. */
 @Composable
 fun News(room: Room, panels: Panels) {
     val stays = room.deed.takeIf { room.hasCompany && it?.lasts == true }
-    Comes(panels.news ?: stays, enter = appears(), exit = fadesAway()) { Loud(it.line, 26) }
+    // The one it waits for is said in the middle already.
+    val now = (panels.news ?: stays).takeIf { room.waits == null }
+    Comes(now, enter = appears(), exit = fadesAway()) {
+        // On a low phone it ends before the play button, which is lower only beside the panel.
+        val most = if (isLow() && panels.side == null) 0.36f else 1f
+        Loud(it.line, if (isLow()) 22 else 26, Modifier.fillMaxWidth(most), most = 1)
+    }
 }
 
 /** What the party has over the movie, besides the controls. */
@@ -243,7 +255,7 @@ private fun SidePanel(side: Side, room: Room, panels: Panels) {
                 )
                 Invite(room)
             }
-            Side.Chat -> ChatPart(panels, Modifier.weight(1f))
+            Side.Chat -> ChatPart(room, panels, Modifier.weight(1f))
         }
     }
 }

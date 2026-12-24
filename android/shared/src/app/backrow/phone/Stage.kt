@@ -100,12 +100,16 @@ class Stage(private val activity: Activity) {
         if (on || picked == null) Native.send("movie", """{"do":"screen","shown":$on}""")
     }
 
-    /** Says whether the internet is one that's paid by how much is used. */
+    /** Says when it's another one, and whether it's one that's paid by how much is used. */
     private fun followConnection(app: Context) {
         if (following) return
         following = true
         val network = app.getSystemService(ConnectivityManager::class.java)
         network.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            // The room's connection was on the last one.
+            override fun onAvailable(which: Network) =
+                Native.send("movie", """{"do":"newNetwork"}""")
+
             override fun onCapabilitiesChanged(which: Network, can: NetworkCapabilities) {
                 val metered = !can.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                 Native.send("movie", """{"do":"connection","metered":$metered}""")
