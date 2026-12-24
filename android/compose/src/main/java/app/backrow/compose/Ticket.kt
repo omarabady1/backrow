@@ -97,6 +97,8 @@ class Opening {
     private val print = Animatable(0f)
     private val rest = Animatable(0f)
     private val dim = Animatable(0f)
+    private val rip = Animatable(0f)
+    private val fall = Animatable(0f)
     val printed get() = print.value
 
     /** How much of the page under it is dimmed, from 0 to 1. */
@@ -137,6 +139,16 @@ class Opening {
         }
     }
 
+    /** They're in: the stub is torn off and drops, and the rest goes back up. */
+    suspend fun tear() = coroutineScope {
+        // Whatever it was still doing. The stub hangs down by now.
+        launch { fold.snapTo(1f) }
+        rip.animateTo(1f, tween(170, easing = FastOutSlowInEasing))
+        launch { dim.animateTo(0f, tween(380, easing = LinearEasing)) }
+        launch { fall.animateTo(1f, tween(560, easing = LinearEasing)) }
+        slide.animateTo(0f, tween(430, delayMillis = 90, easing = FastOutLinearInEasing))
+    }
+
     /** The whole ticket, which ends up turned by this many degrees. */
     fun whole(beside: Boolean, askew: Float) = Modifier.graphicsLayer {
         // Folded, it's only as tall as its main part.
@@ -150,7 +162,13 @@ class Opening {
         .graphicsLayer {
             val folded = (1f - fold.value) * 90f
             cameraDistance = 14f
-            if (beside) {
+            if (rip.value > 0f) {
+                // From one end of the tear to the other, and then as things fall.
+                transformOrigin = TransformOrigin(0f, if (beside) 1f else 0f)
+                rotationZ = 7f * rip.value + 22f * fall.value
+                translationY = 12.dp.toPx() * rip.value + 2200.dp.toPx() * fall.value * fall.value
+                translationX = 60.dp.toPx() * fall.value
+            } else if (beside) {
                 transformOrigin = TransformOrigin(0f, 0.5f)
                 rotationY = folded
             } else {

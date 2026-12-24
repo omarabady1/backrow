@@ -1,6 +1,5 @@
 package app.backrow.compose
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -20,7 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,21 +53,20 @@ fun Faces(room: Room, press: () -> Unit) = Row(
     Arrangement.spacedBy(4.dp),
     Alignment.CenterVertically,
 ) {
-    for ((_, head) in everyone(room).filter { it.second != null }.take(MOST_SEATS)) {
-        Seat(head, false, 26.dp)
-    }
+    val seats = everyone(room).filter { it.second != null }.take(MOST_SEATS)
+    Arrivals(seats, { it.first.id }, widens(), narrows()) { (_, head) -> Seat(head, false, 26.dp) }
     Words("${room.here} here", 14, Ink.text, 700, Modifier.padding(start = 6.dp))
 }
 
 /** Everyone, with how they're doing. The host can remove people here. */
 @Composable
 fun PeopleList(room: Room, panels: Panels, modifier: Modifier = Modifier) = Column(modifier) {
-    for ((person, head) in everyone(room)) {
+    Arrivals(everyone(room), { it.first.id }, opens(), closes()) { (person, head) ->
         Row(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 60.dp)
-                .alpha(if (person.here) 1f else 0.6f),
+                .alpha(changing(if (person.here) 1f else 0.6f)),
             Arrangement.spacedBy(12.dp),
             Alignment.CenterVertically,
         ) {
@@ -144,7 +141,7 @@ fun WhoIsReady(room: Room, panels: Panels) = Row(
         }
     }
     val seated = if (isTight(panels)) emptyList() else everyone(room)
-    for ((person, head) in seated) {
+    Arrivals(seated, { it.first.id }, widens(), narrows()) { (person, head) ->
         val state = when {
             !person.here -> "cut off"
             person.ready -> "ready"
@@ -157,11 +154,7 @@ fun WhoIsReady(room: Room, panels: Panels) = Row(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box {
-                val strength by animateFloatAsState(
-                    if (person.ready) 1f else 0.45f,
-                    settles(COMES),
-                    label = "ready",
-                )
+                val strength = changing(if (person.ready) 1f else 0.45f)
                 Seat(head, false, 46.dp, Modifier.alpha(strength))
                 Ticked(person.ready, Modifier.align(Alignment.BottomEnd).offset(4.dp, 2.dp)) {
                     Box(

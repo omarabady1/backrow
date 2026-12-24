@@ -9,11 +9,15 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
@@ -26,15 +30,18 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,6 +115,11 @@ fun opens(): EnterTransition =
 fun closes(): ExitTransition =
     shrinkVertically(settles(GOES, IntSize.VisibilityThreshold), Alignment.Top) + fadesAway()
 
+/** [opens], for something in a row. */
+fun widens(): EnterTransition = expandHorizontally(settles(TRAVELS, IntSize.VisibilityThreshold)) + appears()
+
+fun narrows(): ExitTransition = shrinkHorizontally(settles(GOES, IntSize.VisibilityThreshold)) + fadesAway()
+
 /** What's coming or going around here, so that its parts can each do that their own way. */
 private val LocalComing = compositionLocalOf<AnimatedVisibilityScope?> { null }
 
@@ -131,6 +143,47 @@ fun <T : Any> Comes(
         CompositionLocalProvider(LocalComing provides this) {
             last.what?.let { content(it) }
         }
+    }
+}
+
+/** Whether what's drawn here just joined the others in [Arrivals]. */
+val LocalArriving = compositionLocalOf { false }
+
+private class Arrival<T>(val key: Any, what: T, val isNew: Boolean) {
+    var what by mutableStateOf(what)
+    val shown = MutableTransitionState(!isNew).apply { targetState = true }
+}
+
+/** A few things in a row or column that come and go one by one, and the others make room. */
+@Composable
+fun <T> Arrivals(
+    all: List<T>,
+    key: (T) -> Any,
+    enter: EnterTransition,
+    exit: ExitTransition,
+    content: @Composable (T) -> Unit,
+) {
+    val here = remember { all.map { Arrival(key(it), it, false) }.toMutableStateList() }
+    LaunchedEffect(all) {
+        val keys = all.map(key)
+        for ((at, one) in all.withIndex()) {
+            val known = here.find { it.key == keys[at] }
+            if (known != null) {
+                known.what = one
+                known.shown.targetState = true
+            } else {
+                // After whoever is before them, wherever those who are leaving still are.
+                val before = here.indexOfLast { it.key in keys.take(at) }
+                here.add(before + 1, Arrival(keys[at], one, true))
+            }
+        }
+        for (gone in here) if (gone.key !in keys) gone.shown.targetState = false
+    }
+    for (one in here) key(one.key) {
+        AnimatedVisibility(one.shown, enter = enter, exit = exit) {
+            CompositionLocalProvider(LocalArriving provides one.isNew) { content(one.what) }
+        }
+        if (one.shown.isIdle && !one.shown.currentState) SideEffect { here.remove(one) }
     }
 }
 
@@ -164,6 +217,12 @@ fun LazyItemScope.softly(): Modifier =
 @Composable
 fun changing(color: Color): Color {
     val now by animateColorAsState(color, settles(COMES), label = "color")
+    return now
+}
+
+@Composable
+fun changing(amount: Float): Float {
+    val now by animateFloatAsState(amount, settles(COMES), label = "amount")
     return now
 }
 

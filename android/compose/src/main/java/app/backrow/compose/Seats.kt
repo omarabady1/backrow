@@ -1,14 +1,22 @@
 package app.backrow.compose
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.Dp
 
@@ -60,9 +68,22 @@ fun heads(ids: List<String>): List<Int> {
     return taken
 }
 
-/** A seat, with a head over it when it's taken. A pink one stands out from the row. */
+/** How far down behind the seat a head goes. */
+private const val DOWN = 96f
+
+/**
+ * A seat, with a head over it when it's taken. A pink one stands out from the row. Whoever comes
+ * while it's on screen sits up in it, and whoever goes ducks behind it.
+ */
 @Composable
 fun Seat(head: Int?, pink: Boolean, width: Dp, modifier: Modifier = Modifier) {
+    val comes = LocalArriving.current
+    val up = remember { Animatable(if (head != null && !comes) 1f else 0f) }
+    LaunchedEffect(head != null) {
+        if (head != null) up.animateTo(1f, spring(0.65f, 190f)) else up.animateTo(0f, settles(GENTLY))
+    }
+    var last by remember { mutableStateOf(head) }
+    if (head != null) last = head
     val (back, pad, arms) = remember(pink) {
         val middle = Color(0xFFE0444B)
         if (pink) {
@@ -73,7 +94,14 @@ fun Seat(head: Int?, pink: Boolean, width: Dp, modifier: Modifier = Modifier) {
     }
     Canvas(modifier.size(width, width * SEAT_TALL)) {
         scale(size.width / 200f, pivot = Offset.Zero) {
-            if (head != null) drawPath(Shapes.heads[head], Ink.pink)
+            val shown = last
+            if (shown != null && up.value > 0.02f) {
+                clipRect(top = -40f, right = 200f, bottom = 200f * SEAT_TALL) {
+                    translate(top = (1f - up.value) * DOWN) {
+                        drawPath(Shapes.heads[shown], Ink.pink)
+                    }
+                }
+            }
             drawPath(Shapes.back, back)
             drawPath(Shapes.pad, pad)
             drawPath(Shapes.arms, arms)

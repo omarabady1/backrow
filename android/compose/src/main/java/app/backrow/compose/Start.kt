@@ -29,8 +29,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
@@ -59,7 +59,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.backrow.phone.MovieView
 import app.backrow.phone.Stage
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 
 private enum class Tab(val label: String, val icon: String) {
@@ -69,8 +68,6 @@ private enum class Tab(val label: String, val icon: String) {
     Addons("Addons", Icon.ADDONS),
     Settings("Settings", Icon.SETTINGS),
 }
-
-private const val FADED_MS = 600L
 
 @Composable
 fun BackRow(stage: Stage, problem: String) {
@@ -82,12 +79,6 @@ fun BackRow(stage: Stage, problem: String) {
     val places = rememberSaveableStateHolder()
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var joining by rememberSaveable { mutableStateOf(false) }
-    // The ticket is used up once the party is there, and has faded away.
-    LaunchedEffect(party.room?.id) {
-        if (party.room == null) return@LaunchedEffect
-        delay(FADED_MS)
-        joining = false
-    }
     // Someone new says their name first, on the ticket.
     LaunchedEffect(party.invited) {
         if (party.invited?.asks != false) return@LaunchedEffect
@@ -117,9 +108,9 @@ fun BackRow(stage: Stage, problem: String) {
             ) {
                 places.SaveableStateProvider("browsing") {
                     Browsing(tab, problem, stage) { if (it == Tab.Join) joining = true else tab = it }
-                    if (joining) JoinOver { joining = false }
                 }
             }
+            if (joining) JoinOver(isIn = party.room?.online == true) { joining = false }
             PartyLayer(party, panels) { stage.pick(Movies::open) }
             val panel by Browse.panel.collectAsState()
             Comes(panel) { EpisodePanel(it) }

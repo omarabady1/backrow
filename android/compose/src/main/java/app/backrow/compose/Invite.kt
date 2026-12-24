@@ -67,8 +67,9 @@ private fun CopyButton(label: String, does: String, text: String?, paint: Paint)
         contentAlignment = Alignment.Center,
     ) {
         // Keeps its width, so that nothing moves.
-        val shown = Modifier.alpha(if (copied) 0f else 1f)
+        val done = changing(if (copied) 1f else 0f)
+        val shown = Modifier.alpha(1f - done)
         Words(label, 14, paint.words, 700, shown, oneLine = true, clock = true)
-        if (copied) Words("Copied", 14, paint.words, 700, oneLine = true)
+        if (done > 0f) Words("Copied", 14, paint.words, 700, Modifier.alpha(done), oneLine = true)
     }
 }
