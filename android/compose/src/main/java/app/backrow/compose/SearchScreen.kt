@@ -47,7 +47,12 @@ fun SearchScreen(stage: Stage) {
         typed = words
         Browse.search(words)
     }
-    LaunchedEffect(Unit) { if (typed.isEmpty()) field.requestFocus() }
+    // Only the first time, or the keyboard comes up after every movie that was opened here.
+    var came by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (typed.isEmpty() && !came) field.requestFocus()
+        came = true
+    }
     BackHandler(typed.isNotEmpty()) { change("") }
     Column(
         Modifier
