@@ -130,12 +130,19 @@ tap("Home")
 shell("input swipe 500 1700 500 900 400")
 time.sleep(1)
 picture("1-home")
-if tap("Open a file"):
-    time.sleep(3)
-    if not any(words == "sample.mkv" for words, _ in nodes()):
+
+
+def choose(name):
+    """Android's own list of files."""
+    time.sleep(2)
+    if not any(words == name for words, _ in nodes()):
         tap("Show roots")
         tap("Downloads")
-    tap("sample.mkv")
+    tap(name)
+
+
+if tap("Open a file"):
+    choose("sample.mkv")
     time.sleep(8)
 
 
@@ -217,14 +224,18 @@ for wanted in ['"Omar" at', "hello there", 'closed="kicked"']:
     if wanted not in said:
         problems.append(f"the friend never had {wanted}")
 
-# The other way round: a friend's party, joined from the phone with their code. The friend starts
-# last, since the sample is a minute long.
+# The other way round: a friend's party, joined from the phone with their code. The movie is one
+# this phone hasn't opened before, or it would open by itself: the sample with a few empty bytes
+# more. The friend starts last, since it's a minute long.
+another = "/tmp/another.mkv"
+Path(another).write_bytes(Path(sample).read_bytes() + b"\xec\x84back")
+adb("push", another, "/sdcard/Download/another.mkv")
 if tap("Join a party"):
     tap("Your friend's 8-digit code")
 theirs = pictures / "host.txt"
 with open(theirs, "w") as said:
     host = subprocess.Popen(
-        [f"{tools}/friend", server, "start", sample, "240"], stdout=said, stderr=subprocess.STDOUT
+        [f"{tools}/friend", server, "start", another, "240"], stdout=said, stderr=subprocess.STDOUT
     )
 
 
@@ -249,9 +260,8 @@ if code:
     picture("15-waiting-room")
     shows("Friend", "Open your copy")
     if tap("Choose it on this phone"):
-        time.sleep(3)
+        choose("another.mkv")
         chosen = len(theirs.read_text())
-        tap("sample.mkv")
         both = r"here=2 playing=(true)"
         if not host_says(both, 15, chosen, needed=False):
             # The room may have stopped for this phone, and then everyone presses play.
