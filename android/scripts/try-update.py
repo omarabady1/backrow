@@ -23,16 +23,16 @@ from pathlib import Path
 
 from PIL import Image
 
-unsigned, pictures = map(Path, sys.argv[1:])
+unsigned, pictures = (Path(path).resolve() for path in sys.argv[1:])
 pictures.mkdir(parents=True, exist_ok=True)
-scripts = Path(__file__).parent
+scripts = Path(__file__).resolve().parent
 site = Path(tempfile.mkdtemp())
 package = "app.backrow"
 here = "http://127.0.0.1:8788/android/android.yml"
 
 
 def run(*args, **more):
-    return subprocess.run(args, check=True, capture_output=True, text=True, **more).stdout
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE, text=True, **more).stdout
 
 
 def make_key(name):
@@ -146,7 +146,6 @@ def ready(version):
     wait_for(rf"BackRow {re.escape(version)} is ready", 180)
 
 
-os.chdir(site)
 handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(site))
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 8788), handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
