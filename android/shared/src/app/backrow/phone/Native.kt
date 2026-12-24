@@ -4,38 +4,50 @@ import android.content.Context
 import android.view.Surface
 
 /**
- * The part of the app written in Rust (`android/engine`): mpv playing the movie, the room,
- * and staying in step with it. The names here are the names there.
+ * The part of the app written in Rust (`android/engine`): everything but the screens. The names
+ * here are the names there.
  */
 object Native {
-    /** Called from any thread when [snapshot] has something new. */
+    /** Called from any thread when what an area shows changed: its name, and its JSON. */
     @Volatile
-    var onChange: (() -> Unit)? = null
+    var onChange: ((String, String) -> Unit)? = null
+
+    /** Opens the files a person picked. */
+    @Volatile
+    var files: PickedFiles? = null
 
     fun load() {
         System.loadLibrary("mpv")
         System.loadLibrary("backrow_phone")
     }
 
-    external fun prepare(context: Context, data: String, server: String)
+    /**
+     * Before anything else. [data] is a folder for settings, and [movies] one for downloads.
+     * [server] is another room server for testing, or nothing.
+     */
+    external fun prepare(context: Context, data: String, movies: String, server: String)
 
-    /** Starts the engine. Gives what went wrong, or nothing. */
+    /** Starts it, or finds it running. Gives what went wrong, or nothing. */
     external fun start(): String
 
-    /** What to show, as JSON. */
-    external fun snapshot(): String
+    /** What the person did in an area, as JSON. */
+    external fun send(area: String, command: String)
 
-    /** What the person did, as JSON. */
-    external fun send(command: String)
-
-    external fun open(address: String, name: String, size: Long)
+    /** The picture at an addon's address, as the file it is. Waits for it. */
+    external fun picture(address: String): ByteArray?
 
     external fun surface(surface: Surface?)
 
     external fun surfaceSize(width: Int, height: Int)
 
-    /** Called by the Rust part, from any thread. */
-    fun changed() {
-        onChange?.invoke()
+    // The rest is called by the Rust part, from any thread.
+
+    fun changed(area: String, json: String) {
+        onChange?.invoke(area, json)
     }
+
+    /** Opens a picked file for the Rust part, which closes it. Gives -1 when it can't. */
+    fun openFile(address: String): Int = files?.open(address) ?: -1
+
+    fun fileName(address: String): String = files?.name(address) ?: "Movie"
 }

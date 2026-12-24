@@ -6,6 +6,7 @@ on:
     branches: [android-test-apps]
     paths:
       - android/**
+      - rust/src/**
       - "!android/*.md"
       - .github/workflows/android-test-apps.yml
 

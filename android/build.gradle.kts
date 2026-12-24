@@ -41,12 +41,10 @@ subprojects {
                 sourceCompatibility = JavaVersion.VERSION_17
                 targetCompatibility = JavaVersion.VERSION_17
             }
-            androidResources { noCompress += "mkv" }
             // The package's own way into mpv, which the engine doesn't use.
             packaging { jniLibs.excludes += "**/libplayer.so" }
             sourceSets.getByName("main") {
                 kotlin.directories.add(rootProject.file("shared/src").path)
-                assets.directories.add(rootProject.file("sample").path)
                 // From build-rust.sh.
                 jniLibs.directories.add(layout.buildDirectory.dir("rust").get().asFile.path)
             }

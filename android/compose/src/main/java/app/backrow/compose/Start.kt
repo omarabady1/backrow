@@ -36,22 +36,23 @@ import app.backrow.phone.Stage
 
 @Composable
 fun BackRow(stage: Stage, problem: String) {
-    val s by Party.snapshot.collectAsState()
+    val movie by Movies.now.collectAsState()
+    val party by Party.now.collectAsState()
     val assets = LocalContext.current.assets
     CompositionLocalProvider(LocalLetters provides remember { Letters(assets) }) {
-        LaunchedEffect(s.hasMovie) { stage.watch(s.hasMovie) }
-        BackHandler(s.hasMovie || s.room != null) { Party.leave() }
+        LaunchedEffect(movie.isOpen) { stage.watch(movie.isOpen) }
+        BackHandler(movie.isOpen || party.room != null) { Movies.leave() }
         Box(Modifier.fillMaxSize()) {
             // Always there, so mpv keeps its screen from one movie to the next.
             AndroidView(::MovieView, Modifier.fillMaxSize())
-            if (s.hasMovie) Player(s) else Page(s, problem, stage)
+            if (movie.isOpen) Player(movie, party.room) else Page(movie, party, problem, stage)
         }
     }
 }
 
 /** Before the movie: joining or starting a party, and picking what to play. */
 @Composable
-private fun Page(s: Snapshot, problem: String, stage: Stage) = Box(
+private fun Page(s: Movie, party: PartyNow, problem: String, stage: Stage) = Box(
     Modifier
         .fillMaxSize()
         .background(Ink.page)
@@ -77,14 +78,14 @@ private fun Page(s: Snapshot, problem: String, stage: Stage) = Box(
         }
         if (problem.isNotEmpty()) Words("The player couldn't start: $problem", 15, Ink.warning)
         NoticeLine(s)
-        val room = s.room
-        if (room == null) Beginning(s, stage) else WaitingRoom(s, room, stage)
+        val room = party.room
+        if (room == null) Beginning(party, stage) else WaitingRoom(s, room, stage)
     }
 }
 
 /** What went wrong or changed, until it's pressed away. */
 @Composable
-fun NoticeLine(s: Snapshot) {
+fun NoticeLine(s: Movie) {
     val notice = s.notice ?: return
     Words(
         notice,
@@ -94,20 +95,18 @@ fun NoticeLine(s: Snapshot) {
         Modifier
             .clip(Corner)
             .background(Ink.raised)
-            .clickable { Party.forgetNotice() }
+            .clickable { Movies.forgetNotice() }
             .padding(14.dp, 10.dp),
     )
 }
 
-/** The two ways to a movie that's on the phone. */
+/** The way to a movie that's on the phone. */
 @Composable
-private fun Movies(own: String, stage: Stage) {
-    WideButton(own, Paint.Red) { stage.pickMovie() }
-    WideButton("Play the sample movie", Paint.Dark) { stage.playSample() }
-}
+private fun OwnMovie(label: String, stage: Stage) =
+    WideButton(label, Paint.Red) { stage.pick(Movies::open) }
 
 @Composable
-private fun Beginning(s: Snapshot, stage: Stage) {
+private fun Beginning(s: PartyNow, stage: Stage) {
     var name by rememberSaveable { mutableStateOf("") }
     var invite by rememberSaveable { mutableStateOf("") }
     val join = { Party.join(name, invite) }
@@ -126,12 +125,12 @@ private fun Beginning(s: Snapshot, stage: Stage) {
     }
     Block {
         Loud("Try it alone", 30)
-        Movies("Choose a movie on this phone", stage)
+        OwnMovie("Choose a movie on this phone", stage)
     }
 }
 
 @Composable
-private fun WaitingRoom(s: Snapshot, room: Room, stage: Stage) {
+private fun WaitingRoom(s: Movie, room: Room, stage: Stage) {
     Block {
         Words("Friends join with this code, on a PC too", 15)
         Loud(room.code ?: "•••• ••••", 52)
@@ -155,27 +154,27 @@ private fun WaitingRoom(s: Snapshot, room: Room, stage: Stage) {
             Loud("Open your copy", 30)
             Words(s.needsFile, 16)
             Words(
-                "A movie file isn't sent to anyone, and this test version can't download. " +
+                "A movie file isn't sent to anyone. " +
                     "Everyone opens a copy of their own.",
                 15,
             )
-            Movies("Choose it on this phone", stage)
+            OwnMovie("Choose it on this phone", stage)
         } else if (room.host) {
             var link by rememberSaveable { mutableStateOf("") }
             Loud("Pick the movie", 30)
-            Movies("Choose a movie on this phone", stage)
+            OwnMovie("Choose a movie on this phone", stage)
             Field(
                 "Or paste a link to the file",
                 link,
                 "https://…",
                 KeyboardOptions(keyboardType = KeyboardType.Uri),
                 button = {
-                    WideButton("Open", Paint.Pink, Modifier) { Party.link(link) }
+                    WideButton("Open", Paint.Pink, Modifier) { Movies.find(link) }
                 },
             ) { link = it }
         } else {
             Words("Waiting for the host to pick a movie.", 16)
         }
     }
-    WideButton("Leave", Paint.Dark) { Party.leave() }
+    WideButton("Leave", Paint.Dark) { Movies.leave() }
 }

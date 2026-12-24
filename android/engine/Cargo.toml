@@ -2,7 +2,7 @@
 name = "backrow-phone"
 version = "0.1.0"
 edition = "2024"
-description = "The Rust part of the Android app: mpv, the room, and staying in step"
+description = "The Rust part of the Android app: everything but the screens"
 license = "MIT"
 publish = false
 
@@ -11,10 +11,28 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+# The same as the Windows app's, for the files the two share.
+anyhow = "1"
+base64 = "0.23"
+bytes = "1"
+earshot = "2.0.0"
+encoding_rs = "0.8"
 getrandom = "0.3"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 libloading = "0.8"
+# Without its own choice of TLS, which asks Android for certificates through a Java library.
+librqbit = { version = "9.1", default-features = false }
+librqbit-core = "9.1"
+librqbit-sha1-wrapper = "9.1"
+percent-encoding = "2"
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls-vendored"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha1 = "0.10"
+sha2 = "0.10"
+tokio = { version = "1", features = ["io-util", "macros", "rt-multi-thread", "sync", "time"] }
+tokio-util = "0.7"
 tungstenite = { version = "0.28", features = ["native-tls"] }
 ureq = { version = "3", default-features = false, features = ["gzip", "native-tls"] }
 url = "2"
@@ -26,3 +44,6 @@ libc = "0.2"
 log = "0.4"
 # Android has no OpenSSL of its own for apps, so it's built in.
 native-tls = { version = "0.2", features = ["vendored"] }
+
+[dev-dependencies]
+tempfile = "3"

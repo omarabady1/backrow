@@ -21,11 +21,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,7 +54,7 @@ private const val JUMP_SEC = 10.0
 
 /** What's over the movie. */
 @Composable
-fun Player(s: Snapshot) {
+fun Player(s: Movie, room: Room?) {
     var controls by remember { mutableStateOf(true) }
     var touches by remember { mutableIntStateOf(0) }
     var tracksOpen by remember { mutableStateOf(false) }
@@ -89,20 +88,20 @@ fun Player(s: Snapshot) {
                     .safeDrawingPadding()
                     .padding(24.dp, 12.dp),
             ) {
-                TopBar(s)
-                Middle(s, touched)
-                BottomBar(s, scrub, { scrub = it }, touched) { tracksOpen = !tracksOpen }
+                TopBar(s, room)
+                Middle(s, room, touched)
+                BottomBar(scrub, { scrub = it }, touched) { tracksOpen = !tracksOpen }
             }
         }
         if (!controls && s.buffering) {
             Words("Loading…", 17, Ink.text, 500, Modifier.align(Alignment.Center))
         }
-        if (tracksOpen) Tracks(s) { tracksOpen = false }
+        if (tracksOpen) SubtitleMenu { tracksOpen = false }
     }
 }
 
 /** "In sync · +12 ms" */
-private fun syncLine(s: Snapshot, room: Room): String = when {
+private fun syncLine(s: Movie, room: Room): String = when {
     !room.online -> "Reconnecting…"
     room.driftMs != null -> {
         val drift = "%+d ms".format(room.driftMs)
@@ -114,7 +113,7 @@ private fun syncLine(s: Snapshot, room: Room): String = when {
 }
 
 @Composable
-private fun RoundButton(
+fun RoundButton(
     path: String,
     label: String,
     size: Dp,
@@ -134,7 +133,7 @@ private fun RoundButton(
 ) { Drawing(path, drawing, color, filled) }
 
 @Composable
-private fun BoxScope.TopBar(s: Snapshot) = Column(
+private fun BoxScope.TopBar(s: Movie, room: Room?) = Column(
     Modifier.align(Alignment.TopCenter),
     Arrangement.spacedBy(8.dp),
 ) {
@@ -144,14 +143,14 @@ private fun BoxScope.TopBar(s: Snapshot) = Column(
         Alignment.CenterVertically,
     ) {
         RoundButton(Icon.LEFT, "Leave", 48.dp, 24.dp, Color.White.copy(alpha = 0.22f)) {
-            Party.leave()
+            Movies.leave()
         }
         Column(Modifier.weight(1f)) {
             Words(s.title.orEmpty(), 17, Ink.text, 500, oneLine = true)
             Words(s.how, 12, Ink.faint, 500, oneLine = true)
-            s.room?.let { Words(syncLine(s, it), 13, weight = 500) }
+            room?.let { Words(syncLine(s, it), 13, weight = 500) }
         }
-        s.room?.let {
+        room?.let {
             Column(horizontalAlignment = Alignment.End) {
                 Words("Code ${it.code ?: "•••• ••••"}", 15, Ink.text, 500)
                 Words("${it.people.size} here", 13, weight = 500)
@@ -162,11 +161,11 @@ private fun BoxScope.TopBar(s: Snapshot) = Column(
 }
 
 @Composable
-private fun BoxScope.Middle(s: Snapshot, touched: () -> Unit) {
-    if (s.loading) {
-        return Words("Opening…", 17, Ink.text, 500, Modifier.align(Alignment.Center))
+private fun BoxScope.Middle(s: Movie, room: Room?, touched: () -> Unit) {
+    if (!s.loaded) {
+        return Words(s.finding ?: "Opening…", 17, Ink.text, 500, Modifier.align(Alignment.Center))
     }
-    val asks = s.room?.takeIf { it.asksEveryone }
+    val asks = room?.takeIf { it.asksEveryone }
     val ready = asks?.people?.any { it.me && it.ready } == true
     Column(
         Modifier.align(Alignment.Center),
@@ -179,7 +178,7 @@ private fun BoxScope.Middle(s: Snapshot, touched: () -> Unit) {
         ) {
             RoundButton(Icon.BACK, "Back 10 seconds", 56.dp, 30.dp) {
                 touched()
-                Party.jump(-JUMP_SEC)
+                Movies.jump(-JUMP_SEC)
             }
             val (label, face) = when {
                 s.playing -> "Pause" to Icon.PAUSE
@@ -196,11 +195,11 @@ private fun BoxScope.Middle(s: Snapshot, touched: () -> Unit) {
                 !ready,
             ) {
                 touched()
-                Party.togglePlay()
+                Movies.togglePlay()
             }
             RoundButton(Icon.FORWARD, "Forward 10 seconds", 56.dp, 30.dp) {
                 touched()
-                Party.jump(JUMP_SEC)
+                Movies.jump(JUMP_SEC)
             }
         }
         // The movie goes on once everyone has pressed play: this says who has.
@@ -224,7 +223,7 @@ private fun BoxScope.Middle(s: Snapshot, touched: () -> Unit) {
     }
 }
 
-private fun clock(seconds: Double): String {
+fun clockFace(seconds: Double): String {
     val s = seconds.coerceAtLeast(0.0).toInt()
     val (h, m) = s / 3600 to s / 60 % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s % 60) else "%d:%02d".format(m, s % 60)
@@ -232,25 +231,25 @@ private fun clock(seconds: Double): String {
 
 @Composable
 private fun BoxScope.BottomBar(
-    s: Snapshot,
     scrub: Double?,
     setScrub: (Double?) -> Unit,
     touched: () -> Unit,
     toggleTracks: () -> Unit,
 ) = Column(Modifier.align(Alignment.BottomCenter)) {
-    val shown = scrub ?: s.time
-    SeekBar(shown, s.duration, setScrub) {
+    val clock by Movies.clock.collectAsState()
+    val shown = scrub ?: clock.time
+    SeekBar(shown, clock.duration, setScrub) {
         touched()
-        Party.seek(it)
+        Movies.seek(it)
     }
     Row(
         Modifier.fillMaxWidth(),
         Arrangement.spacedBy(6.dp),
         Alignment.CenterVertically,
     ) {
-        Words(clock(shown), 16, Ink.text, 700, clock = true)
+        Words(clockFace(shown), 16, Ink.text, 700, clock = true)
         Words("/", 16)
-        Words(clock(s.duration), 16, clock = true)
+        Words(clockFace(clock.duration), 16, clock = true)
         Spacer(Modifier.weight(1f))
         RoundButton(Icon.TRACKS, "Subtitles", 48.dp, 24.dp, press = toggleTracks)
     }
@@ -311,34 +310,5 @@ private fun SeekBar(
         )
         drawLine(Ink.accent, Offset(from, middle), here, thick, StrokeCap.Round)
         drawCircle(Ink.accent, knob / 2, here)
-    }
-}
-
-@Composable
-private fun BoxScope.Tracks(s: Snapshot, close: () -> Unit) = Column(
-    Modifier
-        .align(Alignment.BottomEnd)
-        .safeDrawingPadding()
-        .padding(end = 24.dp, bottom = 70.dp)
-        .width(270.dp)
-        .clip(RoundedCornerShape(12.dp))
-        .background(Ink.page.copy(alpha = 0.93f))
-        .padding(8.dp),
-) {
-    val none = Track(0, "No subtitles", s.subtitles.none { it.on })
-    for (track in listOf(none) + s.subtitles) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .clip(Corner)
-                .background(if (track.on) Ink.accent else Color.Transparent)
-                .clickable(role = Role.RadioButton) {
-                    Party.subtitle(track.id.takeIf { it > 0 })
-                    close()
-                }
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) { Words(track.label, 16, Ink.text, 500) }
     }
 }

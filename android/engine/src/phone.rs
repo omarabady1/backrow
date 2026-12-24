@@ -1,13 +1,17 @@
 //! What only an Android phone has: Kotlin calling, the surface mpv draws on, and where the
 //! system keeps its fonts and certificates.
 
-use crate::engine::{Command, Engine, Waker};
-use jni::objects::{GlobalRef, JObject, JString};
-use jni::sys::{jint, jlong};
+use crate::own_files::Picked;
+use crate::{App, Start};
+use jni::objects::{GlobalRef, JByteArray, JObject, JString, JValue};
+use jni::sys::jint;
 use jni::{JNIEnv, JavaVM};
 use std::ffi::c_void;
 use std::fmt::Write as _;
-use std::path::Path;
+use std::fs::File;
+use std::io;
+use std::os::fd::FromRawFd;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 /// What Kotlin gave before anything else.
@@ -15,7 +19,10 @@ struct Phone {
     vm: JavaVM,
     /// Kotlin's `Native` object.
     native: GlobalRef,
-    server: String,
+    data: PathBuf,
+    movies: PathBuf,
+    /// Another room server, for testing.
+    server: Option<String>,
     certificates: Option<String>,
 }
 
@@ -26,15 +33,53 @@ struct Screen {
 }
 
 static PHONE: OnceLock<Phone> = OnceLock::new();
-static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
+static APP: OnceLock<Result<App, String>> = OnceLock::new();
 static SCREEN: Mutex<Option<Screen>> = Mutex::new(None);
 
-/// Starts the engine, or gives the one that runs: it outlives the window.
-fn engine_with(waker: Waker) -> Result<Engine, String> {
-    ENGINE.get_or_init(|| start(waker)).clone()
+/// Android's side of the files a person picks.
+struct Files;
+
+impl Picked for Files {
+    fn open(&self, address: &str) -> io::Result<File> {
+        let file = ask(|env, native| {
+            let address = env.new_string(address)?;
+            let given = [JValue::Object(&address)];
+            env.call_method(native, "openFile", "(Ljava/lang/String;)I", &given)?
+                .i()
+        });
+        match file {
+            // SAFETY: Kotlin let go of it, so it's this file's alone.
+            Some(file) if file >= 0 => Ok(unsafe { File::from_raw_fd(file) }),
+            _ => Err(io::ErrorKind::NotFound.into()),
+        }
+    }
+
+    fn name(&self, address: &str) -> String {
+        let name = ask(|env, native| {
+            let address = env.new_string(address)?;
+            let given = [JValue::Object(&address)];
+            let kind = "(Ljava/lang/String;)Ljava/lang/String;";
+            let name = env.call_method(native, "fileName", kind, &given)?.l()?;
+            Ok(text(env, &JString::from(name)))
+        });
+        name.unwrap_or_else(|| "Movie".into())
+    }
 }
 
-fn start(waker: Waker) -> Result<Engine, String> {
+/// Calls Kotlin's `Native`, from any thread.
+fn ask<T>(call: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<T>) -> Option<T> {
+    let phone = PHONE.get()?;
+    let mut env = phone.vm.attach_current_thread_as_daemon().ok()?;
+    // The threads that call stay, so what they were given has to be let go of here.
+    let answer = env.with_local_frame(16, |env| call(env, phone.native.as_obj()));
+    if let Err(e) = &answer {
+        env.exception_clear().ok();
+        log::error!("Kotlin didn't answer: {e}");
+    }
+    answer.ok()
+}
+
+fn start() -> Result<App, String> {
     let phone = PHONE.get().ok_or("The app didn't start properly")?;
     let mut options = vec![
         // There's nothing to draw on until the surface comes.
@@ -48,25 +93,31 @@ fn start(waker: Waker) -> Result<Engine, String> {
     if let Some(certificates) = &phone.certificates {
         options.push(("tls-ca-file", certificates));
     }
-    let options: Vec<_> = options
+    let options = options
         .iter()
-        .map(|(name, value)| (name.to_string(), value.to_string()))
-        .collect();
-    let engine = Engine::start(&phone.server, &options, waker)?;
+        .map(|(name, value)| (name.to_string(), value.to_string()));
+    let start = Start {
+        data: phone.data.clone(),
+        movies: phone.movies.clone(),
+        server: phone.server.clone(),
+        picked: Some(Box::new(Files)),
+        player: options.collect(),
+    };
+    let app = App::start(start, changed)?;
     if let Some(screen) = SCREEN.lock().unwrap().as_ref() {
-        show_on(&engine, screen);
+        show_on(&app, screen);
     }
-    Ok(engine)
+    Ok(app)
 }
 
-fn show_on(engine: &Engine, screen: &Screen) {
+fn show_on(app: &App, screen: &Screen) {
     // mpv takes the surface as a reference that's good on every thread.
-    engine.set("wid", &(screen.surface.as_raw() as i64).to_string());
+    app.set("wid", &(screen.surface.as_raw() as i64).to_string());
     if let Some((width, height)) = screen.size {
-        engine.set("android-surface-size", &format!("{width}x{height}"));
+        app.set("android-surface-size", &format!("{width}x{height}"));
     }
-    engine.set("force-window", "yes");
-    engine.set("vo", "gpu");
+    app.set("force-window", "yes");
+    app.set("vo", "gpu");
 }
 
 /// Tells FFmpeg where Java is: the video chip is only reached through it.
@@ -137,23 +188,23 @@ fn text(env: &mut JNIEnv, text: &JString) -> String {
     env.get_string(text).map(Into::into).unwrap_or_default()
 }
 
-fn send(command: Command) {
-    if let Some(Ok(engine)) = ENGINE.get() {
-        engine.send(command);
-    }
+fn app() -> Option<&'static App> {
+    APP.get()?.as_ref().ok()
 }
 
-/// Tells Kotlin that there's something new to show.
-fn changed() {
-    let Some(phone) = PHONE.get() else { return };
-    if let Ok(mut env) = phone.vm.attach_current_thread_as_daemon()
-        && env
-            .call_method(&phone.native, "changed", "()V", &[])
-            .is_err()
-    {
-        env.exception_clear().ok();
-        log::error!("Kotlin didn't take the news");
-    }
+/// Tells Kotlin what an area shows now.
+fn changed(area: &str, json: &str) {
+    ask(|env, native| {
+        let (area, json) = (env.new_string(area)?, env.new_string(json)?);
+        let given = [JValue::Object(&area), JValue::Object(&json)];
+        env.call_method(
+            native,
+            "changed",
+            "(Ljava/lang/String;Ljava/lang/String;)V",
+            &given,
+        )?;
+        Ok(())
+    });
 }
 
 // ---- called by Kotlin's `Native` ----
@@ -164,6 +215,7 @@ pub extern "system" fn Java_app_backrow_phone_Native_prepare(
     native: JObject,
     context: JObject,
     data: JString,
+    movies: JString,
     server: JString,
 ) {
     if PHONE.get().is_some() {
@@ -174,9 +226,10 @@ pub extern "system" fn Java_app_backrow_phone_Native_prepare(
             .with_tag("BackRow")
             .with_max_level(log::LevelFilter::Info),
     );
-    let (data, server) = (text(&mut env, &data), text(&mut env, &server));
-    let data = Path::new(&data);
-    if let Err(e) = use_system_fonts(data) {
+    let (data, movies) = (text(&mut env, &data), text(&mut env, &movies));
+    let server = Some(text(&mut env, &server)).filter(|server| !server.is_empty());
+    let data = PathBuf::from(data);
+    if let Err(e) = use_system_fonts(&data) {
         log::error!("No fonts for subtitles: {e}");
     }
     let (Ok(vm), Ok(native), Ok(context)) = (
@@ -195,64 +248,52 @@ pub extern "system" fn Java_app_backrow_phone_Native_prepare(
         .set(Phone {
             vm,
             native,
+            certificates: certificates(&data),
+            data,
+            movies: movies.into(),
             server,
-            certificates: certificates(data),
         })
         .ok();
 }
 
-/// Starts the engine. Gives what went wrong, or nothing.
+/// Starts the app's Rust part, or finds it running: it outlives the window. Gives what went
+/// wrong, or nothing.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_backrow_phone_Native_start<'a>(
     env: JNIEnv<'a>,
     _: JObject<'a>,
 ) -> JString<'a> {
-    let problem = match engine_with(Box::new(changed)) {
-        Ok(_) => String::new(),
+    let problem = match APP.get_or_init(start) {
+        Ok(_) => "",
         Err(problem) => problem,
     };
     env.new_string(problem).unwrap_or_default()
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_backrow_phone_Native_snapshot<'a>(
-    env: JNIEnv<'a>,
-    _: JObject<'a>,
-) -> JString<'a> {
-    let snapshot = match ENGINE.get() {
-        Some(Ok(engine)) => engine.snapshot(),
-        _ => Default::default(),
-    };
-    let json = serde_json::to_string(&snapshot).expect("snapshots are plain data");
-    env.new_string(json).unwrap_or_default()
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn Java_app_backrow_phone_Native_send(
     mut env: JNIEnv,
     _: JObject,
+    area: JString,
     command: JString,
 ) {
-    let command = text(&mut env, &command);
-    match serde_json::from_str(&command) {
-        Ok(command) => send(command),
-        Err(e) => log::error!("Kotlin sent {command}: {e}"),
+    if let Some(app) = app() {
+        app.send(&text(&mut env, &area), &text(&mut env, &command));
     }
 }
 
+/// The picture at an addon's address, as the file it is, or null. Waits for it.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_backrow_phone_Native_open(
-    mut env: JNIEnv,
-    _: JObject,
-    address: JString,
-    name: JString,
-    size: jlong,
-) {
-    send(Command::Open {
-        address: text(&mut env, &address),
-        name: text(&mut env, &name),
-        size: size.max(0) as u64,
-    });
+pub extern "system" fn Java_app_backrow_phone_Native_picture<'a>(
+    mut env: JNIEnv<'a>,
+    _: JObject<'a>,
+    address: JString<'a>,
+) -> JByteArray<'a> {
+    let address = text(&mut env, &address);
+    let picture = app().and_then(|app| app.picture(&address));
+    picture
+        .and_then(|picture| env.byte_array_from_slice(&picture).ok())
+        .unwrap_or_default()
 }
 
 /// The surface to draw on came, or, with null, goes when this returns.
@@ -262,12 +303,12 @@ pub extern "system" fn Java_app_backrow_phone_Native_surface(
     _: JObject,
     surface: JObject,
 ) {
-    let engine = ENGINE.get().and_then(|engine| engine.as_ref().ok());
+    let app = app();
     let mut screen = SCREEN.lock().unwrap();
-    if let Some(engine) = engine.filter(|_| screen.is_some()) {
-        engine.set("vo", "null");
-        engine.set("force-window", "no");
-        engine.set("wid", "0");
+    if let Some(app) = app.filter(|_| screen.is_some()) {
+        app.set("vo", "null");
+        app.set("force-window", "no");
+        app.set("wid", "0");
     }
     *screen = None;
     if surface.is_null() {
@@ -280,8 +321,8 @@ pub extern "system" fn Java_app_backrow_phone_Native_surface(
         surface,
         size: None,
     };
-    if let Some(engine) = engine {
-        show_on(engine, &new);
+    if let Some(app) = app {
+        show_on(app, &new);
     }
     *screen = Some(new);
 }
@@ -298,7 +339,7 @@ pub extern "system" fn Java_app_backrow_phone_Native_surfaceSize(
         return;
     };
     screen.size = Some((width, height));
-    if let Some(Ok(engine)) = ENGINE.get() {
-        engine.set("android-surface-size", &format!("{width}x{height}"));
+    if let Some(app) = app() {
+        app.set("android-surface-size", &format!("{width}x{height}"));
     }
 }
