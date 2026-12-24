@@ -41,7 +41,7 @@ phone.tap(re.escape(film.name))
 code = phone.wait_for(r"Code \d{4} \d{4}", 60)[0]
 code = "".join(re.findall(r"\d", code))
 with_friend = subprocess.Popen(
-    [friend, "http://127.0.0.1:8787", code, str(film), "100"],
+    [friend, "http://127.0.0.1:8787", code, str(film), "150"],
     stdout=subprocess.PIPE,
     stderr=subprocess.STDOUT,
     text=True,
@@ -61,7 +61,9 @@ open_menu()
 found = phone.wait_for(r"Arabic  [1-9]\d*", 60)[0]
 print(found)
 phone.picture("3-found")
-phone.tap(r"Charade.*")
+# One for the same version of the film. The first ones are for a DVD, and this little of the film
+# isn't enough to time those.
+phone.tap(r"Charade\.1963\.720p\.BluRay.*")
 phone.tap("Timing and look")
 print(phone.wait_for("Timed to this movie.|These already fit this movie.", 90)[0])
 phone.tap("Show subtitles later")
@@ -86,7 +88,7 @@ for shot in "678":
     phone.picture(f"{shot}-talking")
     time.sleep(2)
 
-said = with_friend.communicate(timeout=130)[0]
+said = with_friend.communicate(timeout=180)[0]
 print("FRIEND\n" + said)
 if "subtitles=Charade" not in said:
     phone.problems.append("the subtitles picked on the phone didn't reach the friend")
