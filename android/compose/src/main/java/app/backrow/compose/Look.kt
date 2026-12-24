@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -69,6 +70,19 @@ object Icon {
     const val FORWARD = "M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"
     const val LEFT = "M14.5 5.5L8 12l6.5 6.5"
     const val CHECK = "M5 12.5l4.5 4.5L19 7"
+    const val CLOSE = "M6 6l12 12M18 6L6 18"
+    const val SEARCH = "M4.5 11a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0M16 16l4.5 4.5"
+    const val HOME = "M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"
+    const val PEOPLE =
+        "M5.5 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M2.5 20a6.5 6.5 0 0 1 13 0M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14a6.5 6.5 0 0 1 3.5 6"
+    const val ADDONS = "M4 4h7v7H4zM4 13h7v7H4zM13 13h7v7h-7zM16.5 4v7M13 7.5h7"
+    const val SETTINGS =
+        "M4 7h9M19 7h1M4 17h1M11 17h9M13 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0M5 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0"
+    const val SWAP = "M4 8h14M14.5 4.5L18 8l-3.5 3.5M20 16H6M9.5 12.5L6 16l3.5 3.5"
+    const val EPISODES = "M4 6h16M4 12h9M4 18h9M16.5 12.5v7l5-3.5z"
+    const val PREVIOUS = "M18 6.5v11l-9-5.5zM5.5 6v12"
+    const val NEXT = "M6 6.5v11l9-5.5zM18.5 6v12"
+    const val DOWNLOAD = "M12 4v11M7.5 11l4.5 4.5L16.5 11M5 20h14"
     const val TRACKS =
         "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM7 12.5h4M13.5 12.5H17M7 15.5h7"
 }
@@ -101,6 +115,9 @@ fun Words(
     modifier: Modifier = Modifier,
     oneLine: Boolean = false,
     clock: Boolean = false,
+    /** The most lines it may take. */
+    most: Int = if (oneLine) 1 else Int.MAX_VALUE,
+    align: TextAlign = TextAlign.Unspecified,
 ) = Text(
     line,
     modifier,
@@ -111,24 +128,34 @@ fun Words(
         fontSize = size.sp,
         lineHeight = (size * 1.43f).sp,
         textDirection = TextDirection.Content,
+        textAlign = align,
         // Digits of one width, so that a running time doesn't shake.
         fontFeatureSettings = if (clock) "tnum" else null,
     ),
-    maxLines = if (oneLine) 1 else Int.MAX_VALUE,
+    maxLines = most,
     overflow = TextOverflow.Ellipsis,
 )
 
 /** A heading in the website's tall poster letters. */
 @Composable
-fun Loud(line: String, size: Int, modifier: Modifier = Modifier) = Text(
+fun Loud(
+    line: String,
+    size: Int,
+    modifier: Modifier = Modifier,
+    color: Color = Ink.text,
+    most: Int = Int.MAX_VALUE,
+) = Text(
     line.uppercase(),
     modifier,
-    color = Ink.text,
+    color = color,
     style = TextStyle(
         fontFamily = LocalLetters.current.loud,
         fontSize = size.sp,
         lineHeight = (size * 1.08f).sp,
+        textDirection = TextDirection.Content,
     ),
+    maxLines = most,
+    overflow = TextOverflow.Ellipsis,
 )
 
 @Composable
@@ -204,9 +231,11 @@ fun Field(
     keyboard: KeyboardOptions = KeyboardOptions.Default,
     done: () -> Unit = {},
     button: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    label: Color = Ink.muted,
     change: (String) -> Unit,
 ) = Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    Words(name, 13, weight = 500)
+    Words(name, 13, label, 500)
     Row(
         Modifier
             .fillMaxWidth()
@@ -218,7 +247,7 @@ fun Field(
         BasicTextField(
             value,
             change,
-            Modifier
+            modifier
                 .weight(1f)
                 .padding(16.dp, 12.dp)
                 .semantics { contentDescription = name },

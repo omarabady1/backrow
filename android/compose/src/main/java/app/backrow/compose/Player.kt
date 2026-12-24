@@ -121,9 +121,10 @@ fun RoundButton(
     fill: Color = Color.Transparent,
     color: Color = Ink.text,
     filled: Boolean = false,
+    modifier: Modifier = Modifier,
     press: () -> Unit,
 ) = Box(
-    Modifier
+    modifier
         .size(size)
         .clip(CircleShape)
         .background(fill)
@@ -150,6 +151,10 @@ private fun BoxScope.TopBar(s: Movie, room: Room?) = Column(
             Words(s.how, 12, Ink.faint, 500, oneLine = true)
             room?.let { Words(syncLine(s, it), 13, weight = 500) }
         }
+        if (s.hasEpisodes) RoundButton(Icon.EPISODES, "Episodes", 48.dp, 24.dp, press = Movies::episodes)
+        if (s.hasSources) {
+            RoundButton(Icon.SWAP, "Change source", 48.dp, 24.dp, press = Movies::changeSource)
+        }
         room?.let {
             Column(horizontalAlignment = Alignment.End) {
                 Words("Code ${it.code ?: "•••• ••••"}", 15, Ink.text, 500)
@@ -163,7 +168,11 @@ private fun BoxScope.TopBar(s: Movie, room: Room?) = Column(
 @Composable
 private fun BoxScope.Middle(s: Movie, room: Room?, touched: () -> Unit) {
     if (!s.loaded) {
-        return Words(s.finding ?: "Opening…", 17, Ink.text, 500, Modifier.align(Alignment.Center))
+        val line = when {
+            s.failed -> "This can't be played."
+            else -> s.finding ?: "Opening…"
+        }
+        return Words(line, 17, Ink.text, 500, Modifier.align(Alignment.Center))
     }
     val asks = room?.takeIf { it.asksEveryone }
     val ready = asks?.people?.any { it.me && it.ready } == true
@@ -173,9 +182,12 @@ private fun BoxScope.Middle(s: Movie, room: Room?, touched: () -> Unit) {
         Alignment.CenterHorizontally,
     ) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(44.dp),
+            horizontalArrangement = Arrangement.spacedBy(36.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (s.hasBefore) {
+                RoundButton(Icon.PREVIOUS, "Previous episode", 56.dp, 28.dp, press = Movies::before)
+            }
             RoundButton(Icon.BACK, "Back 10 seconds", 56.dp, 30.dp) {
                 touched()
                 Movies.jump(-JUMP_SEC)
@@ -200,6 +212,9 @@ private fun BoxScope.Middle(s: Movie, room: Room?, touched: () -> Unit) {
             RoundButton(Icon.FORWARD, "Forward 10 seconds", 56.dp, 30.dp) {
                 touched()
                 Movies.jump(JUMP_SEC)
+            }
+            if (s.hasAfter) {
+                RoundButton(Icon.NEXT, "Next episode", 56.dp, 28.dp, press = Movies::after)
             }
         }
         // The movie goes on once everyone has pressed play: this says who has.
@@ -251,7 +266,29 @@ private fun BoxScope.BottomBar(
         Words("/", 16)
         Words(clockFace(clock.duration), 16, clock = true)
         Spacer(Modifier.weight(1f))
+        DownloadLine(touched)
         RoundButton(Icon.TRACKS, "Subtitles", 48.dp, 24.dp, press = toggleTracks)
+    }
+}
+
+/** How far the torrent is, and a pause for it. */
+@Composable
+private fun DownloadLine(touched: () -> Unit) {
+    val download by Movies.download.collectAsState()
+    val now = download ?: return
+    if (now.waitsForWifi != null) {
+        return Pill("Waiting for Wi-Fi. Download now", press = Movies::allowDownload)
+    }
+    Words(now.line, 14, clock = true, oneLine = true)
+    if (now.done) return
+    val (label, face) = if (now.paused) {
+        "Go on with the download" to Icon.DOWNLOAD
+    } else {
+        "Pause the download" to Icon.PAUSE
+    }
+    RoundButton(face, label, 48.dp, 22.dp, filled = !now.paused) {
+        touched()
+        Movies.pauseDownload(!now.paused)
     }
 }
 

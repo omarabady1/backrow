@@ -97,7 +97,8 @@ def nodes():
 
 def finish(problem=None):
     log = adb("logcat", "-d", "-v", "brief").decode(errors="replace").splitlines()
-    ours = [line for line in log if re.search(r"BackRow|PackageInstaller|AndroidRuntime|InstallStag", line)]
+    ours = [line for line in log if re.search(r"BackRow|PackageInstaller|AndroidRuntime|InstallStag", line)
+            and not re.match("[DI]/AndroidRuntime", line)]
     print("LOG\n" + "\n".join(line[:300] for line in ours[-120:]))
     print("PROBLEM", problem)
     sys.exit(problem is not None)

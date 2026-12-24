@@ -30,12 +30,13 @@ private fun aboutReady(now: Update.Ready) = when {
 
 /** On Home, when there's a newer version to install, or to download on mobile data. */
 @Composable
-fun UpdateLine() {
+fun UpdateLine(modifier: Modifier = Modifier) {
     val update by Updates.update.collectAsState()
     // What was asked for here is followed here.
     var asked by rememberSaveable { mutableStateOf(false) }
     when (val now = update) {
         is Update.Found -> Line(
+            modifier,
             "BackRow ${now.version} is out",
             "You're on mobile data, and it's ${megabytes(now.size)}.",
             "Download",
@@ -43,21 +44,29 @@ fun UpdateLine() {
             asked = true
             Updates.downloadNow()
         }
-        is Update.Downloading -> if (asked) Line("Downloading BackRow ${now.version}", "${now.percent}%")
-        is Update.Failed -> if (asked) Line("The update didn't download", now.why, "Try again") {
-            Updates.checkNow()
+        is Update.Downloading -> if (asked) {
+            Line(modifier, "Downloading BackRow ${now.version}", "${now.percent}%")
         }
-        is Update.Ready -> Line("BackRow ${now.version} is ready", aboutReady(now), "Update now") {
+        is Update.Failed -> if (asked) {
+            Line(modifier, "The update didn't download", now.why, "Try again") { Updates.checkNow() }
+        }
+        is Update.Ready -> Line(modifier, "BackRow ${now.version} is ready", aboutReady(now), "Update now") {
             Updates.install()
         }
-        is Update.Installing -> Line("Installing BackRow ${now.version}", CLOSES)
+        is Update.Installing -> Line(modifier, "Installing BackRow ${now.version}", CLOSES)
         else -> {}
     }
 }
 
 @Composable
-private fun Line(title: String, about: String, button: String? = null, press: () -> Unit = {}) = Column(
-    Modifier
+private fun Line(
+    modifier: Modifier,
+    title: String,
+    about: String,
+    button: String? = null,
+    press: () -> Unit = {},
+) = Column(
+    modifier
         .fillMaxWidth()
         .clip(Corner)
         .background(Ink.accent)
@@ -88,15 +97,15 @@ fun UpdateSetting() {
         is Update.Failed -> "Couldn't get the newest version. ${now.why}"
     }
     Block {
-        Loud("Updates", 30)
-        Words("This is BackRow ${Updates.version}. $news", 15)
+        Words("Updates", 17, Ink.text, 700)
+        Words("This is BackRow ${Updates.version}. $news", 14)
         when (now) {
-            Update.Newest, is Update.Failed -> WideButton("Check for updates", Paint.Dark) {
+            Update.Newest, is Update.Failed -> Pill("Check for updates") {
                 asked = true
                 Updates.checkNow()
             }
-            is Update.Found -> WideButton("Download", Paint.Pink) { Updates.downloadNow() }
-            is Update.Ready -> WideButton("Update now", Paint.Pink) { Updates.install() }
+            is Update.Found -> Pill("Download", Paint.Pink) { Updates.downloadNow() }
+            is Update.Ready -> Pill("Update now", Paint.Pink) { Updates.install() }
             else -> {}
         }
     }
