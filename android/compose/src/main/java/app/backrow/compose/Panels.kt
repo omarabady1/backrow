@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -203,7 +205,13 @@ private fun SidePanel(room: Room, panels: Panels) {
         // The keyboard leaves room for little more than the last messages.
         if (!typing) SideHead(room, side, panels)
         when (side) {
-            Side.People -> PeopleList(room, panels, Modifier.weight(1f))
+            Side.People -> PeopleList(
+                room,
+                panels,
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+            )
             Side.Chat -> ChatPart(panels, Modifier.weight(1f))
         }
     }
