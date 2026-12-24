@@ -20,6 +20,9 @@ if [ ! -d "$work/buildscripts/deps/mpv" ]; then
   cd "$work/buildscripts"
   sed -i 's/--enable-{gpl,version3}/--enable-version3/' scripts/ffmpeg.sh
   sed -i 's/-Dlibmpv=true/-Dlibmpv=true -Dgpl=false/' scripts/mpv.sh
+  # Its own build leaves this out, and libmpv.so can't take it in then.
+  sed -i 's/^make -j$cores no_test/CFLAGS="-O2 -fPIC" &/' scripts/mbedtls.sh
+  grep -q fPIC scripts/mbedtls.sh
   mkdir -p sdk
   ln -s "${ANDROID_HOME:?}" sdk/android-sdk-linux
   IN_CI=1 ANDROID_HOME=$PWD/sdk/android-sdk-linux ./include/download-sdk.sh
