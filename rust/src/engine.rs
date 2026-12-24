@@ -523,6 +523,8 @@ struct Follow {
     failure_reported: bool,
     /// The room version this copy already pressed play for, so it presses once per new movie.
     auto_started: Option<u64>,
+    /// The room has been given this movie, and hasn't answered yet or plays it already.
+    offered: bool,
     /// The room has been told which copy this is.
     copy_sent: bool,
     /// Where this person asked the room to go, until it's there.
@@ -1843,7 +1845,8 @@ impl Worker {
                     (room.member_id, room.is_host, room.online) = (member_id, is_host, true);
                     (room.members, room.chat) = (members, chat);
                     self.ask_invite_code();
-                    self.sync.copy_sent = false;
+                    // What was sent before a connection dropped may not have got there.
+                    (self.sync.offered, self.sync.copy_sent) = (false, false);
                     self.view.entering = false;
                     if let Some(begin) = self.begin.take()
                         && playback.source.is_none()
@@ -1976,7 +1979,9 @@ impl Worker {
     /// A host's newly opened movie becomes the room's.
     fn offer_movie(&mut self) {
         let Some(room) = &self.view.room else { return };
-        if !room.is_host || !room.online || self.follows_room() || self.media.failed {
+        // Given a second time, it would start over: only the first says where to carry on from.
+        let is_there = self.follows_room() || self.sync.offered;
+        if !room.is_host || !room.online || is_there || self.media.failed {
             return;
         }
         let offer = self.media.offer.as_ref().or(self.media.source.as_ref());
@@ -2004,7 +2009,7 @@ impl Worker {
             .take()
             .unwrap_or_else(|| if self.media.loaded { self.time() } else { 0.0 });
         self.media.stands_for = Some(source.clone());
-        self.sync.copy_sent = false;
+        (self.sync.offered, self.sync.copy_sent) = (true, false);
         // A link the person pasted came without the question.
         let pasted = matches!(source, Source::Url { title: None, .. });
         self.send(ClientMessage::SetSource {
