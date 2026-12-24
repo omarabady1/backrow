@@ -491,7 +491,7 @@ fn shelf(browse: &Browse, row_: &Arc<Row>, name_addon: bool, width: f32) -> Opti
                         .shelves
                         .get(&build)
                         .and_then(|shelf| shelf.titles.get(i));
-                    card.map_or_else(el, |card| poster(&ui.browse, card, POSTER, &build))
+                    card.map_or_else(el, |card| poster(ui, card, POSTER, &build))
                 },
             )
             .virtual_rows_append_only()
@@ -533,7 +533,8 @@ fn shelf(browse: &Browse, row_: &Arc<Row>, name_addon: bool, width: f32) -> Opti
 }
 
 /// `place`: the row it's in, since a title can be in several.
-fn poster(browse: &Browse, card: &Card, width: f32, place: &str) -> El {
+fn poster(ui: &Ui, card: &Card, width: f32, place: &str) -> El {
+    let browse = &ui.browse;
     let label = match &card.year {
         Some(year) => format!("{} ({year})", card.name),
         None => card.name.clone(),
@@ -561,13 +562,19 @@ fn poster(browse: &Browse, card: &Card, width: f32, place: &str) -> El {
         // It's up on the title's page.
         frame().key("gone")
     } else {
-        frame()
+        let cover = frame()
             .key("cover")
             .clip_rounded(PICTURE_ROUND)
             .child(picture(browse, card.poster.as_deref(), Size::Poster, blank).group_scale(1.04))
             // The same cover is on the title's page, so it moves there and back.
             .matched(place.clone())
-            .matched_motion(COVER)
+            .matched_motion(COVER);
+        // On its way it's drawn over everything. Once something else has opened, it's under that.
+        if is_covered(ui) {
+            cover.matched_in_place()
+        } else {
+            cover
+        }
     };
     col()
         .w(width)
@@ -592,6 +599,15 @@ fn poster(browse: &Browse, card: &Card, width: f32, place: &str) -> El {
         .on_press(move |ui: &mut Ui| {
             ui.browse.open_title(open.clone(), Some(place.clone()));
         })
+}
+
+/// Whether something is open over the rows.
+fn is_covered(ui: &Ui) -> bool {
+    ui.browse.open.is_some()
+        || ui.browse.managing.is_some()
+        || ui.settings_open
+        || ui.past.is_some()
+        || ui.question.is_some()
 }
 
 /// The titles found of one kind.
@@ -629,9 +645,9 @@ fn search_results(browse: &Browse, width: f32) -> El {
                 move |ui: &Ui, i| {
                     let line = the_found(ui, group).chunks(columns).nth(i);
                     row().gap(GAP).pb(22.0).children(
-                        line.unwrap_or_default().iter().map(|card| {
-                            poster(&ui.browse, card, each, SEARCH).key(card.id.clone())
-                        }),
+                        line.unwrap_or_default()
+                            .iter()
+                            .map(|card| poster(ui, card, each, SEARCH).key(card.id.clone())),
                     )
                 },
             );
