@@ -23,6 +23,19 @@ class MovieActivity : ComponentActivity() {
         val problem = stage.start()
         Updates.start(this)
         setContent { BackRow(stage, problem) }
+        // Made again, or opened from the list of apps, it still has the link of the last time.
+        val again = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !again) invitedBy(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        invitedBy(intent)
+    }
+
+    /** The website opens the app with `backrow://r/CODE#t=TOKEN`. */
+    private fun invitedBy(intent: Intent) {
+        if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(Party::invited)
     }
 
     @Deprecated("Deprecated in Java")

@@ -180,12 +180,13 @@ fun Drawing(path: String, size: Dp, color: Color, filled: Boolean = false) {
 
 /** The two rows of seats before a screen. */
 @Composable
-fun Mark() {
-    val drawings = remember {
+fun Mark(screen: Color = Ink.pink, back: Color = Ink.accent, front: Color = Ink.accent) {
+    val drawings = remember(screen, back, front) {
         fun seats(y: Int) = listOf("3", "9.5", "16").joinToString("") { "M$it ${y}h5v4h-5z" }
         listOf(
-            "M4 2h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" to Ink.pink,
-            seats(12) + seats(18) to Ink.accent,
+            "M4 2h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" to screen,
+            seats(12) to back,
+            seats(18) to front,
         ).map { (path, color) -> PathParser().parsePathString(path).toPath() to color }
     }
     Canvas(Modifier.size(30.dp)) {

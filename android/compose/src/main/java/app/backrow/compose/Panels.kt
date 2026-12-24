@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -57,6 +58,7 @@ enum class Side { People, Chat }
 sealed interface PartyQuestion {
     data object Leave : PartyQuestion
     data object End : PartyQuestion
+    data object JoinOther : PartyQuestion
     data class Remove(val person: Person) : PartyQuestion
 }
 
@@ -139,15 +141,23 @@ fun PartyLayer(party: PartyNow, panels: Panels, pickFile: () -> Unit) {
     BackHandler(panels.side != null) { panels.side = null }
     Comes(Unit.takeIf { room != null && panels.hostTools }) { HostTools(panels, pickFile) }
     Comes(panels.question) { QuestionCard(it, room) { panels.question = null } }
+    Comes(party.invited?.takeIf { it.asks }) {
+        QuestionCard(PartyQuestion.JoinOther, room, Party::forgetInvited)
+    }
     Comes(party.closed) { Goodbye(it) }
 }
+
+/** Narrower than this, the bar over the movie hasn't room for everything. */
+private const val SMALL_BAR = 720
 
 /** The party's own buttons over the movie. */
 @Composable
 fun PartyButtons(room: Room, panels: Panels) {
     val chat by Chat.now.collectAsState()
-    if (!room.hasCompany) CodeButton(room.code)
-    Faces(room) { panels.side = Side.People }
+    if (!room.hasCompany) Invite(room)
+    // Alone on a small phone, the invite takes the room of the one seat. The list is beside the chat.
+    val small = LocalConfiguration.current.screenWidthDp < SMALL_BAR
+    if (room.hasCompany || !small) Faces(room) { panels.side = Side.People }
     if (room.host) {
         RoundButton(Icon.SETTINGS, "Host tools", 48.dp, 24.dp) { panels.hostTools = true }
     }
@@ -224,14 +234,14 @@ private fun SidePanel(side: Side, room: Room, panels: Panels) {
                 PeopleList(room, panels)
                 Words(
                     if (room.hasCompany) {
-                        "There's room for more. This code lets them in."
+                        "There's room for more. The code or the link lets them in."
                     } else {
                         "Just you so far. Send friends the code to fill the row."
                     },
                     14,
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
-                CodeButton(room.code)
+                Invite(room)
             }
             Side.Chat -> ChatPart(panels, Modifier.weight(1f))
         }

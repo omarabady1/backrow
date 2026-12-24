@@ -1,8 +1,9 @@
 //! The room: `Party.kt`.
 
-use crate::app::Glue;
+use crate::app::{Glue, Invited};
 use crate::engine::{Command as Do, RoomView};
-use crate::protocol::{Member, Source, Status, spaced};
+use crate::protocol::{self, Member, Source, Status, spaced};
+use crate::server;
 use crate::sync::format_time;
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +19,13 @@ pub enum Command {
         name: String,
         invite: String,
     },
+    /// An invite link was opened outside the app, from the website.
+    Invited {
+        link: String,
+    },
+    /// Leaves the friends here for the party of that link.
+    JoinInvited,
+    ForgetInvited,
     /// Takes back having pressed play while the others weren't ready yet.
     NotReady,
     /// Back to the start, for everyone.
@@ -39,16 +47,64 @@ pub fn take(app: &mut Glue, command: Command) {
         }
         Command::Join { name, invite } => {
             app.set_name(&name);
-            app.send(Do::JoinRoom {
-                name: app.name(),
-                invite,
-            });
+            join(app, invite);
         }
+        Command::Invited { link } => {
+            app.invited = None;
+            match invited(app.s.room.as_ref(), app.name().trim().is_empty(), &link) {
+                Invitation::IsHere => {}
+                Invitation::Joins => join(app, link),
+                Invitation::Waits { asks } => app.invited = Some(Invited { link, asks }),
+            }
+        }
+        Command::JoinInvited => {
+            if let Some(Invited { link, .. }) = app.invited.take() {
+                join(app, link);
+            }
+        }
+        Command::ForgetInvited => app.invited = None,
         Command::NotReady => app.send(Do::NotReady),
         Command::Stop => app.send(Do::Stop),
         Command::Remove { id } => app.send(Do::Remove(id)),
         Command::End => app.send(Do::EndRoom),
         Command::ForgetClosed => app.send(Do::ForgetClosed),
+    }
+}
+
+fn join(app: &mut Glue, invite: String) {
+    let name = app.name();
+    app.send(Do::JoinRoom { name, invite });
+}
+
+/// What an invite link does that was opened outside the app.
+#[derive(Debug, PartialEq)]
+enum Invitation {
+    /// It's for the room that's open.
+    IsHere,
+    Joins,
+    Waits {
+        asks: bool,
+    },
+}
+
+fn invited(room: Option<&RoomView>, nameless: bool, link: &str) -> Invitation {
+    let Some(room) = room else {
+        return if nameless {
+            Invitation::Waits { asks: false }
+        } else {
+            Invitation::Joins
+        };
+    };
+    if let Ok(protocol::Invited::Link(invite)) = protocol::Invited::parse(link)
+        && invite.code == room.code
+    {
+        return Invitation::IsHere;
+    }
+    // Watching alone is a room as well, and leaving that one is nothing to ask about.
+    if !room.is_host || room.members.len() > 1 || !room.chat.is_empty() {
+        Invitation::Waits { asks: true }
+    } else {
+        Invitation::Joins
     }
 }
 
@@ -60,6 +116,7 @@ pub struct Party {
     entering: bool,
     room: Option<Room>,
     closed: Option<Closed>,
+    invited: Option<Invited>,
 }
 
 #[derive(Debug, Serialize)]
@@ -68,6 +125,10 @@ struct Room {
     id: String,
     /// The digits friends type, once the room server gave them.
     code: Option<String>,
+    /// The room server gave none, so there's only the link.
+    has_no_code: bool,
+    /// The invite link, which opens the room on BackRow's website or in the app on a PC.
+    link: String,
     online: bool,
     host: bool,
     people: Vec<Person>,
@@ -132,6 +193,7 @@ pub fn shows(app: &Glue) -> Party {
             people: closed.people,
             messages: closed.messages,
         }),
+        invited: app.invited.clone(),
     }
 }
 
@@ -141,6 +203,8 @@ impl Room {
         Room {
             id: room.code.clone(),
             code: room.invite_code.as_deref().map(spaced),
+            has_no_code: room.has_no_code,
+            link: format!("{}/r/{}#t={}", server::address(), room.code, room.invite_token),
             online: room.online,
             host: room.is_host,
             people: room.members.iter().map(|m| person(room, m)).collect(),
@@ -332,6 +396,24 @@ mod tests {
             view.deed.unwrap().line,
             "\u{2068}Sam\u{2069} lost connection"
         );
+    }
+
+    #[test]
+    fn an_opened_invite_asks_before_leaving_friends() {
+        let link = "backrow://r/ABC234#t=token";
+        let waits = |asks| Invitation::Waits { asks };
+        assert_eq!(invited(None, false, link), Invitation::Joins);
+        assert_eq!(invited(None, true, link), waits(false));
+        let mut room = RoomView {
+            code: "ZZZ999".into(),
+            is_host: true,
+            ..RoomView::default()
+        };
+        assert_eq!(invited(Some(&room), true, link), Invitation::Joins);
+        room.is_host = false;
+        assert_eq!(invited(Some(&room), false, link), waits(true));
+        room.code = "ABC234".into();
+        assert_eq!(invited(Some(&room), false, link), Invitation::IsHere);
     }
 
     #[test]

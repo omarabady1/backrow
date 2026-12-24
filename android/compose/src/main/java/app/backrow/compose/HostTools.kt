@@ -133,6 +133,14 @@ fun QuestionCard(question: PartyQuestion, room: Room?, close: () -> Unit) {
             "Cancel",
             Party::end,
         )
+        PartyQuestion.JoinOther -> Asked(
+            "Leave this party for another?",
+            "You opened an invite to a different party. Everyone here stays, and you can come back " +
+                "with the same code.",
+            "Join it",
+            "Stay",
+            Party::joinInvited,
+        )
         is PartyQuestion.Remove -> Asked(
             "Remove ${question.person.name} from the party?",
             "They leave the room now.",

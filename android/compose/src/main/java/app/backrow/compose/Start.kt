@@ -3,6 +3,7 @@ package app.backrow.compose
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.togetherWith
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.backrow.phone.MovieView
 import app.backrow.phone.Stage
+import kotlinx.coroutines.delay
 
 private enum class Tab(val label: String, val icon: String) {
     Home("Home", Icon.HOME),
@@ -66,6 +68,8 @@ private enum class Tab(val label: String, val icon: String) {
     Settings("Settings", Icon.SETTINGS),
 }
 
+private const val FADED_MS = 600L
+
 @Composable
 fun BackRow(stage: Stage, problem: String) {
     val movie by Movies.now.collectAsState()
@@ -74,6 +78,21 @@ fun BackRow(stage: Stage, problem: String) {
     val assets = LocalContext.current.assets
     // Where every list was scrolled to outlives the movie.
     val places = rememberSaveableStateHolder()
+    var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    // The ticket is used up once the party is there, and has faded away.
+    LaunchedEffect(party.room?.id) {
+        if (party.room == null || tab != Tab.Join) return@LaunchedEffect
+        delay(FADED_MS)
+        tab = Tab.Home
+    }
+    // Someone new says their name first, on the ticket.
+    LaunchedEffect(party.invited) {
+        if (party.invited?.asks != false) return@LaunchedEffect
+        Browse.close()
+        Addons.close()
+        Sources.close()
+        tab = Tab.Join
+    }
     CompositionLocalProvider(LocalLetters provides remember { Letters(assets) }) {
         LaunchedEffect(movie.isOpen) { stage.watch(movie.isOpen) }
         val panels = rememberPanels(party.room)
@@ -93,7 +112,9 @@ fun BackRow(stage: Stage, problem: String) {
                 enter = appears(GENTLY),
                 exit = fadesAway(GOES_GENTLY),
             ) {
-                places.SaveableStateProvider("browsing") { Browsing(problem, stage) }
+                places.SaveableStateProvider("browsing") {
+                    Browsing(tab, problem, stage) { tab = it }
+                }
             }
             PartyLayer(party, panels) { stage.pick(Movies::open) }
             val panel by Browse.panel.collectAsState()
@@ -106,8 +127,8 @@ fun BackRow(stage: Stage, problem: String) {
 
 /** Everything there is while no movie or party is open. */
 @Composable
-private fun Browsing(problem: String, stage: Stage) {
-    SharedTransitionLayout { Pages(problem, stage) }
+private fun Browsing(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Unit) {
+    SharedTransitionLayout { Titles(tab, problem, stage, show) }
     // Over a poster that's still on its way.
     val addons by Addons.now.collectAsState()
     Comes(addons) { AddonsScreen(it) }
@@ -115,7 +136,12 @@ private fun Browsing(problem: String, stage: Stage) {
 
 /** The tabs' pages, and a title's page over them. */
 @Composable
-private fun SharedTransitionScope.Pages(problem: String, stage: Stage) {
+private fun SharedTransitionScope.Titles(
+    tab: Tab,
+    problem: String,
+    stage: Stage,
+    show: (Tab) -> Unit,
+) {
     val later = rememberCoroutineScope()
     val flight = remember { Flight(this, later) }
     val title by Browse.title.collectAsState()
@@ -129,7 +155,7 @@ private fun SharedTransitionScope.Pages(problem: String, stage: Stage) {
                 .imePadding()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         ) {
-            Tabbed(problem, stage)
+            Pages(tab, problem, stage, show)
             // It leaves the way it came: down, while the cover goes back to its row.
             Comes(title, enter = appears(), exit = sinks(90.dp)) {
                 key(it.id) { TitleScreen(it, stage) }
@@ -140,13 +166,11 @@ private fun SharedTransitionScope.Pages(problem: String, stage: Stage) {
 
 /** The tabs, and the page of the one that's picked. */
 @Composable
-private fun Tabbed(problem: String, stage: Stage) {
-    var tab by rememberSaveable { mutableStateOf(Tab.Home) }
-    var joining by rememberSaveable { mutableStateOf(false) }
+private fun Pages(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Unit) {
     var deleting by remember { mutableStateOf<Kept?>(null) }
     val title by Browse.title.collectAsState()
     val tabs = rememberSaveableStateHolder()
-    BackHandler(tab != Tab.Home) { tab = Tab.Home }
+    BackHandler(tab != Tab.Home) { show(Tab.Home) }
     val focus = LocalFocusManager.current
     // The search's keyboard doesn't stay over what was found.
     LaunchedEffect(title != null) { if (title != null) focus.clearFocus() }
@@ -160,11 +184,17 @@ private fun Tabbed(problem: String, stage: Stage) {
                 .weight(1f)
                 .consumeWindowInsets(below),
         ) {
-            val comes = if (tab == Tab.Settings) rises(48.dp) else appears()
+            val comes = when (tab) {
+                Tab.Settings -> rises(48.dp)
+                // The ticket has an opening of its own.
+                Tab.Join -> EnterTransition.None
+                else -> appears()
+            }
             AnimatedContent(tab, transitionSpec = { comes togetherWith fadesAway() using null }) {
                 tabs.SaveableStateProvider(it) {
                     when (it) {
                         Tab.Search -> SearchScreen(stage)
+                        Tab.Join -> JoinScreen()
                         Tab.Settings -> SettingsScreen(stage.folder) { deleting = it }
                         else -> HomeScreen(Addons::open)
                     }
@@ -175,17 +205,15 @@ private fun Tabbed(problem: String, stage: Stage) {
         if (hasTabs) {
             Tabs(tab) {
                 when (it) {
-                    // These two come over whatever is there.
+                    // These come over whatever is there.
                     Tab.Addons -> Addons.open()
-                    Tab.Join -> joining = true
                     // Pressed again, it goes back to the first list.
-                    Tab.Home -> if (tab == it) Browse.show("Home") else tab = it
-                    else -> tab = it
+                    Tab.Home -> if (tab == it) Browse.show("Home") else show(it)
+                    else -> show(it)
                 }
             }
         }
     }
-    if (joining) JoinParty { joining = false }
     val asks by stage.folder.needsPermission.collectAsState()
     Comes(Unit.takeIf { asks }) {
         Ask(
@@ -364,6 +392,7 @@ private fun WaitingRoom(s: Movie, room: Room, panels: Panels, stage: Stage) = Co
     Block {
         Words("Friends join with this code, on a PC too", 15)
         Loud(room.code ?: "•••• ••••", 52)
+        Invite(room)
     }
     Block {
         Words(if (room.online) "Who's here" else "Connecting…", 15)

@@ -33,6 +33,7 @@ fn main() {
     );
     let end = Instant::now() + Duration::from_secs(seconds.parse().expect("seconds"));
     let (mut opened, mut said, mut pressed) = (false, String::new(), Instant::now());
+    let mut linked = false;
     let (mut heard, mut answers) = (0, Vec::<(Instant, String)>::new());
     while Instant::now() < end {
         std::thread::sleep(Duration::from_millis(250));
@@ -53,6 +54,10 @@ fn main() {
                 println!("{notice}");
             }
             continue;
+        }
+        if !linked && room["online"] == true {
+            linked = true;
+            println!("link={}", room["link"].as_str().unwrap_or("-"));
         }
         let needs_file = !movie_now["needs_file"].is_null();
         if !opened && room["online"] == true && (starts || needs_file) {
