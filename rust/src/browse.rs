@@ -4,13 +4,13 @@
 
 use crate::addon_parse::{Card, Day, Details, Episode, StreamSource, Streams};
 use crate::addons::{AddonInfo, Addons, Found, Row, Rows, write_whole};
-use crate::catalog::{Category, category_rows, episode_to_play, seasons};
+use crate::catalog::{Category, category_rows, episode_after, episode_to_play, seasons};
 use crate::pictures::Pictures;
 use crate::playing::{PickedFrom, PlayingTitle, Show, Titles, Watch, info_hash, similar};
 use crate::protocol::Source;
 use rune::{TextEdit, Waker};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -51,6 +51,8 @@ pub struct Browse {
     pub sources_shown: u32,
     /// The episodes of the show that's playing, over the player.
     pub panel: Option<Panel>,
+    /// What comes after the episode that's playing.
+    pub up_next: Option<UpNext>,
     pub managing: Option<Managing>,
     pub remembered: Remembered,
 }
@@ -89,6 +91,14 @@ pub struct Panel {
     pub placed: bool,
 }
 
+/// The episode after the one that's playing.
+pub struct UpNext {
+    /// The one that's playing.
+    pub after: String,
+    /// None until it's known, and when there is none.
+    pub watch: Option<Watch>,
+}
+
 /// Where a movie or episode can be watched, as the person's addons say.
 pub struct Sources {
     pub watch: Watch,
@@ -101,10 +111,12 @@ pub struct Sources {
     /// What's playing now, when that's this movie or episode.
     pub playing: Option<Source>,
     pub rights: bool,
+    /// Plays the source like the last one as soon as it's found.
+    pub at_once: bool,
     /// The try to play that's going on, by its number.
     pub trying: Option<u32>,
     pub problem: Option<String>,
-    opened: Instant,
+    pub opened: Instant,
     /// The panel is in its place. Until then the list waits: laying out hundreds of sources while
     /// it slides in would make it stutter.
     pub in_place: bool,
@@ -195,6 +207,8 @@ pub struct Remembered {
     /// By show, the episode played last on this PC.
     pub episodes: BTreeMap<String, String>,
     pub titles: Titles,
+    /// The shows the person said they have the rights to.
+    pub shows_with_rights: BTreeSet<String>,
 }
 
 impl Remembered {
@@ -242,6 +256,7 @@ impl Browse {
             sources: None,
             sources_shown: 0,
             panel: None,
+            up_next: None,
             managing: None,
             remembered: Remembered::open_in(&folder),
         }
@@ -503,15 +518,10 @@ impl Browse {
     pub fn watch(&self, episode: Option<&Episode>) -> Option<Watch> {
         let card = self.open.as_ref()?.shown();
         Some(match episode {
-            Some(episode) => Watch {
-                kind: card.kind,
-                id: episode.id.clone(),
-                title: episode_title(&card.name, episode),
-                show: Some(Show {
-                    id: card.id,
-                    name: card.name,
-                }),
-            },
+            Some(episode) => {
+                let (id, name) = (card.id, card.name);
+                watch_episode(&card.kind, &Show { id, name }, episode)
+            }
             None => Watch {
                 kind: card.kind,
                 id: card.id,
@@ -585,6 +595,35 @@ impl Browse {
         );
     }
 
+    /// Finds out what comes after the episode that's playing, if one is.
+    pub fn look_ahead(&mut self, playing: Option<PlayingTitle>) {
+        self.up_next = None;
+        let Some(PlayingTitle {
+            kind,
+            id: Some(id),
+            show: Some(show),
+            ..
+        }) = playing
+        else {
+            return;
+        };
+        self.up_next = Some(UpNext {
+            after: id.clone(),
+            watch: None,
+        });
+        let asked = (kind.clone(), show.id.clone());
+        self.ask(
+            move |addons| addons.details(&asked.0, &asked.1),
+            move |browse, details| {
+                let up_next = browse.up_next.as_mut().filter(|next| next.after == id);
+                if let (Some(up_next), Ok(details)) = (up_next, details) {
+                    let next = episode_after(&details.episodes, &id, Day::today());
+                    up_next.watch = next.map(|episode| watch_episode(&kind, &show, episode));
+                }
+            },
+        );
+    }
+
     // ---- choosing a source ----
 
     /// `like` is where the last one came from, and `playing` what's playing if it's the same title.
@@ -595,13 +634,18 @@ impl Browse {
         playing: Option<Source>,
     ) {
         self.sources_shown += 1;
+        let rights = watch.show.as_ref().is_some_and(|show| {
+            let known = &self.remembered.shows_with_rights;
+            known.contains(&show.id)
+        });
         self.sources = Some(Sources {
             watch: watch.clone(),
             addons: None,
             chosen: None,
             like,
             playing,
-            rights: false,
+            rights,
+            at_once: false,
             trying: None,
             problem: None,
             opened: Instant::now(),
@@ -621,6 +665,8 @@ impl Browse {
                 };
                 let addons: Vec<SourceAddon> = addons.into_iter().map(addon).collect();
                 let ids: Vec<String> = addons.iter().map(|addon| addon.id.clone()).collect();
+                let like = sources.like.as_ref();
+                sources.at_once &= like.is_some_and(|like| ids.contains(&like.addon_id));
                 sources.addons = Some(addons);
                 // Each addon's sources show as soon as it answers.
                 for id in ids {
@@ -638,6 +684,42 @@ impl Browse {
                 }
             },
         );
+    }
+
+    /// Has the source like the last one play as soon as it's found, for a show whose rights are
+    /// already confirmed.
+    pub fn play_at_once(&mut self) {
+        if let Some(sources) = &mut self.sources {
+            sources.at_once = sources.rights && sources.like.is_some();
+        }
+    }
+
+    /// Ticks or unticks that the person has the rights to what they're choosing a source for.
+    pub fn toggle_rights(&mut self) {
+        let Some(sources) = &mut self.sources else {
+            return;
+        };
+        (sources.rights, sources.at_once) = (!sources.rights, false);
+        if !sources.rights {
+            self.keep_rights();
+        }
+    }
+
+    /// Remembers for a whole show whether the box is ticked, so its next episode doesn't ask again.
+    pub fn keep_rights(&mut self) {
+        let Some(sources) = &self.sources else { return };
+        let Some(show) = &sources.watch.show else {
+            return;
+        };
+        let known = &mut self.remembered.shows_with_rights;
+        let changed = if sources.rights {
+            known.insert(show.id.clone())
+        } else {
+            known.remove(&show.id)
+        };
+        if changed {
+            self.remember();
+        }
     }
 
     /// The chosen source is what's playing now.
@@ -780,8 +862,17 @@ impl OpenTitle {
     }
 }
 
+pub fn watch_episode(kind: &str, show: &Show, episode: &Episode) -> Watch {
+    Watch {
+        kind: kind.into(),
+        id: episode.id.clone(),
+        title: episode_title(&show.name, episode),
+        show: Some(show.clone()),
+    }
+}
+
 /// "Severance S01E02"
-pub fn episode_title(show: &str, episode: &Episode) -> String {
+fn episode_title(show: &str, episode: &Episode) -> String {
     format!("{show} S{:02}E{:02}", episode.season, episode.episode)
 }
 
@@ -795,6 +886,11 @@ impl Sources {
             && like.addon_id == addon_id
         {
             self.chosen = similar(streams, like).map(|stream| (at, stream));
+        }
+        let was_like = self.like.as_ref().is_some_and(|l| l.addon_id == addon_id);
+        if was_like && self.chosen.is_none() {
+            // The person chooses, then.
+            self.at_once = false;
         }
         addon.answer = Some(answer);
     }
@@ -860,6 +956,7 @@ mod tests {
             like: None,
             playing: None,
             rights: false,
+            at_once: false,
             trying: None,
             problem: None,
             opened: Instant::now(),
@@ -884,5 +981,63 @@ mod tests {
             ]
         );
         assert!(sources.row(sources.rows()).is_none());
+    }
+
+    #[test]
+    fn plays_the_next_episode_at_once_only_from_a_source_like_the_last() {
+        let answer = |name: &str| {
+            Ok(Streams {
+                streams: vec![Stream {
+                    name: name.into(),
+                    description: None,
+                    group: None,
+                    from: StreamSource::Url(format!("https://films.test/{name}")),
+                }],
+                unplayable: 0,
+            })
+        };
+        let looking = || Sources {
+            watch: Watch {
+                kind: "series".into(),
+                id: "tt1:1:2".into(),
+                title: "Show S01E02".into(),
+                show: None,
+            },
+            addons: Some(
+                ["other", "last"]
+                    .map(|id| SourceAddon {
+                        id: id.into(),
+                        name: id.into(),
+                        answer: None,
+                    })
+                    .into(),
+            ),
+            chosen: None,
+            like: Some(PickedFrom {
+                addon_id: "last".into(),
+                group: None,
+                info_hash: None,
+                name: "720p".into(),
+            }),
+            playing: None,
+            rights: true,
+            at_once: true,
+            trying: None,
+            problem: None,
+            opened: Instant::now(),
+            in_place: false,
+        };
+        let mut sources = looking();
+        sources.answered("other", answer("720p"));
+        assert_eq!((sources.chosen, sources.at_once), (None, true));
+        sources.answered("last", answer("720p"));
+        assert_eq!((sources.chosen, sources.at_once), (Some((1, 0)), true));
+
+        let mut sources = looking();
+        sources.answered("last", answer("1080p"));
+        assert_eq!((sources.chosen, sources.at_once), (None, false));
+        let mut sources = looking();
+        sources.answered("last", Err("Didn't answer.".into()));
+        assert_eq!((sources.chosen, sources.at_once), (None, false));
     }
 }

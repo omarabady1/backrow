@@ -93,6 +93,7 @@ pub mod icon {
     pub const STOP: &str = "M7 7h10v10H7z";
     pub const SWAP: &str = "M4 8h14M14.5 4.5L18 8l-3.5 3.5M20 16H6M9.5 12.5L6 16l3.5 3.5";
     pub const EPISODES: &str = "M4 6h16M4 12h9M4 18h9M16.5 12.5v7l5-3.5z";
+    pub const NEXT: &str = "M6 6.5v11l9-5.5zM18.5 6v12";
     pub const MINUS: &str = "M6 12h12";
     pub const PLUS: &str = "M6 12h12M12 6v12";
     pub const OPEN: &str =

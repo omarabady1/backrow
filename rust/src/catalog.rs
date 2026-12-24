@@ -136,6 +136,16 @@ pub fn episode_to_play<'a>(
         .or_else(|| episodes.first())
 }
 
+/// The episode after this one, if it's out. A season's last one leads to the next season; the
+/// specials lead only to each other. `episodes` are in order, as `addon_parse` leaves them.
+pub fn episode_after<'a>(episodes: &'a [Episode], id: &str, today: Day) -> Option<&'a Episode> {
+    let at = episodes.iter().position(|e| e.id == id)?;
+    let next = episodes.get(at + 1)?;
+    let is_special = |e: &Episode| e.season == 0;
+    let out = next.released.is_none_or(|day| day <= today);
+    (out && is_special(next) == is_special(&episodes[at])).then_some(next)
+}
+
 /// The seasons there are. The specials, season 0, go last.
 pub fn seasons(episodes: &[Episode]) -> Vec<u32> {
     let mut seasons: Vec<u32> = episodes.iter().map(|e| e.season).collect();
@@ -241,5 +251,15 @@ mod tests {
         assert_eq!(play(&show, Some("tt1:1:2")).as_deref(), Some("tt1:1:2"));
         assert_eq!(play(&show, Some("gone")).as_deref(), Some("tt1:1:1"));
         assert_eq!(seasons(&show), [1, 2, 0]);
+
+        let after = |id: &str, today: i64| {
+            episode_after(&show, id, Day(today)).map(|e| (e.season, e.episode))
+        };
+        assert_eq!(after("tt1:1:1", 500), Some((1, 2)));
+        assert_eq!(after("tt1:1:2", 500), None, "not out yet");
+        assert_eq!(after("tt1:1:2", 900), Some((2, 1)));
+        assert_eq!(after("tt1:2:1", 900), None, "the last one");
+        assert_eq!(after("tt1:0:1", 500), None, "a special");
+        assert_eq!(after("gone", 500), None);
     }
 }

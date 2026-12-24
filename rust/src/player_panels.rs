@@ -2,7 +2,7 @@
 //! shows once a party is over.
 
 use crate::addon_parse::Episode;
-use crate::browse::{Panel, episode_title};
+use crate::browse::{Panel, watch_episode};
 use crate::browse_view::{
     PAD, heading, known_name, line_across, picture, season_pill, sheet, tag, words,
 };
@@ -12,7 +12,6 @@ use crate::engine::{Closed, Command, CopyView, Sharing};
 use crate::library::State;
 use crate::pictures::Size;
 use crate::player::address_field;
-use crate::playing::Watch;
 use crate::settings_view::limits;
 use crate::ui::{Question, Ui};
 use crate::updates::Status;
@@ -167,12 +166,7 @@ fn episode_row(ui: &Ui, panel: &Panel, episode: &Episode, width: f32) -> El {
         .name
         .clone()
         .unwrap_or_else(|| format!("Episode {number}"));
-    let watch = Watch {
-        kind: panel.kind.clone(),
-        id: episode.id.clone(),
-        title: episode_title(&panel.show.name, episode),
-        show: Some(panel.show.clone()),
-    };
+    let watch = watch_episode(&panel.kind, &panel.show, episode);
     let play = if playing {
         tag("Playing")
     } else {

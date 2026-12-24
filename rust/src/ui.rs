@@ -534,6 +534,41 @@ impl Ui {
         self.browse.find_sources(watch, like, None);
     }
 
+    /// The episode after the one that's playing, if there's one to go on to.
+    pub fn up_next(&self) -> Option<&Watch> {
+        self.browse.up_next.as_ref()?.watch.as_ref()
+    }
+
+    /// Goes on to the next episode, for everyone, from a source like this one's. The person
+    /// chooses when there's none, or when they haven't confirmed the rights to the show.
+    pub fn play_next(&mut self) {
+        if let Some(watch) = self.up_next().cloned() {
+            (self.tracks_open, self.download_open) = (false, false);
+            self.browse.panel = None;
+            self.change_to(watch);
+            self.browse.play_at_once();
+        }
+    }
+
+    /// Plays the source that was looked for to play at once, when it's found.
+    fn play_found(&mut self) {
+        let sources = self.browse.sources.as_mut();
+        if let Some(sources) = sources.filter(|s| s.at_once && s.chosen.is_some()) {
+            sources.at_once = false;
+            self.play_source();
+        }
+    }
+
+    /// Keeps what comes next in step with what's playing.
+    fn look_ahead(&mut self) {
+        let playing = self.playing_title().filter(|title| title.show.is_some());
+        let known = self.browse.up_next.as_ref().map(|next| &next.after);
+        if playing.and_then(|title| title.id.as_ref()) != known {
+            let playing = playing.cloned();
+            self.browse.look_ahead(playing);
+        }
+    }
+
     /// Looks for other sources of what's playing, to carry on from the same spot.
     pub fn change_source(&mut self) {
         let watch = self.playing_title().and_then(PlayingTitle::watch);
@@ -792,10 +827,20 @@ impl Ui {
         }
     }
 
+    /// A press beside the sources closes them, unless it's the second of a double-click on what
+    /// opened them.
+    pub fn press_beside_sources(&mut self) {
+        let sources = self.browse.sources.as_ref();
+        if sources.is_some_and(|s| s.opened.elapsed() >= SECOND_PRESS) {
+            self.close_sources();
+        }
+    }
+
     pub fn choose_source(&mut self, at: (usize, usize)) {
         self.stop_trying();
         if let Some(sources) = &mut self.browse.sources {
             (sources.chosen, sources.problem) = (Some(at), None);
+            sources.at_once = false;
         }
     }
 
@@ -816,6 +861,7 @@ impl Ui {
         if let Some(sources) = &mut self.browse.sources {
             (sources.trying, sources.problem) = (Some(number), None);
         }
+        self.browse.keep_rights();
         let playing = Playing {
             party: Some(self.take_name()),
             title: Some(watch.title),
@@ -1078,6 +1124,7 @@ fn take_in_browsing(ui: &mut Ui, tx: &mut Tx) -> bool {
     }
     let pictures = ui.browse.pictures_came();
     let arrived = ui.browse.take_in() || pictures || in_place;
+    ui.play_found();
     if pictures || has_details(ui) != had_details {
         // Pictures fade in, and details ease in under the title's name.
         tx.animated();
@@ -1114,6 +1161,7 @@ fn follow_player(ui: &mut Ui, before: &Snapshot, tx: &mut Tx) {
         ui.browse.remembered.titles.add(source, title);
         ui.browse.remember();
     }
+    ui.look_ahead();
     follow_party(ui, before, tx);
     let flashed = |s: &Snapshot| s.flash.as_ref().map(|(number, _)| *number);
     if flashed(&ui.s) != flashed(before)

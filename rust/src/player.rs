@@ -501,6 +501,15 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
                 ui.change_source();
             })
         }))
+        .children(ui.up_next().map(|next| {
+            // "Next episode: Severance S01E03"
+            let what = format!("Next episode: {}", next.title);
+            icon_button(icon::NEXT, "Next episode", false, |ui: &mut Ui| {
+                ui.play_next();
+            })
+            .label(what.clone())
+            .help(what)
+        }))
         .children(title.and_then(|title| title.show.as_ref()).map(|_| {
             let open = ui.browse.panel.is_some();
             icon_button(icon::EPISODES, "Episodes", open, |ui: &mut Ui| {

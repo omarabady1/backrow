@@ -1201,7 +1201,7 @@ pub fn sources_drawer(browse: &Browse, width: f32, height: f32) -> El {
         format!("sources-over-{}", browse.sources_shown),
         (width, height),
         wide,
-        |ui: &mut Ui| ui.close_sources(),
+        |ui: &mut Ui| ui.press_beside_sources(),
         browse
             .sources
             .as_ref()
@@ -1318,13 +1318,13 @@ fn sources_foot(sources: &Sources, wide: f32, pad: f32) -> El {
         .gap(14.0)
         .fill(ink::waiting())
         .child(check_box(
-            "I have the rights to share and watch this",
-            sources.rights,
-            |ui: &mut Ui| {
-                if let Some(sources) = &mut ui.browse.sources {
-                    sources.rights = !sources.rights;
-                }
+            if sources.watch.show.is_some() {
+                "I have the rights to share and watch this show"
+            } else {
+                "I have the rights to share and watch this"
             },
+            sources.rights,
+            |ui: &mut Ui| ui.browse.toggle_rights(),
         ));
     if sources.trying.is_some() && torrent {
         foot = foot.child(
@@ -1341,6 +1341,7 @@ fn sources_foot(sources: &Sources, wide: f32, pad: f32) -> El {
     }
     let ready = chosen.is_some() && sources.rights && sources.trying.is_none();
     let label = match (chosen, sources.trying, torrent) {
+        (None, ..) if sources.at_once => "Looking for a similar source…",
         (None, ..) => "Choose a source to play",
         (_, None, _) => "Play",
         (_, Some(_), true) => "Finding people sharing it…",
