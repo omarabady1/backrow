@@ -1,6 +1,5 @@
 package app.backrow.compose
 
-import android.content.ClipData
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -18,28 +17,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /** This many seats show at the top. */
 private const val MOST_SEATS = 3
-private const val COPIED_SHOWS_MS = 1600L
 
 /** Everyone in the room, each with the head they have here. An empty seat is of who's cut off. */
 @Composable
@@ -65,37 +54,6 @@ fun Faces(room: Room, press: () -> Unit) = Row(
         Seat(head, false, 26.dp)
     }
     Words("${room.here} here", 14, Ink.text, 700, Modifier.padding(start = 6.dp))
-}
-
-/** The code friends type. Pressing it copies it. */
-@Composable
-fun CodeButton(code: String?) {
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
-    var copied by remember { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        delay(COPIED_SHOWS_MS)
-        copied = false
-    }
-    Box(
-        Modifier
-            .height(48.dp)
-            .clip(Corner)
-            .background(Ink.pink)
-            .clickable(code != null, "Copy the code", Role.Button) {
-                scope.launch {
-                    clipboard.setClipEntry(ClipData.newPlainText("Code", code).toClipEntry())
-                    copied = true
-                }
-            }
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        // Keeps its width, so that nothing moves.
-        val words = "Code ${code ?: "•••• ••••"}"
-        Words(words, 14, Ink.page, 700, Modifier.alpha(if (copied) 0f else 1f), clock = true)
-        if (copied) Words("Copied", 14, Ink.page, 700)
-    }
 }
 
 /** Everyone, with how they're doing. The host can remove people here. */

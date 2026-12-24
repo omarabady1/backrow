@@ -3,6 +3,7 @@
 use crate::app::Glue;
 use crate::engine::{Command as Do, RoomView};
 use crate::protocol::{Member, Source, Status, spaced};
+use crate::server;
 use crate::sync::format_time;
 use serde::{Deserialize, Serialize};
 
@@ -68,6 +69,10 @@ struct Room {
     id: String,
     /// The digits friends type, once the room server gave them.
     code: Option<String>,
+    /// The room server gave none, so there's only the link.
+    has_no_code: bool,
+    /// The invite link, which opens the room on BackRow's website or in the app on a PC.
+    link: String,
     online: bool,
     host: bool,
     people: Vec<Person>,
@@ -141,6 +146,8 @@ impl Room {
         Room {
             id: room.code.clone(),
             code: room.invite_code.as_deref().map(spaced),
+            has_no_code: room.has_no_code,
+            link: format!("{}/r/{}#t={}", server::address(), room.code, room.invite_token),
             online: room.online,
             host: room.is_host,
             people: room.members.iter().map(|m| person(room, m)).collect(),

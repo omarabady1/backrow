@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -133,12 +134,17 @@ fun PartyLayer(party: PartyNow, panels: Panels, pickFile: () -> Unit) {
     party.closed?.let { Goodbye(it) }
 }
 
+/** Narrower than this, the bar over the movie hasn't room for everything. */
+private const val SMALL_BAR = 720
+
 /** The party's own buttons over the movie. */
 @Composable
 fun PartyButtons(room: Room, panels: Panels) {
     val chat by Chat.now.collectAsState()
-    if (!room.hasCompany) CodeButton(room.code)
-    Faces(room) { panels.side = Side.People }
+    if (!room.hasCompany) Invite(room)
+    // Alone on a small phone, the invite takes the room of the one seat. The list is beside the chat.
+    val small = LocalConfiguration.current.screenWidthDp < SMALL_BAR
+    if (room.hasCompany || !small) Faces(room) { panels.side = Side.People }
     if (room.host) {
         RoundButton(Icon.SETTINGS, "Host tools", 48.dp, 24.dp) { panels.hostTools = true }
     }
@@ -213,14 +219,14 @@ private fun SidePanel(room: Room, panels: Panels) {
                 PeopleList(room, panels)
                 Words(
                     if (room.hasCompany) {
-                        "There's room for more. This code lets them in."
+                        "There's room for more. The code or the link lets them in."
                     } else {
                         "Just you so far. Send friends the code to fill the row."
                     },
                     14,
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
-                CodeButton(room.code)
+                Invite(room)
             }
             Side.Chat -> ChatPart(panels, Modifier.weight(1f))
         }

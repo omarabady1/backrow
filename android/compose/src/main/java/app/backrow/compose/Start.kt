@@ -67,6 +67,9 @@ fun BackRow(stage: Stage, problem: String) {
     val assets = LocalContext.current.assets
     // Where every list was scrolled to outlives the movie.
     val places = rememberSaveableStateHolder()
+    var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    // The ticket is used up once the party is there.
+    LaunchedEffect(party.room?.id) { if (party.room != null && tab == Tab.Join) tab = Tab.Home }
     CompositionLocalProvider(LocalLetters provides remember { Letters(assets) }) {
         LaunchedEffect(movie.isOpen) { stage.watch(movie.isOpen) }
         val panels = rememberPanels(party.room)
@@ -79,7 +82,9 @@ fun BackRow(stage: Stage, problem: String) {
             when {
                 movie.isOpen -> Player(movie, room, panels, stage)
                 room != null -> WaitingRoom(movie, room, panels, stage)
-                else -> places.SaveableStateProvider("browsing") { Browsing(problem, stage) }
+                else -> places.SaveableStateProvider("browsing") {
+                    Browsing(tab, problem, stage) { tab = it }
+                }
             }
             PartyLayer(party, panels) { stage.pick(Movies::open) }
             val panel by Browse.panel.collectAsState()
@@ -92,14 +97,12 @@ fun BackRow(stage: Stage, problem: String) {
 
 /** Everything there is while no movie or party is open. */
 @Composable
-private fun Browsing(problem: String, stage: Stage) {
-    var tab by rememberSaveable { mutableStateOf(Tab.Home) }
-    var joining by rememberSaveable { mutableStateOf(false) }
+private fun Browsing(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Unit) {
     var deleting by remember { mutableStateOf<Kept?>(null) }
     val title by Browse.title.collectAsState()
     val addons by Addons.now.collectAsState()
     val tabs = rememberSaveableStateHolder()
-    BackHandler(tab != Tab.Home) { tab = Tab.Home }
+    BackHandler(tab != Tab.Home) { show(Tab.Home) }
     val focus = LocalFocusManager.current
     // The search's keyboard doesn't stay over what was found.
     LaunchedEffect(title != null) { if (title != null) focus.clearFocus() }
@@ -122,6 +125,7 @@ private fun Browsing(problem: String, stage: Stage) {
             tabs.SaveableStateProvider(tab) {
                 when (tab) {
                     Tab.Search -> SearchScreen()
+                    Tab.Join -> JoinScreen()
                     Tab.Settings -> SettingsScreen { deleting = it }
                     else -> HomeScreen(stage, Addons::open)
                 }
@@ -132,17 +136,15 @@ private fun Browsing(problem: String, stage: Stage) {
         if (hasTabs) {
             Tabs(tab) {
                 when (it) {
-                    // These two come over whatever is there.
+                    // These come over whatever is there.
                     Tab.Addons -> Addons.open()
-                    Tab.Join -> joining = true
                     // Pressed again, it goes back to the first list.
-                    Tab.Home -> if (tab == it) Browse.show("Home") else tab = it
-                    else -> tab = it
+                    Tab.Home -> if (tab == it) Browse.show("Home") else show(it)
+                    else -> show(it)
                 }
             }
         }
     }
-    if (joining) JoinParty { joining = false }
     addons?.let { AddonsScreen(it) }
     deleting?.let {
         Ask(
@@ -300,6 +302,7 @@ private fun WaitingRoom(s: Movie, room: Room, panels: Panels, stage: Stage) = Co
     Block {
         Words("Friends join with this code, on a PC too", 15)
         Loud(room.code ?: "•••• ••••", 52)
+        Invite(room)
     }
     Block {
         Words(if (room.online) "Who's here" else "Connecting…", 15)

@@ -231,7 +231,9 @@ another = "/tmp/another.mkv"
 Path(another).write_bytes(Path(sample).read_bytes() + b"\xec\x84back")
 adb("push", another, "/sdcard/Download/another.mkv")
 if tap("Join a party"):
-    tap("Your friend's 8-digit code")
+    # The ticket takes a second to come.
+    time.sleep(1)
+    tap("Invite code")
 theirs = pictures / "host.txt"
 with open(theirs, "w") as said:
     host = subprocess.Popen(
@@ -281,11 +283,13 @@ if code:
             problems.append("a guest has the host's tools")
         if tap("2 here"):
             picture("18-people")
-            shows("Friend", "Host")
+            shows("Friend", "Host", "Copy link")
             if any(words.startswith("Remove") for words, _ in nodes()):
                 problems.append("a guest can remove people")
             tap("Close")
         leaving = len(theirs.read_text())
+        tap("Leave")
+        # And the question whether to.
         tap("Leave")
         host_says(r"here=(1)", 10, leaving)
         picture("19-left")

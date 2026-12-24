@@ -1,15 +1,53 @@
 package app.backrow.compose
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
 data class Person(
@@ -44,6 +82,10 @@ data class Room(
     val id: String,
     /** The digits friends type, once the room server gave them. */
     val code: String?,
+    /** The room server gave none, so there's only the link. */
+    val hasNoCode: Boolean,
+    /** The invite link, which opens the room on the website or in the app on a PC. */
+    val link: String,
     val online: Boolean,
     val host: Boolean,
     val people: List<Person>,
@@ -95,6 +137,8 @@ object Party {
     private fun readRoom(room: JSONObject) = Room(
         id = room.getString("id"),
         code = room.text("code"),
+        hasNoCode = room.getBoolean("has_no_code"),
+        link = room.getString("link"),
         online = room.getBoolean("online"),
         host = room.getBoolean("host"),
         people = room.list("people") {
@@ -120,25 +164,182 @@ object Party {
     )
 }
 
-/** Where a friend's code is typed. It closes once the party is there. */
+/** Wide enough for the ticket's stub to be beside its main part. */
+private val SideBySide = 720.dp
+
+/** With letters this much larger than usual, the button goes under the code. */
+private const val LARGE_LETTERS = 1.2f
+
+/** The page for joining friends: a ticket, which their code and your name go on. */
 @Composable
-fun JoinParty(close: () -> Unit) {
-    val party by Party.now.collectAsState()
-    val movie by Movies.now.collectAsState()
-    var name by rememberSaveable { mutableStateOf(party.name) }
-    var code by rememberSaveable { mutableStateOf("") }
-    val join = { if (code.isNotBlank() && !party.entering) Party.join(name, code) }
-    LaunchedEffect(party.room?.id) { if (party.room != null) close() }
-    Sheet("Join a party", close) {
-        NoticeLine(movie)
-        Field("Your name", name, "What friends call you") { name = it }
-        Field(
-            "Your friend's 8-digit code",
-            code,
-            "0000 0000",
-            KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
-            join,
-        ) { code = it }
-        WideButton(if (party.entering) "One moment…" else "Join them", Paint.Pink, press = join)
+fun JoinScreen() = BoxWithConstraints(
+    Modifier
+        .fillMaxSize()
+        .windowInsetsPadding(WindowInsets.statusBars),
+) {
+    val opening = rememberOpening()
+    val width = maxWidth
+    Column(
+        Modifier
+            .verticalScroll(rememberScrollState())
+            .heightIn(min = maxHeight)
+            .fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        val beside = width >= SideBySide
+        // The same way round in every language, since the rest of the app is.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Box(Modifier.padding(16.dp, if (beside) 14.dp else 24.dp)) { Ticket(beside, opening) }
+        }
+        Spacer(
+            Modifier
+                .weight(1f)
+                .heightIn(min = 16.dp),
+        )
+        FrontRow(width)
     }
 }
+
+/** The front row along the bottom, every seat taken and one of them pink. */
+@Composable
+private fun FrontRow(width: Dp) = Row(
+    Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 8.dp),
+    Arrangement.SpaceAround,
+) {
+    val seat = 96.dp
+    val count = ((width - 16.dp) / (seat + 14.dp)).toInt().coerceAtLeast(3)
+    for (i in 0 until count) Seat(i * 3 % 5, i == count / 2, seat)
+}
+
+@Composable
+private fun Ticket(beside: Boolean, opening: Opening) {
+    val party by Party.now.collectAsState()
+    val movie by Movies.now.collectAsState()
+    var name by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(party.name))
+    }
+    var code by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue())
+    }
+    val focus = LocalFocusManager.current
+    val join = {
+        focus.clearFocus()
+        if (code.text.isNotBlank() && !party.entering) Party.join(name.text, code.text.trim())
+    }
+    val main = @Composable { modifier: Modifier ->
+        Row(
+            modifier
+                .paper(Part.Main, beside)
+                .padding(24.dp, 26.dp),
+            Arrangement.spacedBy(20.dp),
+        ) {
+            if (beside) AdmitOne()
+            Column(if (beside) Modifier.fillMaxHeight() else Modifier) {
+                TicketTop(code.text)
+                Loud(
+                    "Someone sent\nyou a code?",
+                    40,
+                    Modifier.padding(top = 14.dp, bottom = 18.dp),
+                    Ink.page,
+                )
+                if (beside) Spacer(Modifier.weight(1f))
+                TicketDetails()
+            }
+        }
+    }
+    val stub = @Composable { modifier: Modifier ->
+        Column(
+            modifier
+                .then(opening.stub(beside))
+                .paper(Part.Stub, beside)
+                .padding(24.dp, 26.dp),
+            Arrangement.spacedBy(8.dp),
+        ) {
+            Label("8 digits from your friend, or their link")
+            val large = LocalDensity.current.fontScale > LARGE_LETTERS
+            Beside(!large) { grow ->
+                OnTicket(
+                    "Invite code",
+                    code,
+                    "0000 0000",
+                    22,
+                    58,
+                    grow,
+                    KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+                    join,
+                ) { typed ->
+                    // What was wrong with the last one says nothing about this one.
+                    if (typed.text != code.text && movie.notice != null) Movies.forgetNotice()
+                    val spaced = typedCode(typed.text, typed.selection.end)
+                    code = if (spaced == null || !typed.selection.collapsed) {
+                        typed
+                    } else {
+                        TextFieldValue(spaced.first, TextRange(spaced.second))
+                    }
+                }
+                Box(
+                    (if (large) Modifier.fillMaxWidth() else Modifier)
+                        .height(58.dp)
+                        .clip(Corner)
+                        .background(Ink.page)
+                        .clickable(role = Role.Button, onClick = join)
+                        .padding(horizontal = 16.dp),
+                    Alignment.Center,
+                ) { Words(if (party.entering) "Joining…" else "Join them", 15, Ink.text, 700) }
+            }
+            movie.notice?.let {
+                Words(
+                    it,
+                    14,
+                    InkDeep,
+                    600,
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            Label("Your name", Modifier.padding(top = 6.dp))
+            OnTicket(
+                "Your name",
+                name,
+                "What friends call you",
+                16,
+                48,
+                Modifier.fillMaxWidth(),
+                KeyboardOptions(KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+                focus::clearFocus,
+            ) { name = it }
+            Spacer(if (beside) Modifier.weight(1f) else Modifier.height(4.dp))
+            Barcode(code.text, opening)
+        }
+    }
+    // A little askew, as if put down in a hurry.
+    val whole = opening.whole(beside, if (beside) -1.2f else -0.7f)
+    if (beside) {
+        Row(
+            whole
+                .widthIn(max = 1000.dp)
+                .height(IntrinsicSize.Min),
+        ) {
+            main(Modifier.weight(0.54f).fillMaxHeight())
+            stub(Modifier.weight(0.46f).fillMaxHeight())
+        }
+    } else {
+        Column(whole.widthIn(max = 480.dp)) {
+            main(Modifier.fillMaxWidth())
+            stub(Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** Beside each other, or under each other. The first one is told to take the room there is. */
+@Composable
+private fun Beside(beside: Boolean, content: @Composable (grow: Modifier) -> Unit) = if (beside) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { content(Modifier.weight(1f)) }
+} else {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { content(Modifier.fillMaxWidth()) }
+}
+
+@Composable
+private fun Label(line: String, modifier: Modifier = Modifier) =
+    Words(line, 14, Ink.page, 700, modifier.clearAndSetSemantics {})
