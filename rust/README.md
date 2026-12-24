@@ -136,6 +136,13 @@ GitHub's machine.
 The GitHub check "Rust player" builds it on Windows, opens the browsing screens and the clips in
 `testdata`, plays one as a torrent, and keeps the player and pictures of it.
 
+It then goes through the features as a person would, with `scripts/check-features.ps1`: it presses
+buttons by the names that screen readers get, and checks what comes of it, alone and with a friend.
+`scripts/stand-in.mjs` gives it a show to play, and makes the room server answer late. A new feature
+gets a part of its own there. To try one on Windows before it goes to `rust-rune-player`, push it to
+a branch named `try-something`; a push that only changes those two scripts uses the last player that
+was built, which takes 5 minutes.
+
 For testing: `BACKROW_OLD_FOLDER` is where to carry over from, `BACKROW_UPDATES` where to look for
 updates. `backrow-player [movie, .torrent file or magnet link] [--room] [--join LINK] [--name
 NAME]`. `BACKROW_SERVER` picks another room server, `BACKROW_VIDEO=software` skips the graphics card

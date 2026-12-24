@@ -1,16 +1,20 @@
 # Builds BackRow in Rust on Windows, opens it, and keeps the program and pictures of it. On
-# rust-rune-player it also makes the installer, and goes through the update from BackRow 0.2.0.
+# rust-rune-player it also makes the installer, and goes through the update from BackRow 0.2.0. To
+# try something on Windows before it goes there, push it to a branch named try-something.
 name: Rust player
 
 on:
   push:
-    branches: [rust-rune-player, night-poster]
+    branches: [rust-rune-player, "try-*"]
     paths:
       - rust/**
       - .github/workflows/rust-player.yml
       # rust-update.yml is for these.
       - "!rust/scripts/try-update.ps1"
       - "!rust/scripts/old-app.mjs"
+      # rust-features.yml is for these.
+      - "!rust/scripts/check-features.ps1"
+      - "!rust/scripts/stand-in.mjs"
       - "!rust/*.md"
 
 permissions:
@@ -93,6 +97,13 @@ jobs:
         with:
           name: backrow-setup
           path: rust/setup
+
+  features:
+    needs: windows
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/rust-features.yml
+    with:
+      run: ${{ github.run_id }}
 
   update:
     needs: windows
