@@ -5,6 +5,7 @@ use super::{Input, Track, Worker};
 use crate::align::Alignment;
 use crate::copies::Timing;
 use crate::mpv::ByteStream;
+use crate::own_files;
 use crate::protocol::{
     ClientMessage, HostPick, HostShift, MAX_SUBTITLE_CHARS, SharedSubtitle, Source, SubtitlePick,
 };
@@ -832,7 +833,7 @@ impl Worker {
             Some(path) => {
                 let path = path.clone();
                 Arc::new(move || {
-                    let size = std::fs::metadata(&path).ok()?.len();
+                    let size = own_files::about(&path).ok()?.len();
                     Some(Parts {
                         path: path.clone(),
                         size,
@@ -1163,9 +1164,8 @@ impl Worker {
 
     /// The name that says most about the open movie.
     fn movie_file_name(&self, own_file: Option<&Path>) -> String {
-        let own = own_file.and_then(Path::file_name);
-        if let Some(own) = own {
-            return own.to_string_lossy().into_owned();
+        if let Some(own) = own_file {
+            return own_files::name(own);
         }
         let link = self.link.lock().unwrap();
         let link = link.as_ref().and_then(|link| link.name.clone());
@@ -1183,7 +1183,7 @@ impl Worker {
     ) -> Box<dyn FnOnce() -> Option<crate::mpv::Opened> + Send> {
         if let Some(path) = own_file {
             return Box::new(move || {
-                let file = std::fs::File::open(path).ok()?;
+                let file = own_files::open(&path).ok()?;
                 let size = file.metadata().ok()?.len();
                 let stream: Box<dyn ByteStream> = Box::new(OwnFile(file, size));
                 Some((stream, Box::new(|| ())))

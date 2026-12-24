@@ -618,7 +618,7 @@ impl Shared {
             () = stop.cancelled() => return Ok(false),
             found = self.find(magnet) => found?,
         };
-        let size = std::fs::metadata(&copy).map_or(0, |file| file.len());
+        let size = crate::own_files::about(&copy).map_or(0, |file| file.len());
         let same = |video: &TorrentFile| video.index == file && video.size == size;
         if !found.videos.iter().any(same) {
             return Ok(false);
@@ -767,7 +767,7 @@ impl OwnCopy {
     fn open(&self) -> std::io::Result<OwnCopyFile> {
         Ok(OwnCopyFile {
             from: self.clone(),
-            open: Mutex::new(std::fs::File::open(&self.copy)?),
+            open: Mutex::new(crate::own_files::open(&self.copy)?),
         })
     }
 }

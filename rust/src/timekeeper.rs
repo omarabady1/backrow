@@ -355,7 +355,7 @@ struct PartStream {
 impl PartStream {
     fn open(parts: Parts) -> Option<PartStream> {
         Some(PartStream {
-            file: std::fs::File::open(&parts.path).ok()?,
+            file: crate::own_files::open(&parts.path).ok()?,
             parts,
             at: 0,
         })

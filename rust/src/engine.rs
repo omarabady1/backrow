@@ -2,7 +2,10 @@
 //! and mpv's events in one queue, keeps the movie in step with the room, and publishes a
 //! `Snapshot` for the window to draw. The window never waits for mpv or the network.
 
+// Named in full, since the phone's app reads this file from elsewhere.
+#[path = "engine/captions.rs"]
 mod captions;
+#[path = "engine/own_copy.rs"]
 mod own_copy;
 
 pub use captions::{Flash, Search, Showing, SubtitleView, TimedState, is_same};
@@ -14,6 +17,7 @@ use crate::copies::{Copies, Copy, Timing};
 use crate::library::{Download, Library};
 use crate::links::{self, Link};
 use crate::mpv::{Kind, Mpv, MpvEvent, Value, Watcher};
+use crate::own_files;
 use crate::parties::{self, Party};
 use crate::protocol::{
     ChatMessage, ClientMessage, Invite, Invited, MAX_CHAT_LENGTH, MAX_NAME_LENGTH, Member,
@@ -21,6 +25,7 @@ use crate::protocol::{
 };
 use crate::room::{self, Identity, Room, RoomEvent};
 use crate::server;
+use crate::shell::Waker;
 use crate::sound::Sound;
 use crate::subtitle_search::{self, SubtitleSearch};
 use crate::subtitles::{self, Choice, Look};
@@ -33,8 +38,8 @@ use crate::torrents::{ADDRESS, Found, PROTOCOL, Progress, TorrentFile, Torrents,
 use crate::web::Fetch;
 use captions::Captions;
 use own_copy::file_source;
-use rune::Waker;
 use serde::Deserialize;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -1031,17 +1036,16 @@ impl Worker {
 
     fn open_file(&mut self, path: &Path, playing: Playing) {
         self.view.notice = None;
-        let extension = path
-            .extension()
-            .map(|e| e.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
+        let is_torrent = own_files::name(path).to_lowercase().ends_with(".torrent");
         if subtitles::is_subtitle_file(path) {
             return self.add_subtitles(path);
         }
-        if extension == "torrent" {
-            return match std::fs::read(path)
+        if is_torrent {
+            let mut bytes = Vec::new();
+            return match own_files::open(path)
+                .and_then(|mut file| file.read_to_end(&mut bytes))
                 .map_err(|e| format!("Couldn't open that file: {e}"))
-                .and_then(|bytes| read_torrent(bytes.into(), None))
+                .and_then(|_| read_torrent(bytes.into(), None))
             {
                 Ok(found) => {
                     if self.may_pick() {
@@ -1073,7 +1077,7 @@ impl Worker {
             self.stop_search();
         }
         self.load(
-            &path.to_string_lossy(),
+            &own_files::address(path),
             Media {
                 source: Some(source),
                 own_file: Some(path.into()),
@@ -1235,7 +1239,7 @@ impl Worker {
 
     fn open_in_mpv(&mut self, address: &str) {
         // Movies that arrive as they play are read ahead, and wait while there's nothing to show.
-        let arrives = address.contains("://");
+        let arrives = address.contains("://") && !address.starts_with("fdclose:");
         self.mpv
             .set("cache", if arrives { "yes" } else { "auto" })
             .ok();

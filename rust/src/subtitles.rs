@@ -3,9 +3,11 @@
 
 use crate::addons::write_whole;
 use crate::align::Alignment;
+use crate::own_files;
 use crate::show_picks::ForShow;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -285,11 +287,14 @@ pub fn decode(bytes: &[u8]) -> String {
 
 /// Reads a subtitle file from this PC: what the room's other apps can read, and its language.
 pub fn read_file(path: &Path) -> Result<(String, Language), String> {
-    let size = std::fs::metadata(path).map_or(0, |file| file.len());
+    let size = own_files::about(path).map_or(0, |file| file.len());
     if size > MAX_FILE_BYTES as u64 {
         return Err("That file is too big to be subtitles".into());
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("Couldn't open that file: {e}"))?;
+    let mut bytes = Vec::new();
+    own_files::open(path)
+        .and_then(|mut file| file.read_to_end(&mut bytes))
+        .map_err(|e| format!("Couldn't open that file: {e}"))?;
     let text = decode(&bytes);
     let cues = parse(&text);
     if cues.is_empty() {
@@ -301,7 +306,7 @@ pub fn read_file(path: &Path) -> Result<(String, Language), String> {
 }
 
 fn ending(path: &Path) -> Option<String> {
-    Some(path.extension()?.to_string_lossy().to_lowercase())
+    Some(own_files::name(path).rsplit_once('.')?.1.to_lowercase())
 }
 
 pub fn is_subtitle_file(path: &Path) -> bool {
