@@ -1,0 +1,118 @@
+# Goes through the Android app's subtitles on an emulator: finds them on the internet for the start of
+# Charade (1963), which is in the public domain, times them to what's said in it, and shares them.
+name: Android subtitles
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [android-subtitles]
+    paths:
+      - android/**
+      - rust/src/**
+      - "!android/*.md"
+      - .github/workflows/android-subtitles.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FILM: https://archive.org/download/charade-1963-4k-uhd-rip/Charade%20(1963)%20%5B4K%20Rip%5D.mp4
+
+jobs:
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            android/target
+          key: android-x86_64-${{ hashFiles('android/Cargo.lock', 'android/rust-toolchain.toml') }}
+      - run: ./build-rust.sh x86_64
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.4
+      - run: gradle --console=plain assembleRelease -Pabis=x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: android/compose/build/outputs/apk/release/compose-release.apk
+
+  friend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            android/target
+          key: android-friend-${{ hashFiles('android/Cargo.lock', 'android/rust-toolchain.toml') }}
+      - run: cargo test --locked -p backrow-phone subtitle
+      - run: cargo build --locked -p backrow-phone --example friend
+      - uses: actions/upload-artifact@v4
+        with:
+          name: friend
+          path: android/target/debug/examples/friend
+
+  try:
+    needs: [app, friend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: android/apps
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libmpv2 ffmpeg python3-pil
+          chmod +x android/apps/friend
+      - name: Get the first 12 minutes of the film
+        run: ffmpeg -v error -t 720 -i "$FILM" -map 0:v:0 -map 0:a:0 -c copy -movflags +faststart Charade.1963.1080p.mp4
+      - name: Let the emulator use the processor
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Open a room server
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          (cd server && nohup npx wrangler dev --port 8787 > /tmp/server.log 2>&1 &)
+          timeout 60 sh -c 'until curl -sf -X POST http://127.0.0.1:8787/api/rooms > /dev/null; do sleep 1; done'
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disk-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 android/scripts/check-subtitles.py android/apps/compose-release.apk android/apps/friend Charade.1963.1080p.mp4 android/pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: android/pictures
