@@ -129,8 +129,17 @@ def scroll_to(label):
 
 def write(field, words):
     need(field)
-    shell("input text '" + words.replace(" ", "%s") + "'")
-    time.sleep(1)
+    for _ in range(3):
+        shell("input text '" + words.replace(" ", "%s") + "'")
+        # On a slow emulator letters come late, or not at all.
+        for _ in range(5):
+            time.sleep(1)
+            if any(said == words for said, _ in nodes()):
+                return
+        picture("mistyped")
+        shell("input keyevent MOVE_END; input keyevent" + " DEL" * (len(words) + 5))
+    problems.append(f"'{words}' couldn't be typed")
+    raise Stuck
 
 
 def expect(what, holds):
