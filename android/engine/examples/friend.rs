@@ -83,13 +83,20 @@ fn main() {
             }
             waits
         });
+        let subtitles = shows("subtitles");
+        let tabs = subtitles["tabs"].as_array().into_iter().flatten();
+        let on = tabs
+            .flat_map(|tab| tab["rows"].as_array().into_iter().flatten())
+            .find(|row| row["on"] == true)
+            .and_then(|row| row["name"].as_str());
         let line = format!(
-            "code={} here={} playing={} at={:.0} drift={:?} {}{notice}",
+            "code={} here={} playing={} at={:.0} drift={:?} subtitles={} {}{notice}",
             room["code"].as_str().unwrap_or("-").replace(' ', ""),
             people.len(),
             movie_now["playing"],
             clock["time"].as_f64().unwrap_or(0.0),
             room["drift_ms"].as_i64(),
+            on.unwrap_or("-"),
             shows("download")["line"].as_str().unwrap_or(""),
         );
         if line != said {

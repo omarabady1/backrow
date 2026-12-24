@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -38,7 +39,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -158,7 +158,7 @@ fun BoxScope.SubtitleMenu(addFile: () -> Unit, close: () -> Unit) {
             .clip(RoundedCornerShape(12.dp))
             .background(Ink.page)
             // A touch between two rows isn't one on the movie.
-            .clickable(remember { MutableInteractionSource() }, indication = null) {}
+            .solid()
             .padding(12.dp),
         Arrangement.spacedBy(8.dp),
     ) {
@@ -173,7 +173,7 @@ fun BoxScope.SubtitleMenu(addFile: () -> Unit, close: () -> Unit) {
         if (settings) {
             Settings(menu)
         } else {
-            Choices(menu.tabs.map { it.id to tabName(it) }, tab, 40) { tab = it }
+            Segments(menu.tabs.map { it.id to tabName(it) }, tab) { tab = it }
             menu.tabs.find { it.id == tab }?.let { Rows(it, addFile) }
         }
     }
@@ -210,8 +210,7 @@ private fun ChoiceRow(row: SubtitleRow) = Row(
         .heightIn(min = 48.dp)
         .clip(Corner)
         .background(if (row.on) Ink.pink else Ink.waiting)
-        .clickable(role = Role.RadioButton) { Subtitles.pick(row) }
-        .semantics { selected = row.on }
+        .selectable(row.on, role = Role.RadioButton) { Subtitles.pick(row) }
         .padding(14.dp, 8.dp),
     Arrangement.spacedBy(10.dp),
     Alignment.CenterVertically,
@@ -253,11 +252,11 @@ private fun Settings(menu: SubtitleLists) = Column(
         }
     }
     Setting("Match the movie") {
-        Choices(
-            listOf("on" to "On", "off" to "Off"),
-            if (menu.matches) "on" else "off",
-            modifier = Modifier.width(130.dp),
-        ) { Subtitles.match(it == "on") }
+        OnOff(
+            menu.matches,
+            Subtitles::match,
+            Modifier.semantics { contentDescription = "Match the movie" },
+        )
     }
     menu.timed?.let { Words(it, 13) }
     val look = menu.look
@@ -282,7 +281,7 @@ private fun LookSetting(
     now: String,
     vararg all: Pair<String, String>,
     pick: (String) -> Unit,
-) = Setting(name) { Choices(all.toList(), now, modifier = Modifier.width(250.dp), pick = pick) }
+) = Setting(name) { Segments(all.toList(), now, Modifier.width(250.dp), pick) }
 
 @Composable
 private fun Setting(name: String, choice: @Composable () -> Unit) = Row(
@@ -295,15 +294,14 @@ private fun Setting(name: String, choice: @Composable () -> Unit) = Row(
 
 /** A few that exclude each other, by their ids. */
 @Composable
-private fun Choices(
+private fun Segments(
     all: List<Pair<String, String>>,
     now: String,
-    height: Int = 40,
     modifier: Modifier = Modifier.fillMaxWidth(),
     pick: (String) -> Unit,
 ) = Row(
     modifier
-        .height(height.dp)
+        .height(40.dp)
         .clip(Corner)
         .background(Ink.raised)
         .padding(2.dp),
@@ -316,8 +314,7 @@ private fun Choices(
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(6.dp))
                 .background(if (on) Ink.accent else Color.Transparent)
-                .clickable(role = Role.RadioButton) { pick(id) }
-                .semantics { selected = on },
+                .selectable(on, role = Role.RadioButton) { pick(id) },
             contentAlignment = Alignment.Center,
         ) { Words(name, 13, if (on) Ink.text else Ink.muted, 500, oneLine = true) }
     }
