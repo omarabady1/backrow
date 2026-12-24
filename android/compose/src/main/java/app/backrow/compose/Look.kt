@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -283,6 +284,7 @@ fun Field(
     label: Color = Ink.muted,
     change: (String) -> Unit,
 ) = Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    Words(name, 13, label, 500)
+    // The field itself says its name to a screen reader.
+    Words(name, 13, label, 500, Modifier.clearAndSetSemantics {})
     Entry(name, value, hint, keyboard, done, button, modifier, change)
 }

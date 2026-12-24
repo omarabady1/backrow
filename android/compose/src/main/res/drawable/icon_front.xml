@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The screen and two rows of seats, small enough that a round icon cuts nothing off. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="1.85"
+        android:scaleY="1.85"
+        android:translateX="20.7"
+        android:translateY="20.7">
+        <path android:fillColor="#E8333A" android:pathData="M8.2 6h19.6a2.2 2.2 0 0 1 2.2 2.2v4a2.2 2.2 0 0 1 -2.2 2.2h-19.6a2.2 2.2 0 0 1 -2.2 -2.2v-4a2.2 2.2 0 0 1 2.2 -2.2z" />
+        <path android:fillColor="#555555" android:pathData="M8.8 18h2.8a1.6 1.6 0 0 1 1.6 1.6v1.6a1.6 1.6 0 0 1 -1.6 1.6h-2.8a1.6 1.6 0 0 1 -1.6 -1.6v-1.6a1.6 1.6 0 0 1 1.6 -1.6zM16.6 18h2.8a1.6 1.6 0 0 1 1.6 1.6v1.6a1.6 1.6 0 0 1 -1.6 1.6h-2.8a1.6 1.6 0 0 1 -1.6 -1.6v-1.6a1.6 1.6 0 0 1 1.6 -1.6zM24.4 18h2.8a1.6 1.6 0 0 1 1.6 1.6v1.6a1.6 1.6 0 0 1 -1.6 1.6h-2.8a1.6 1.6 0 0 1 -1.6 -1.6v-1.6a1.6 1.6 0 0 1 1.6 -1.6z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M8.8 25.2h2.8a1.6 1.6 0 0 1 1.6 1.6v1.6a1.6 1.6 0 0 1 -1.6 1.6h-2.8a1.6 1.6 0 0 1 -1.6 -1.6v-1.6a1.6 1.6 0 0 1 1.6 -1.6zM16.6 25.2h2.8a1.6 1.6 0 0 1 1.6 1.6v1.6a1.6 1.6 0 0 1 -1.6 1.6h-2.8a1.6 1.6 0 0 1 -1.6 -1.6v-1.6a1.6 1.6 0 0 1 1.6 -1.6zM24.4 25.2h2.8a1.6 1.6 0 0 1 1.6 1.6v1.6a1.6 1.6 0 0 1 -1.6 1.6h-2.8a1.6 1.6 0 0 1 -1.6 -1.6v-1.6a1.6 1.6 0 0 1 1.6 -1.6z" />
+    </group>
+</vector>

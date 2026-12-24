@@ -89,7 +89,12 @@ class Phone:
             self.problems.append(problem)
         self.logging.terminate()
         log = self.log.read_text(errors="replace").splitlines()
-        ours = [line[:300] for line in log if re.search(r"BackRow|AndroidRuntime|DEBUG", line)]
+        ours = [
+            line[:300]
+            for line in log
+            # The emulator's graphics talk through the app's own output.
+            if re.search(r"BackRow|AndroidRuntime|DEBUG", line) and "s_gl" not in line
+        ]
         print("LOG\n" + "\n".join(ours[-250:]))
         print("ENDED", shell(f"dumpsys activity exit-info {PACKAGE}")[:1000])
         print("PROBLEMS", self.problems)
