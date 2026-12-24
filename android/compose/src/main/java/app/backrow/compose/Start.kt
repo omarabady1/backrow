@@ -45,7 +45,7 @@ fun BackRow(stage: Stage, problem: String) {
         Box(Modifier.fillMaxSize()) {
             // Always there, so mpv keeps its screen from one movie to the next.
             AndroidView(::MovieView, Modifier.fillMaxSize())
-            if (movie.isOpen) Player(movie, party.room) else Page(movie, party, problem, stage)
+            if (movie.isOpen) Player(movie, party.room, stage) else Page(movie, party, problem, stage)
         }
     }
 }

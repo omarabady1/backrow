@@ -68,6 +68,8 @@ object Icon {
     const val BACK = "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"
     const val FORWARD = "M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"
     const val LEFT = "M14.5 5.5L8 12l6.5 6.5"
+    const val MINUS = "M6 12h12"
+    const val PLUS = "M6 12h12M12 6v12"
     const val CHECK = "M5 12.5l4.5 4.5L19 7"
     const val TRACKS =
         "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM7 12.5h4M13.5 12.5H17M7 15.5h7"
