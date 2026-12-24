@@ -78,7 +78,10 @@ fn log_complaints() {
     }
     std::thread::spawn(move || {
         for line in BufReader::new(complaints).lines().map_while(Result::ok) {
-            log::warn!("{line}");
+            // The emulator's own drawing has a lot to say there.
+            if !line.starts_with("s_gl") {
+                log::warn!("{line}");
+            }
         }
     });
 }

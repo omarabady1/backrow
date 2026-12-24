@@ -238,10 +238,10 @@ def addon():
 def movie():
     """A movie, from a torrent, with a friend."""
     need("Search")
-    write("Search movies and shows", "night train")
+    write("Search movies and shows", "ticket check")
     time.sleep(4)
     picture("05-search")
-    need("Night Train")
+    need("Ticket Check")
     time.sleep(3)
     picture("06-title")
     need("Play")
@@ -307,11 +307,9 @@ def show():
     need("Play")
     time.sleep(10)
     expect("the episode doesn't show", has_movie(picture("15-episode")))
-    tap_middle()
+    # Paused, so the controls stay.
+    tap_middle(2)
     time.sleep(1)
-    if find("Episodes", 2) is None:
-        problems.pop()
-        tap_middle()
     need("Episodes")
     time.sleep(2)
     picture("16-episode-panel")
