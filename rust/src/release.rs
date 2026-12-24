@@ -12,6 +12,8 @@ pub struct ReleaseName {
     /// The episode within its season; within the whole show when no season is named, as anime
     /// files count.
     pub episode: Option<u32>,
+    /// "Attack on Titan The Final Season": the last one there is.
+    pub is_final: bool,
     /// Named the way anime releases are: "[Group] Title - 05".
     pub is_anime: bool,
 }
@@ -36,6 +38,7 @@ patterns! {
     YEAR = r"\b(19\d\d|20\d\d)\b";
     YEAR_LAST = r"^(.+?) (19\d\d|20\d\d)[ -]*$";
     SEASON_LAST = r"(?i)^(.+?) (?:(\d{1,2})(?:st|nd|rd|th) Season|Season (\d{1,2})|S(\d{1,2}))[ -]*$";
+    FINAL_LAST = r"(?i)^(.+?)[ -]+(?:The )?Final Season(?: Part \d)?[ -]*$";
     DISC = r"(?i)\b(blu[- ]?ray|bd[- ]?rip|br[- ]?rip|bd[- ]?remux|bd)\b";
     WEB = r"(?i)\b(web[- ]?dl|web[- ]?rip|web|amzn|atvp|dsnp|hmax|crunchyroll|subsplease|horriblesubs|erai[- ]raws)\b";
     TV = r"(?i)\b(hdtv|pdtv|dsr)\b";
@@ -82,6 +85,7 @@ pub fn parse(file_name: &str) -> ReleaseName {
                 year,
                 season: number(&found[1]),
                 episode: number(&found[2]),
+                is_final: false,
                 is_anime,
             };
         }
@@ -103,8 +107,15 @@ pub fn parse(file_name: &str) -> ReleaseName {
         .captures(before)
         .or_else(|| NUMBER_LAST.captures(before).filter(|_| is_anime));
     if let Some(found) = episode {
-        let (title, year, season) = title_and_season(&before[..found.get_match().start()]);
+        let before = &before[..found.get_match().start()];
+        let last = FINAL_LAST.captures(before);
+        let before = last
+            .as_ref()
+            .and_then(|last| last.get(1))
+            .map_or(before, |title| title.as_str());
+        let (title, year, season) = title_and_season(before);
         return ReleaseName {
+            is_final: last.is_some(),
             title,
             year,
             season,
@@ -117,6 +128,7 @@ pub fn parse(file_name: &str) -> ReleaseName {
         year: year.and_then(|year| number(year.as_str())),
         season: None,
         episode: None,
+        is_final: false,
         is_anime,
     }
 }
@@ -302,6 +314,22 @@ mod tests {
                 ("Attack on Titan", None, None, Some(87)),
             ),
         ]);
+    }
+
+    #[test]
+    fn knows_a_final_season() {
+        for name in [
+            "[Erai-raws] Shingeki no Kyojin - The Final Season - 05 [1080p].mkv",
+            "[SubsPlease] Shingeki no Kyojin The Final Season Part 2 - 05 (1080p).mkv",
+        ] {
+            let read = parse(name);
+            assert!(read.is_final, "{name}");
+            assert_eq!(
+                (read.title.as_str(), read.episode),
+                ("Shingeki no Kyojin", Some(5))
+            );
+        }
+        assert!(!parse("[X] Frieren - 05.mkv").is_final);
     }
 
     #[test]
