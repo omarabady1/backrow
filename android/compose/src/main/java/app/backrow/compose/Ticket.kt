@@ -1,7 +1,9 @@
 package app.backrow.compose
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -94,7 +96,11 @@ class Opening {
     private val fold = Animatable(0f)
     private val print = Animatable(0f)
     private val rest = Animatable(0f)
+    private val dim = Animatable(0f)
     val printed get() = print.value
+
+    /** How much of the page under it is dimmed, from 0 to 1. */
+    val dimmed get() = dim.value
 
     /** How far down the screen the ticket's place is. */
     var top by mutableFloatStateOf(0f)
@@ -103,6 +109,7 @@ class Opening {
         // Android's own switch for no animations makes this 0, and then the waiting goes too.
         val pace = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
         suspend fun wait(millis: Int) = delay((millis * pace).toLong())
+        launch { dim.animateTo(1f, settles(COMES)) }
         launch { slide.animateTo(1f, spring(0.86f, 190f)) }
         launch {
             wait(240)
@@ -115,6 +122,18 @@ class Opening {
         launch {
             wait(620)
             print.animateTo(1f, tween(480, easing = FastOutSlowInEasing))
+        }
+    }
+
+    /** The way back: the stub folds up, and the ticket goes into the slot again. */
+    suspend fun leave() = coroutineScope {
+        val pace = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+        launch { rest.animateTo(0f, settles(0.25f)) }
+        launch { fold.animateTo(0f, tween(210, easing = FastOutSlowInEasing)) }
+        launch {
+            delay((130 * pace).toLong())
+            launch { dim.animateTo(0f, tween(300, easing = LinearEasing)) }
+            slide.animateTo(0f, tween(290, easing = FastOutLinearInEasing))
         }
     }
 

@@ -229,7 +229,15 @@ another = "/tmp/another.mkv"
 Path(another).write_bytes(Path(sample).read_bytes() + b"\xec\x84back")
 adb("push", another, "/sdcard/Download/another.mkv")
 if tap("Join a party"):
-    # The ticket takes a second to come.
+    # The ticket takes a second to come over the page, and leaves it as it was.
+    time.sleep(2)
+    picture("13-ticket")
+    shell("input keyevent BACK")
+    time.sleep(2)
+    picture("13-ticket-gone")
+    if "Invite code" in [words for words, _ in nodes()]:
+        problems.append("the ticket didn't go away")
+    tap("Join a party")
     time.sleep(1)
     tap("Invite code")
 theirs = pictures / "host.txt"

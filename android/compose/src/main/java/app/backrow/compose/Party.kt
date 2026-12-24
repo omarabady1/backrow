@@ -1,5 +1,6 @@
 package app.backrow.compose
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,16 +10,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -28,11 +28,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -50,6 +54,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 data class Person(
@@ -187,31 +192,55 @@ private val SideBySide = 720.dp
 /** With letters this much larger than usual, the button goes under the code. */
 private const val LARGE_LETTERS = 1.2f
 
-/** The page for joining friends: a ticket, which their code and your name go on. */
+/** Joining friends: a ticket over the page, which their code and your name go on. */
 @Composable
-fun JoinScreen() = BoxWithConstraints(
-    Modifier
-        .fillMaxSize()
-        .windowInsetsPadding(WindowInsets.statusBars),
-) {
+fun JoinOver(close: () -> Unit) {
     val opening = rememberOpening()
-    val width = maxWidth
-    Column(
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    val leave: () -> Unit = {
+        focus.clearFocus()
+        scope.launch {
+            opening.leave()
+            close()
+        }
+    }
+    BackHandler(onBack = leave)
+    BoxWithConstraints(
         Modifier
-            .verticalScroll(rememberScrollState())
-            .heightIn(min = maxHeight)
-            .fillMaxWidth(),
-        Arrangement.Center,
-        Alignment.CenterHorizontally,
+            .fillMaxSize()
+            .drawBehind { drawRect(Ink.night, alpha = 0.8f * opening.dimmed) }
+            .solid(leave)
+            .imePadding(),
     ) {
-        val beside = width >= SideBySide
-        // The same way round in every language, since the rest of the app is.
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Box(
-                Modifier
-                    .padding(16.dp, if (beside) 14.dp else 24.dp)
-                    .onPlaced { opening.top = it.positionInRoot().y },
-            ) { Ticket(beside, opening) }
+        val beside = maxWidth >= SideBySide
+        Column(
+            Modifier
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = maxHeight)
+                .fillMaxWidth()
+                .safeDrawingPadding()
+                .padding(16.dp, if (beside) 14.dp else 24.dp),
+            Arrangement.spacedBy(32.dp, Alignment.CenterVertically),
+            Alignment.CenterHorizontally,
+        ) {
+            // The same way round in every language, since the rest of the app is.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Box(Modifier.onPlaced { opening.top = it.positionInRoot().y }) {
+                    Ticket(beside, opening)
+                }
+            }
+            if (!beside) {
+                RoundButton(
+                    Icon.CLOSE,
+                    "Close",
+                    52.dp,
+                    22.dp,
+                    Ink.raised,
+                    modifier = Modifier.graphicsLayer { alpha = opening.dimmed },
+                    press = leave,
+                )
+            }
         }
     }
 }
@@ -239,6 +268,8 @@ private fun Ticket(beside: Boolean, opening: Opening) {
     val main = @Composable { modifier: Modifier ->
         Row(
             modifier
+                // A touch on the paper isn't one beside it.
+                .solid()
                 .paper(Part.Main, beside)
                 .padding(24.dp, 26.dp),
             Arrangement.spacedBy(20.dp),
@@ -260,6 +291,7 @@ private fun Ticket(beside: Boolean, opening: Opening) {
     val stub = @Composable { modifier: Modifier ->
         Column(
             modifier
+                .solid()
                 .then(opening.stub(beside))
                 .paper(Part.Stub, beside)
                 .padding(24.dp, 26.dp),

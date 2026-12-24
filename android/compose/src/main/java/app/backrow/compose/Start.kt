@@ -3,7 +3,6 @@ package app.backrow.compose
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.togetherWith
@@ -79,11 +78,12 @@ fun BackRow(stage: Stage, problem: String) {
     // Where every list was scrolled to outlives the movie.
     val places = rememberSaveableStateHolder()
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    var joining by rememberSaveable { mutableStateOf(false) }
     // The ticket is used up once the party is there, and has faded away.
     LaunchedEffect(party.room?.id) {
-        if (party.room == null || tab != Tab.Join) return@LaunchedEffect
+        if (party.room == null) return@LaunchedEffect
         delay(FADED_MS)
-        tab = Tab.Home
+        joining = false
     }
     // Someone new says their name first, on the ticket.
     LaunchedEffect(party.invited) {
@@ -91,7 +91,7 @@ fun BackRow(stage: Stage, problem: String) {
         Browse.close()
         Addons.close()
         Sources.close()
-        tab = Tab.Join
+        joining = true
     }
     CompositionLocalProvider(LocalLetters provides remember { Letters(assets) }) {
         LaunchedEffect(movie.isOpen) { stage.watch(movie.isOpen) }
@@ -113,7 +113,8 @@ fun BackRow(stage: Stage, problem: String) {
                 exit = fadesAway(GOES_GENTLY),
             ) {
                 places.SaveableStateProvider("browsing") {
-                    Browsing(tab, problem, stage) { tab = it }
+                    Browsing(tab, problem, stage) { if (it == Tab.Join) joining = true else tab = it }
+                    if (joining) JoinOver { joining = false }
                 }
             }
             PartyLayer(party, panels) { stage.pick(Movies::open) }
@@ -186,15 +187,12 @@ private fun Pages(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Unit) 
         ) {
             val comes = when (tab) {
                 Tab.Settings -> rises(48.dp)
-                // The ticket has an opening of its own.
-                Tab.Join -> EnterTransition.None
                 else -> appears()
             }
             AnimatedContent(tab, transitionSpec = { comes togetherWith fadesAway() using null }) {
                 tabs.SaveableStateProvider(it) {
                     when (it) {
                         Tab.Search -> SearchScreen(stage)
-                        Tab.Join -> JoinScreen()
                         Tab.Settings -> SettingsScreen(stage.folder) { deleting = it }
                         else -> HomeScreen(Addons::open)
                     }
