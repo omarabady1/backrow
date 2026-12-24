@@ -38,6 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -45,6 +46,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.backrow.phone.Stage
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
@@ -52,9 +54,12 @@ import kotlin.math.abs
 private const val HIDE_AFTER_MS = 4000L
 private const val JUMP_SEC = 10.0
 
+/** How far up from the bottom the seek bar and the buttons below it reach. */
+private const val CONTROLS_TAKE = 120f
+
 /** What's over the movie. */
 @Composable
-fun Player(s: Movie, room: Room?) {
+fun Player(s: Movie, room: Room?, stage: Stage) {
     var controls by remember { mutableStateOf(true) }
     var touches by remember { mutableIntStateOf(0) }
     var tracksOpen by remember { mutableStateOf(false) }
@@ -68,6 +73,12 @@ fun Player(s: Movie, room: Room?) {
             controls = false
         }
     }
+    // They'd be in the way of seeing how the subtitles look.
+    val showing = controls && !tracksOpen
+    val height = LocalConfiguration.current.screenHeightDp
+    LaunchedEffect(showing, height) {
+        Subtitles.lift(if (showing) (CONTROLS_TAKE / height).coerceAtMost(0.3f) else 0f)
+    }
     /** A press on the controls keeps them there a while longer. */
     val touched = { touches += 1 }
     Box(
@@ -79,7 +90,7 @@ fun Player(s: Movie, room: Room?) {
                 touched()
             },
     ) {
-        AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(showing, enter = fadeIn(), exit = fadeOut()) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -93,10 +104,14 @@ fun Player(s: Movie, room: Room?) {
                 BottomBar(scrub, { scrub = it }, touched) { tracksOpen = !tracksOpen }
             }
         }
-        if (!controls && s.buffering) {
+        if (!showing && s.buffering) {
             Words("Loading…", 17, Ink.text, 500, Modifier.align(Alignment.Center))
         }
-        if (tracksOpen) SubtitleMenu { tracksOpen = false }
+        if (tracksOpen) {
+            SubtitleMenu({ stage.pick(Subtitles::add) }) { tracksOpen = false }
+        } else {
+            FlashLine()
+        }
     }
 }
 

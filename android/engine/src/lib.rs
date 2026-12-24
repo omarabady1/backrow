@@ -76,6 +76,8 @@ mod show_picks;
 #[allow(dead_code)]
 #[path = "../../../rust/src/sound.rs"]
 mod sound;
+#[path = "../../../rust/src/subtitle_menu.rs"]
+mod subtitle_menu;
 #[allow(dead_code)]
 #[path = "../../../rust/src/subtitle_search.rs"]
 mod subtitle_search;

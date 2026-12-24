@@ -2,10 +2,8 @@
 //! are here too.
 
 use crate::browse_view::{PAD, words};
-use crate::engine::{Command, Search, Showing, TimedState, Track, is_same};
-use crate::protocol::SharedSubtitle;
-use crate::release;
-use crate::subtitle_search::Found;
+use crate::engine::{Command, Search, Showing, Track, is_same};
+use crate::subtitle_menu::{self, Line, online};
 use crate::subtitles::{
     Background, Choice, Language, Look, OFFSET_STEP_SEC, Position, Size, offset_name,
 };
@@ -41,111 +39,6 @@ pub fn first_tab(ui: &Ui) -> Tab {
     }
 }
 
-/// One row: what choosing it does, its name and what's worth knowing about it.
-struct Line {
-    choice: Choice,
-    name: String,
-    meta: Vec<String>,
-}
-
-/// What there is in a language: files here and in the room first, as those are free, then online.
-fn online(ui: &Ui, wanted: Language) -> Vec<Line> {
-    let subtitles = &ui.s.subtitles;
-    let found: &[Found] = match &subtitles.search {
-        Search::Done(found) => found,
-        _ => &[],
-    };
-    let about = |id: &str| {
-        let found = found.iter().find(|found| found.id == id);
-        found.map(facts).unwrap_or_default()
-    };
-    let me = ui.s.room.as_ref().map(|room| {
-        let me = room.members.iter().find(|m| m.id == room.member_id);
-        me.map_or(String::new(), |me| me.name.clone())
-    });
-    let mut lines: Vec<Line> = Vec::new();
-    let mut add = |line: Line| {
-        let is_it = matches!(&line.choice, Choice::Online { language, .. } if *language == wanted);
-        if is_it
-            && !lines
-                .iter()
-                .any(|known| is_same(&known.choice, &line.choice))
-        {
-            lines.push(line);
-        }
-    };
-    for choice in &subtitles.here {
-        if let Choice::Online { release, .. } = choice {
-            add(Line {
-                choice: choice.clone(),
-                name: release.clone(),
-                meta: vec!["From this PC".into()],
-            });
-        }
-    }
-    // What this PC gave the room keeps its place among the ones found.
-    let listed = |shared: &SharedSubtitle| {
-        me.as_ref() == Some(&shared.shared_by) && found.iter().any(|found| found.id == shared.id)
-    };
-    let chosen = &subtitles.movie.choice;
-    let is_chosen =
-        |shared: &SharedSubtitle| matches!(chosen, Choice::Online { id, .. } if *id == shared.id);
-    // The room's own copies with this PC's timing, already on the list as the ones they came from.
-    let retimed =
-        |shared: &SharedSubtitle| subtitles.given.contains(&shared.id) && !is_chosen(shared);
-    let shared = subtitles.shared.iter();
-    for shared in shared.filter(|shared| !listed(shared) && !retimed(shared)) {
-        let from = if me.as_ref() == Some(&shared.shared_by) {
-            "You added it".into()
-        } else if shared.id.starts_with('u') {
-            format!("Added by {}", shared.shared_by)
-        } else {
-            format!("{} has it", shared.shared_by)
-        };
-        add(Line {
-            choice: Choice::Online {
-                id: shared.id.clone(),
-                language: shared.language,
-                release: shared.release.clone(),
-            },
-            name: shared.release.clone(),
-            meta: [vec![from], about(&shared.id)].concat(),
-        });
-    }
-    for found in found {
-        add(Line {
-            choice: Choice::Online {
-                id: found.id.clone(),
-                language: found.language,
-                release: found.release.clone(),
-            },
-            name: found.release.clone(),
-            meta: facts(found),
-        });
-    }
-    // One chosen before stays on the list, whatever the search says now.
-    if let Choice::Online { release, .. } = chosen {
-        add(Line {
-            choice: chosen.clone(),
-            name: release.clone(),
-            meta: Vec::new(),
-        });
-    }
-    lines
-}
-
-fn facts(found: &Found) -> Vec<String> {
-    let filed_as = found.filed_as.as_ref();
-    [
-        found.matches_file.then(|| "Made for this file".into()),
-        filed_as.map(|episode| format!("Listed as {episode}")),
-        found.hearing_impaired.then(|| "Hearing impaired".into()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
-}
-
 pub fn track_menu(ui: &Ui, height: f32) -> El {
     let subtitles = &ui.s.subtitles;
     let is_on = subtitles.movie.choice != Choice::Off;
@@ -164,7 +57,7 @@ pub fn track_menu(ui: &Ui, height: f32) -> El {
     let sounds = in_file(ui, "audio").count();
     let mut tabs = vec![(Tab::File, "In the file", Some(in_file(ui, "sub").count()))];
     for language in Language::ALL {
-        let count = online(ui, language).len();
+        let count = online(&ui.s, language).len();
         let count = (has_searched || count > 0).then_some(count);
         tabs.push((Tab::Online(language), language.name(), count));
     }
@@ -234,28 +127,9 @@ fn note(line: impl Into<String>, color: Color) -> El {
 }
 
 fn file_list(ui: &Ui) -> El {
-    let lines: Vec<Line> = in_file(ui, "sub")
-        .filter_map(|track| {
-            let choice = Choice::File {
-                stream: track.stream?,
-            };
-            let codec = track.codec.as_deref().unwrap_or_default();
-            let pictures = codec.contains("pgs") || codec.contains("dvd") || codec.contains("dvb");
-            let meta = [
-                track.forced.then(|| "Only foreign lines".to_string()),
-                track.hearing_impaired.then(|| "Hearing impaired".into()),
-                pictures.then(|| "Pictures, so size and background stay as they are".into()),
-            ];
-            Some(Line {
-                choice,
-                name: track.name(),
-                meta: meta.into_iter().flatten().collect(),
-            })
-        })
-        .collect();
+    let lines = subtitle_menu::in_file(&ui.s.tracks);
     if lines.is_empty() {
-        let none = "This file has no subtitles of its own. Try Arabic or English.";
-        return col().child(note(none, ink::muted()));
+        return col().child(note(subtitle_menu::NONE_IN_FILE, ink::muted()));
     }
     col()
         .gap(4.0)
@@ -263,29 +137,16 @@ fn file_list(ui: &Ui) -> El {
 }
 
 fn online_list(ui: &Ui, language: Language) -> El {
-    let lines = online(ui, language);
-    let any = !lines.is_empty();
-    let from_there = matches!(&ui.s.subtitles.search, Search::Done(found)
-        if found.iter().any(|found| found.language == language));
-    let state = match &ui.s.subtitles.search {
-        Search::Idle | Search::Searching => Some(note("Searching OpenSubtitles…", ink::muted())),
+    let lines = online(&ui.s, language);
+    let search = &ui.s.subtitles.search;
+    let state = match search {
+        Search::Idle | Search::Searching => Some(note(subtitle_menu::SEARCHING, ink::muted())),
         Search::Failed(problem) => Some(note(problem.clone(), ink::warning())),
-        Search::Done(_) if any => None,
+        Search::Done(_) if !lines.is_empty() => None,
         Search::Done(_) => {
-            let name = ui.s.title.as_deref().unwrap_or_default();
-            let name = ui
-                .playing_title()
-                .map_or_else(|| release::parse(name).label(), |t| t.title.clone());
-            let name = if name.is_empty() {
-                "this movie".into()
-            } else {
-                name
-            };
-            let language = language.name();
-            Some(note(
-                format!("No {language} subtitles found for {name}."),
-                ink::muted(),
-            ))
+            let title = ui.playing_title().map(|title| title.title.as_str());
+            let none = subtitle_menu::none_online(&ui.s, language, title);
+            Some(note(none, ink::muted()))
         }
     };
     let friends = ui.has_company();
@@ -293,18 +154,10 @@ fn online_list(ui: &Ui, language: Language) -> El {
         .gap(4.0)
         .children(lines.into_iter().map(|line| subtitle_row(ui, line)))
         .children(state.map(|state| state.key("search-state")))
-        .children(from_there.then(|| {
-            let shared = if friends {
-                " Your pick is shared with the room."
-            } else {
-                ""
-            };
-            note(
-                format!("From OpenSubtitles, closest to your file first.{shared}"),
-                ink::faint(),
-            )
-            .key("from")
-            .pt(6.0)
+        .children(subtitle_menu::has_found(search, language).then(|| {
+            note(subtitle_menu::where_from(friends), ink::faint())
+                .key("from")
+                .pt(6.0)
         }))
 }
 
@@ -468,14 +321,7 @@ fn by_itself(ui: &Ui) -> El {
 }
 
 fn how_timed(ui: &Ui) -> Option<El> {
-    let line = match ui.s.subtitles.timed {
-        TimedState::No => return None,
-        TimedState::Working => "Timing these to the movie…",
-        TimedState::Waiting => "These get timed once more of the movie is here.",
-        TimedState::Timed => "Timed to this movie.",
-        TimedState::Fits => "These already fit this movie.",
-        TimedState::NotFound => "BackRow couldn't time these. Try others, or use the buttons.",
-    };
+    let line = subtitle_menu::how_timed(ui.s.subtitles.timed)?;
     Some(note(line, ink::muted()).key("how-timed").pb(6.0))
 }
 

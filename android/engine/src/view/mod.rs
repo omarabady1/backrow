@@ -22,6 +22,7 @@ pub(crate) fn say_playing(app: &Glue, told: &Said) {
     told.say("download", &movie::download(app));
     told.say("party", &party::shows(app));
     told.say("subtitles", &subtitles::shows(app));
+    told.say("flash", &subtitles::flash(app));
 }
 
 /// The same of everything else, which only changes when an addon answers or the person does

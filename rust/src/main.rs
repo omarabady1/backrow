@@ -42,6 +42,7 @@ mod settings_view;
 mod shell;
 mod show_picks;
 mod sound;
+mod subtitle_menu;
 mod subtitle_search;
 mod subtitles;
 mod sync;

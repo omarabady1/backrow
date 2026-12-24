@@ -74,7 +74,7 @@ fun BackRow(stage: Stage, problem: String) {
             AndroidView(::MovieView, Modifier.fillMaxSize())
             val room = party.room
             when {
-                movie.isOpen -> Player(movie, room)
+                movie.isOpen -> Player(movie, room, stage)
                 room != null -> WaitingRoom(movie, room, stage)
                 else -> places.SaveableStateProvider("browsing") { Browsing(problem, stage) }
             }
