@@ -21,7 +21,7 @@ internal fun Activity.testing(name: String): String? =
 
 /** What the app needs of its activity: choosing a file, and the screen while watching. */
 class Stage(private val activity: Activity) {
-    /** The activity has no context yet when this is made. */
+    // The activity has no context yet while it's being made.
     private val files by lazy { PickedFiles(activity.applicationContext) }
     private var watching = false
 

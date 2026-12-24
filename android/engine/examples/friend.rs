@@ -1,5 +1,5 @@
 //! Someone else in the party, for trying the app with: plays a movie without showing it, presses
-//! play when the room asks, and prints how far apart the two are.
+//! play when the room asks, answers in the chat, and prints how far apart the two are.
 //!
 //! `friend SERVER start|CODE MOVIE SECONDS`
 
@@ -33,6 +33,7 @@ fn main() {
     );
     let end = Instant::now() + Duration::from_secs(seconds.parse().expect("seconds"));
     let (mut opened, mut said, mut pressed) = (false, String::new(), Instant::now());
+    let (mut heard, mut answers) = (0, Vec::<(Instant, String)>::new());
     while Instant::now() < end {
         std::thread::sleep(Duration::from_millis(250));
         let all = app.all();
@@ -43,6 +44,10 @@ fn main() {
         let (movie_now, clock, party) = (shows("movie"), shows("clock"), shows("party"));
         let notice = movie_now["notice"].as_str().unwrap_or("");
         let room = &party["room"];
+        if let Some(closed) = party["closed"].as_object() {
+            println!("closed={}", closed["reason"]);
+            break;
+        }
         if room.is_null() {
             if !notice.is_empty() {
                 println!("{notice}");
@@ -61,13 +66,37 @@ fn main() {
             pressed = Instant::now();
             send("movie", json!({"do": "togglePlay"}));
         }
+        for message in shows("chat")["said"].as_array().unwrap().iter().skip(heard) {
+            heard += 1;
+            let (name, text) = (&message["name"], message["text"].as_str().unwrap());
+            println!("{name} at {:.0}: {text}", message["at"].as_f64().unwrap());
+            if name != "Friend" {
+                // Late enough for the other's chat to be closed by then.
+                let at = Instant::now() + Duration::from_secs(8);
+                answers.push((at, format!("You said {text}")));
+            }
+        }
+        answers.retain(|(at, text)| {
+            let waits = *at > Instant::now();
+            if !waits {
+                send("chat", json!({"do": "send", "text": text}));
+            }
+            waits
+        });
+        let subtitles = shows("subtitles");
+        let tabs = subtitles["tabs"].as_array().into_iter().flatten();
+        let on = tabs
+            .flat_map(|tab| tab["rows"].as_array().into_iter().flatten())
+            .find(|row| row["on"] == true)
+            .and_then(|row| row["name"].as_str());
         let line = format!(
-            "code={} here={} playing={} at={:.0} drift={:?} {}{notice}",
+            "code={} here={} playing={} at={:.0} drift={:?} subtitles={} {}{notice}",
             room["code"].as_str().unwrap_or("-").replace(' ', ""),
             people.len(),
             movie_now["playing"],
             clock["time"].as_f64().unwrap_or(0.0),
             room["drift_ms"].as_i64(),
+            on.unwrap_or("-"),
             shows("download")["line"].as_str().unwrap_or(""),
         );
         if line != said {

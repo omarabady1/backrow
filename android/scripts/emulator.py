@@ -1,0 +1,96 @@
+"""What the checks on an emulator share: touching the app as a person would, by the words on screen."""
+import base64
+import io
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+from PIL import Image
+
+PACKAGE = "app.backrow.test"
+ACTIVITY = f"{PACKAGE}/app.backrow.compose.MovieActivity"
+
+
+def adb(*args):
+    return subprocess.run(["adb", *args], capture_output=True, timeout=300).stdout
+
+
+def shell(line):
+    return adb("shell", line).decode(errors="replace")
+
+
+class Phone:
+    def __init__(self, pictures):
+        self.pictures = pictures
+        pictures.mkdir(parents=True, exist_ok=True)
+        self.problems = []
+        # The slow emulator's own apps stop answering now and then, and a box about it covers ours.
+        shell("settings put global hide_error_dialogs 1")
+        shell("settings put secure immersive_mode_confirmations confirmed")
+        adb("logcat", "-c")
+        # Written as it comes: the emulator's own chatter soon pushes the app's out of its memory.
+        self.log = pictures / "log.txt"
+        self.logging = subprocess.Popen(
+            ["adb", "logcat", "-v", "brief"], stdout=self.log.open("wb")
+        )
+
+    def picture(self, name):
+        """Goes to the folder and, small, into the log, where it's read without downloading."""
+        image = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p"))).convert("RGB")
+        image.save(self.pictures / f"{name}.png")
+        self.size = image.size
+        image.thumbnail((900, 900))
+        out = io.BytesIO()
+        image.save(out, "JPEG", quality=62)
+        print(f"PICTURE {name} {base64.b64encode(out.getvalue()).decode()}", flush=True)
+
+    def words(self):
+        """What a screen reader finds: words, and where they are."""
+        shell("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml")
+        try:
+            tree = ET.fromstring(adb("exec-out", "cat", "/sdcard/ui.xml"))
+        except ET.ParseError:
+            return []
+        found = []
+        for node in tree.iter("node"):
+            box = [int(n) for n in re.findall(r"-?\d+", node.get("bounds", ""))]
+            for words in {node.get("text"), node.get("content-desc")} - {None, ""}:
+                if len(box) == 4:
+                    found.append((words, ((box[0] + box[2]) // 2, (box[1] + box[3]) // 2)))
+        return found
+
+    def wait_for(self, pattern, seconds=40):
+        """Waits for words on screen, and gives them and where they are."""
+        end = time.time() + seconds
+        while True:
+            found = self.words()
+            for words, at in found:
+                if re.fullmatch(pattern, words, re.IGNORECASE):
+                    return words, at
+            if time.time() > end:
+                self.picture("stuck")
+                self.finish(f"no '{pattern}' on screen, only {[words for words, _ in found][:30]}")
+            time.sleep(1)
+
+    def tap(self, pattern, seconds=40):
+        words, (x, y) = self.wait_for(pattern, seconds)
+        shell(f"input tap {x} {y}")
+        return words
+
+    def tap_at(self, across, down):
+        """By how far across and down the screen it is, 0 to 1."""
+        shell(f"input tap {int(self.size[0] * across)} {int(self.size[1] * down)}")
+
+    def finish(self, problem=None):
+        """Prints what the app said and what went wrong, and ends."""
+        if problem:
+            self.problems.append(problem)
+        self.logging.terminate()
+        log = self.log.read_text(errors="replace").splitlines()
+        ours = [line[:300] for line in log if re.search(r"BackRow|AndroidRuntime|DEBUG", line)]
+        print("LOG\n" + "\n".join(ours[-250:]))
+        print("ENDED", shell(f"dumpsys activity exit-info {PACKAGE}")[:1000])
+        print("PROBLEMS", self.problems)
+        sys.exit(bool(self.problems))

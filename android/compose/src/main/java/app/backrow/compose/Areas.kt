@@ -24,6 +24,9 @@ class Area<T>(private val name: String, private val read: (JSONObject?) -> T) {
 
     /** Tells the Rust part what the person did. */
     fun send(what: String, vararg with: Pair<String, Any?>) = Areas.send(name, what, *with)
+
+    /** The same, with a command that came along with what the area shows. */
+    fun send(command: String) = Native.send(name, command)
 }
 
 object Areas {
