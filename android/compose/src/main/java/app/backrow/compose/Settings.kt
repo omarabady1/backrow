@@ -102,7 +102,7 @@ fun SettingsScreen(askToDelete: (Kept) -> Unit) = Box(
     Column(
         Modifier
             .verticalScroll(rememberScrollState())
-            .padding(Side, 16.dp)
+            .padding(Edge, 16.dp)
             .widthIn(max = 640.dp)
             .fillMaxWidth(),
         Arrangement.spacedBy(10.dp),
@@ -125,7 +125,6 @@ fun SettingsScreen(askToDelete: (Kept) -> Unit) = Box(
             )
         }
         Loud("Settings", 40, Modifier.padding(top = 18.dp))
-        UpdateSetting()
         Block {
             var name by rememberSaveable(s.name) { mutableStateOf(s.name) }
             val focus = LocalFocusManager.current
@@ -159,6 +158,7 @@ fun SettingsScreen(askToDelete: (Kept) -> Unit) = Box(
             val all = (UploadLimits + s.uploadLimit).distinct().sorted()
             Choices(all, { "$it KB/s" }, { it == s.uploadLimit }) { Settings.uploadLimit(it) }
         }
+        UpdateSetting()
         LicensesSetting()
     }
 }

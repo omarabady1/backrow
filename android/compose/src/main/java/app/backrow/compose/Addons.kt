@@ -84,7 +84,7 @@ object Addons {
 }
 
 @Composable
-fun AddonsScreen(page: AddonPage) = Sheet("Addons", Addons::close) {
+fun AddonsScreen(page: AddonPage) = FullPage("Addons", Addons::close) {
     BackHandler(onBack = Addons::close)
     NewAddon(page)
     when (val all = page.addons) {

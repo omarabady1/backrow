@@ -19,3 +19,5 @@ runs:
         sudo apt-get install -y -q autoconf gperf libtool nasm ninja-build pkg-config python3-jinja2
         pipx install meson
         android/build-mpv.sh ${{ inputs.abi }}
+        # Otherwise it would be kept with what cargo builds.
+        rm -rf android/target/mpv

@@ -4,7 +4,7 @@ name: Android app
 
 on:
   push:
-    branches: [android-test-apps, android-updates, android-lgpl-mpv]
+    branches: [android-test-apps, android-updates, android-party-chat, android-subtitles, android-lgpl-mpv]
     paths:
       - android/**
       - rust/src/**
@@ -118,6 +118,11 @@ jobs:
 
   try:
     needs: [app, friend]
+    strategy:
+      fail-fast: false
+      matrix:
+        # Finding and playing something, and everything about a party.
+        check: [check, check_party]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -154,11 +159,11 @@ jobs:
           ram-size: 4096M
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 android/scripts/check.py android/apps/compose-release.apk android/apps android/pictures
+          script: python3 android/scripts/${{ matrix.check }}.py android/apps/compose-release.apk android/apps android/pictures
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pictures
+          name: pictures-${{ matrix.check }}
           path: android/pictures
 
   update:

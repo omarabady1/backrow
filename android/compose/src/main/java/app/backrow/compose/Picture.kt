@@ -2,15 +2,17 @@ package app.backrow.compose
 
 import android.graphics.BitmapFactory
 import android.util.LruCache
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -71,13 +73,14 @@ fun Picture(
     val shown = picture
     if (shown == null) return@BoxWithConstraints Box(contentAlignment = Alignment.Center) { behind() }
     // One that was waited for comes in softly.
-    val strength by animateFloatAsState(1f, label = "picture")
+    val strength = remember { Animatable(if (known != null) 1f else 0f) }
+    LaunchedEffect(Unit) { strength.animateTo(1f) }
     Image(
         shown,
         contentDescription = null,
         Modifier.fillMaxSize(),
         alignment = align,
         contentScale = scale,
-        alpha = if (known != null) 1f else strength,
+        alpha = strength.value,
     )
 }

@@ -49,7 +49,7 @@ fun SearchScreen() {
             .background(Ink.page)
             .windowInsetsPadding(WindowInsets.statusBars),
     ) {
-        Column(Modifier.padding(Side, 14.dp)) {
+        Column(Modifier.padding(Edge, 14.dp)) {
             Field(
                 "Search movies and shows",
                 typed,
@@ -79,7 +79,7 @@ fun SearchScreen() {
         LazyVerticalGrid(
             GridCells.Adaptive(104.dp),
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(Side, 0.dp, Side, 28.dp),
+            contentPadding = PaddingValues(Edge, 0.dp, Edge, 28.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {

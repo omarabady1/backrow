@@ -57,7 +57,7 @@ fun LicensesSetting() {
                     .fillMaxSize()
                     .background(Ink.page)
                     .safeDrawingPadding()
-                    .padding(Side, 16.dp),
+                    .padding(Edge, 16.dp),
             ) {
                 Pill("Back") { open = false }
                 LazyColumn(Modifier.weight(1f)) {

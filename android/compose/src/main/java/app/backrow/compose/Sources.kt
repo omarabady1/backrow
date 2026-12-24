@@ -109,14 +109,14 @@ fun SourcesOver(sheet: SourceSheet, stage: Stage, openAddons: () -> Unit) = Side
             "Choose where to watch it from."
         },
         14,
-        modifier = Modifier.padding(horizontal = Side),
+        modifier = Modifier.padding(horizontal = Edge),
     )
     val addons = sheet.addons
     LazyColumn(
         Modifier
             .weight(1f)
             .fillMaxWidth(),
-        contentPadding = PaddingValues(Side, 12.dp),
+        contentPadding = PaddingValues(Edge, 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         when {
@@ -192,7 +192,7 @@ private fun Foot(sheet: SourceSheet) = Column(
     Modifier
         .fillMaxWidth()
         .background(Ink.waiting)
-        .padding(Side, 12.dp),
+        .padding(Edge, 12.dp),
     Arrangement.spacedBy(10.dp),
 ) {
     val what = if (sheet.isShow) "this show" else "this"
@@ -211,7 +211,7 @@ private fun Foot(sheet: SourceSheet) = Column(
 /** The heading of a panel, and the button that closes it. */
 @Composable
 fun Head(title: String, label: String, close: () -> Unit) = Row(
-    Modifier.padding(Side, 14.dp, 12.dp, 8.dp),
+    Modifier.padding(Edge, 14.dp, 12.dp, 8.dp),
     Arrangement.spacedBy(12.dp),
     Alignment.CenterVertically,
 ) {

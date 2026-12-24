@@ -12,7 +12,8 @@ app=$PWD
 work=$PWD/target/mpv
 [ $# -gt 0 ] || set -- arm64-v8a x86_64
 
-if [ ! -d "$work/buildscripts/deps/mpv" ]; then
+# Starts over when this file has changed.
+if ! cmp -s "$app/build-mpv.sh" "$work/made-by"; then
   rm -rf "$work"
   git init -q "$work"
   git -C "$work" fetch -q --depth 1 https://github.com/jarnedemeulemeester/libmpv-android "$commit"
@@ -35,6 +36,7 @@ if [ ! -d "$work/buildscripts/deps/mpv" ]; then
   mkdir -p sdk
   ln -s "${ANDROID_HOME:?}" sdk/android-sdk-linux
   ./include/download-deps.sh
+  cp "$app/build-mpv.sh" "$work/made-by"
 fi
 
 cd "$work/buildscripts"

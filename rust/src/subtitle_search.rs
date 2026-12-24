@@ -5,6 +5,7 @@
 use crate::addon_parse::{Card, Details, Episode};
 use crate::addons::{Addons, at_once, write_whole};
 use crate::mpv::ByteStream;
+use crate::own_files;
 use crate::protocol::TitleRef;
 use crate::release::{self, ReleaseName};
 use crate::subtitles::{self, Language, MAX_FILE_BYTES};
@@ -167,7 +168,8 @@ impl SubtitleSearch {
         let (text, language) = subtitles::read_file(path)?;
         let id = id_of(&text);
         self.keep(&id, &text)?;
-        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        let name = own_files::name(path);
+        let name = name.rsplit_once('.').map_or(&*name, |(name, _)| name);
         let name = cut(name.trim());
         let name = if name.is_empty() {
             "Subtitle file".into()

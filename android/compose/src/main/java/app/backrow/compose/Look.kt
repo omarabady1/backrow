@@ -69,6 +69,10 @@ object Icon {
     const val BACK = "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"
     const val FORWARD = "M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"
     const val LEFT = "M14.5 5.5L8 12l6.5 6.5"
+    const val MINUS = "M6 12h12"
+    const val PLUS = "M6 12h12M12 6v12"
+    const val CHAT =
+        "M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"
     const val CHECK = "M5 12.5l4.5 4.5L19 7"
     const val CLOSE = "M6 6l12 12M18 6L6 18"
     const val SEARCH = "M4.5 11a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0M16 16l4.5 4.5"
@@ -223,6 +227,50 @@ fun Block(content: @Composable ColumnScope.() -> Unit) = Column(
     content = content,
 )
 
+/** A box to write in. `name` is what a screen reader calls it. */
+@Composable
+fun Entry(
+    name: String,
+    value: String,
+    hint: String,
+    keyboard: KeyboardOptions = KeyboardOptions.Default,
+    done: () -> Unit = {},
+    button: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    change: (String) -> Unit,
+) = Row(
+    Modifier
+        .fillMaxWidth()
+        .heightIn(min = 48.dp)
+        .clip(Corner)
+        .background(Ink.raised),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    BasicTextField(
+        value,
+        change,
+        modifier
+            .weight(1f)
+            .padding(16.dp, 12.dp)
+            .semantics { contentDescription = name },
+        singleLine = true,
+        textStyle = TextStyle(
+            color = Ink.text,
+            fontFamily = LocalLetters.current.plain,
+            fontSize = 16.sp,
+            textDirection = TextDirection.Content,
+        ),
+        cursorBrush = SolidColor(Ink.pink),
+        keyboardOptions = keyboard,
+        keyboardActions = KeyboardActions { done() },
+        decorationBox = { field ->
+            if (value.isEmpty()) Words(hint, 16, Ink.faint, oneLine = true)
+            field()
+        },
+    )
+    button?.invoke()
+}
+
 @Composable
 fun Field(
     name: String,
@@ -236,36 +284,5 @@ fun Field(
     change: (String) -> Unit,
 ) = Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
     Words(name, 13, label, 500)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(Corner)
-            .background(Ink.raised),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BasicTextField(
-            value,
-            change,
-            modifier
-                .weight(1f)
-                .padding(16.dp, 12.dp)
-                .semantics { contentDescription = name },
-            singleLine = true,
-            textStyle = TextStyle(
-                color = Ink.text,
-                fontFamily = LocalLetters.current.plain,
-                fontSize = 16.sp,
-                textDirection = TextDirection.Content,
-            ),
-            cursorBrush = SolidColor(Ink.pink),
-            keyboardOptions = keyboard,
-            keyboardActions = KeyboardActions { done() },
-            decorationBox = { field ->
-                if (value.isEmpty()) Words(hint, 16, Ink.faint)
-                field()
-            },
-        )
-        button?.invoke()
-    }
+    Entry(name, value, hint, keyboard, done, button, modifier, change)
 }

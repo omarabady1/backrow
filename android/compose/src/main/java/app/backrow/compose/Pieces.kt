@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.dp
 /** What the browsing screens are made of. */
 
 /** The space beside everything on a page. */
-val Side = 20.dp
+val Edge = 20.dp
 
 /** A small button as wide as its words. */
 @Composable
@@ -153,7 +153,7 @@ fun Modifier.solid(press: () -> Unit = {}): Modifier = clickable(
 
 /** A page of its own over the lists, with a way back. */
 @Composable
-fun Sheet(name: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Box(
+fun FullPage(name: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Box(
     Modifier
         .fillMaxSize()
         .background(Ink.page)
@@ -164,7 +164,7 @@ fun Sheet(name: String, close: () -> Unit, content: @Composable ColumnScope.() -
     Column(
         Modifier
             .verticalScroll(rememberScrollState())
-            .padding(Side, 16.dp)
+            .padding(Edge, 16.dp)
             .widthIn(max = 640.dp)
             .fillMaxWidth(),
         Arrangement.spacedBy(12.dp),
@@ -203,7 +203,7 @@ fun Over(cancel: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Box(
         .background(Color.Black.copy(alpha = 0.6f))
         .solid(cancel)
         .safeDrawingPadding()
-        .padding(Side),
+        .padding(Edge),
     contentAlignment = Alignment.Center,
 ) {
     Column(
