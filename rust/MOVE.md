@@ -56,6 +56,7 @@ the old one did, kept so nothing gets lost: `[x]` is here, `[ ]` isn't.
 - [x] The episode list in the player, and changing the source from the same spot
 - [x] New here: buttons for the episodes before and after, and the time where the mouse is on the
       seek bar
+- [x] New here: the next episode goes on with the same kind of subtitles and the same soundtrack
 - [x] The host's tools: load a movie, pick a file, a link or a torrent
 - [x] Direct links checked at every redirect, as the app does
 - [x] Chat opened and closed over the movie the way the app does it

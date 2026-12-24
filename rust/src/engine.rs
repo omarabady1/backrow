@@ -186,7 +186,7 @@ impl Track {
         self.kind == kind && !self.external
     }
 
-    fn is_stream(&self, stream: u32) -> bool {
+    pub fn is_stream(&self, stream: u32) -> bool {
         self.is_in_file("sub") && self.stream == Some(stream)
     }
 
@@ -892,6 +892,7 @@ impl Worker {
             Command::ShiftCopy(way) => self.shift_copy(way),
             Command::Audio(id) => {
                 self.mpv.set("aid", &id.to_string()).ok();
+                self.keep_sound(id);
             }
             Command::Volume(volume) => {
                 self.mpv.set("volume", &format!("{volume:.0}")).ok();

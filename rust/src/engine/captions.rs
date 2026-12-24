@@ -8,12 +8,14 @@ use crate::mpv::ByteStream;
 use crate::protocol::{
     ClientMessage, HostPick, HostShift, MAX_SUBTITLE_CHARS, SharedSubtitle, Source, SubtitlePick,
 };
+use crate::show_picks::{ForShow, LikeSubtitles, LikeTrack};
 use crate::subtitle_search::{Fingerprint, Found, SubtitleSearch, fingerprint, id_of};
 use crate::subtitles::{
     self, Background, Choice, ForMovie, Language, Look, Position, Remembered, Size, Timed,
     offset_name, tidy_offset,
 };
 use crate::timekeeper::{Movie, Outcome, Parts, Timekeeper};
+use crate::watching::show_of;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::channel;
@@ -106,6 +108,8 @@ pub struct Captions {
     movie: Option<String>,
     /// Nothing was ever chosen for it, so BackRow picks.
     automatic: bool,
+    /// Ones like these are being looked for online, to show the best of them.
+    wanted: Option<LikeSubtitles>,
     /// Goes up with every choice, so what an earlier one downloaded is told apart.
     choices: u32,
     /// The same for movies and searches.
@@ -133,6 +137,9 @@ pub struct Captions {
     /// The last of each that was followed.
     followed_pick: Option<u64>,
     followed_shift: Option<u64>,
+    /// A friend chose their own over the host's in this language, and keeps them in the next
+    /// episodes.
+    declined: Option<String>,
     /// How far up the controls push lines, as a part of the picture's height.
     lift: f64,
 }
@@ -144,6 +151,7 @@ impl Captions {
             remembered: Remembered::open(),
             movie: None,
             automatic: false,
+            wanted: None,
             choices: 0,
             searches: 0,
             track: None,
@@ -159,6 +167,7 @@ impl Captions {
             host_shift: None,
             followed_pick: None,
             followed_shift: None,
+            declined: None,
             lift: 0.0,
         }
     }
@@ -182,6 +191,19 @@ pub fn choice_name(choice: &Choice, tracks: &[Track]) -> String {
             let track = tracks.iter().find(|track| track.is_stream(*stream));
             track.map_or("the ones in the file".into(), Track::name)
         }
+    }
+}
+
+/// The language of a choice, as far as that's known.
+fn spoken(choice: &Choice, tracks: &[Track]) -> String {
+    match choice {
+        Choice::Online { language, .. } => language.name().into(),
+        Choice::File { stream } => {
+            let track = tracks.iter().find(|track| track.is_stream(*stream));
+            let language = track.and_then(Track::language).map(Into::into);
+            language.unwrap_or_else(|| choice_name(choice, tracks))
+        }
+        Choice::Off => choice_name(choice, tracks),
     }
 }
 
@@ -260,9 +282,9 @@ impl Worker {
         }
         captions.searches += 1;
         captions.given = None;
-        (captions.untold, captions.is_hosts) = (false, false);
+        (captions.untold, captions.is_hosts, captions.wanted) = (false, false, None);
         let known = movie.as_ref().and_then(|m| captions.remembered.of(m));
-        captions.automatic = known.is_none();
+        captions.automatic = known.is_none_or(|known| known.carried);
         self.view.subtitles = SubtitleView {
             movie: known.cloned().unwrap_or_default(),
             look: captions.look(),
@@ -280,8 +302,16 @@ impl Worker {
             movie.is_some_and(|movie| !subtitles::beside(movie).is_empty())
         };
         match self.view.subtitles.movie.choice {
-            Choice::File { .. } => true,
-            _ => self.captions.automatic && !beside(),
+            Choice::File { .. } if !self.captions.automatic => true,
+            _ if !self.captions.automatic => false,
+            Choice::Online { .. } => false,
+            _ => match self.picks_for_show() {
+                Some(picks) if picks.subtitles_off => false,
+                Some(picks) if picks.subtitles.is_some() => {
+                    matches!(picks.subtitles, Some(LikeSubtitles::File(_)))
+                }
+                _ => !beside(),
+            },
         }
     }
 
@@ -289,9 +319,15 @@ impl Worker {
     pub(super) fn start_subtitles(&mut self) {
         let json = self.mpv.text("track-list").unwrap_or_default();
         self.view.tracks = serde_json::from_str(&json).unwrap_or_default();
+        self.start_sound();
         self.read_beside();
         if self.captions.automatic {
-            self.view.subtitles.movie.choice = self.usual_choice();
+            if !self.carry_on() {
+                self.view.subtitles.movie.choice = self.usual_choice();
+            }
+        } else if !self.view.subtitles.movie.carried {
+            self.keep_for_show();
+            self.captions.remembered.save();
         }
         self.follow_host();
         self.show_subtitles();
@@ -323,36 +359,193 @@ impl Worker {
 
     /// Arabic first, then English, from next to the movie or inside it.
     fn usual_choice(&self) -> Choice {
-        let here = &self.view.subtitles.here;
-        let beside = |wanted: Language| {
-            let is_it =
-                |c: &&Choice| matches!(c, Choice::Online { language, .. } if *language == wanted);
-            here.iter().find(is_it).cloned()
-        };
-        let inside = |wanted: Language| {
-            let mut tracks = self.view.tracks.iter().filter(|t| t.is_in_file("sub"));
-            let track = tracks.find(|track| track.language() == Some(wanted.name()))?;
-            track.stream.map(|stream| Choice::File { stream })
-        };
-        let find = |wanted| beside(wanted).or_else(|| inside(wanted));
+        let find = |wanted| self.beside(wanted).or_else(|| self.inside(wanted));
         find(Language::Arabic)
             .or_else(|| find(Language::English))
             .unwrap_or_default()
     }
+
+    fn beside(&self, wanted: Language) -> Option<Choice> {
+        let mut here = self.view.subtitles.here.iter();
+        let is_it =
+            |c: &&Choice| matches!(c, Choice::Online { language, .. } if *language == wanted);
+        here.find(is_it).cloned()
+    }
+
+    fn inside(&self, wanted: Language) -> Option<Choice> {
+        let mut tracks = self.view.tracks.iter().filter(|t| t.is_in_file("sub"));
+        let track = tracks.find(|track| track.language() == Some(wanted.name()))?;
+        track.stream.map(|stream| Choice::File { stream })
+    }
+
+    // ---- going on with what was picked in another episode ----
+
+    /// The show that the open movie is an episode of.
+    fn show(&self) -> Option<String> {
+        let media = &self.media;
+        let mut sources = [&media.stands_for, &media.offer, &media.source].into_iter();
+        let about = sources.find_map(|source| source.as_ref()?.about())?;
+        (about.kind != "movie").then(|| show_of(&about.id).unwrap_or(&about.id).into())
+    }
+
+    /// The subtitles to go on with. A friend gets the host's, except one who chose their own.
+    fn picks_for_show(&self) -> Option<&ForShow> {
+        let is_friend = self.view.room.as_ref().is_some_and(|room| !room.is_host);
+        if is_friend && self.captions.declined.is_none() {
+            return None;
+        }
+        self.captions.remembered.of_show(&self.show()?)
+    }
+
+    /// Picks what's most like the choice in another episode. False when there was none, or
+    /// nothing is like it.
+    fn carry_on(&mut self) -> bool {
+        let Some(picks) = self.picks_for_show().cloned() else {
+            return false;
+        };
+        let here = (picks.subtitles.as_ref()).and_then(|like| self.here_like(like));
+        if picks.subtitles_off {
+            let last = Some(here.unwrap_or_else(|| self.usual_choice()));
+            self.view.subtitles.movie.last = last.filter(|last| *last != Choice::Off);
+            self.carry(Choice::Off);
+            return true;
+        }
+        let Some(like) = picks.subtitles else {
+            return false;
+        };
+        if let Some(choice) = here {
+            self.carry(choice);
+            return true;
+        }
+        let Some(wanted) = like.language() else {
+            return false;
+        };
+        // They were found when it was opened before.
+        let before = self.view.subtitles.movie.choice.clone();
+        if matches!(&before, Choice::Online { id, language, .. }
+            if *language == wanted && self.captions.search.kept(id).is_some())
+        {
+            self.carry(before);
+            return true;
+        }
+        self.view.subtitles.movie.choice = Choice::Off;
+        self.captions.wanted = Some(like);
+        self.find_subtitles();
+        self.pick_found()
+    }
+
+    /// Inside the movie or next to it, whichever they were, or else next to it.
+    fn here_like(&self, like: &LikeSubtitles) -> Option<Choice> {
+        let inside = match like {
+            LikeSubtitles::File(like) => {
+                like.closest(self.view.tracks.iter().filter(|t| t.is_in_file("sub")))
+            }
+            LikeSubtitles::Online { .. } => None,
+        };
+        let inside = inside.and_then(|track| track.stream);
+        inside
+            .map(|stream| Choice::File { stream })
+            .or_else(|| self.beside(like.language()?))
+    }
+
+    /// Shows the best of what was found online, if BackRow was looking for that. True when
+    /// that's settled or still to come.
+    fn pick_found(&mut self) -> bool {
+        let Some(like) = &self.captions.wanted else {
+            return false;
+        };
+        let found = match &self.view.subtitles.search {
+            Search::Done(found) => like.best(found),
+            Search::Failed(_) => None,
+            Search::Idle | Search::Searching => return true,
+        };
+        let choice = found.map(|found| Choice::Online {
+            id: found.id.clone(),
+            language: found.language,
+            release: found.release.clone(),
+        });
+        let language = like.language();
+        self.captions.wanted = None;
+        if let Some(choice) = choice {
+            self.carry(choice);
+        } else if let Some(language) = language {
+            let instead = self.inside(language);
+            self.view.subtitles.movie.choice = instead.unwrap_or_else(|| self.usual_choice());
+            let language = language.name();
+            self.flash(Flash::new(format!(
+                "No {language} subtitles found online for this episode"
+            )));
+        }
+        true
+    }
+
+    /// Chosen for the person, as they would. The room hears of it once it has the movie.
+    fn carry(&mut self, choice: Choice) {
+        self.captions.is_hosts = false;
+        self.take_choice(choice);
+        self.view.subtitles.movie.carried = true;
+        self.remember_subtitles();
+        self.captions.untold = true;
+    }
+
+    /// What's chosen here is what the show's other episodes go on with.
+    fn keep_for_show(&mut self) {
+        let Some(show) = self.show() else { return };
+        let remembered = &mut self.captions.remembered;
+        let mut picks = remembered.of_show(&show).cloned().unwrap_or_default();
+        picks.take_subtitles(&self.view.subtitles.movie.choice, &self.view.tracks);
+        remembered.set_show(&show, picks);
+    }
+
+    /// The person chose this soundtrack.
+    pub(super) fn keep_sound(&mut self, id: i64) {
+        let mut tracks = self.view.tracks.iter().filter(|t| t.is_in_file("audio"));
+        let track = tracks.find(|track| track.id == id).map(LikeTrack::of);
+        if let (Some(show), Some(track)) = (self.show(), track) {
+            let remembered = &mut self.captions.remembered;
+            let mut picks = remembered.of_show(&show).cloned().unwrap_or_default();
+            picks.sound = Some(track);
+            remembered.set_show(&show, picks);
+            remembered.save();
+        }
+    }
+
+    /// The soundtrack most like the one chosen in another episode.
+    fn start_sound(&mut self) {
+        let picks = self.show();
+        let picks = picks.and_then(|show| self.captions.remembered.of_show(&show));
+        let Some(like) = picks.and_then(|picks| picks.sound.as_ref()) else {
+            return;
+        };
+        let tracks = self.view.tracks.iter().filter(|t| t.is_in_file("audio"));
+        if let Some(track) = like.closest(tracks).filter(|track| !track.selected) {
+            self.mpv.set("aid", &track.id.to_string()).ok();
+        }
+    }
+
+    // ---- choosing ----
 
     /// The person's own choice. The host's goes to everyone.
     pub(super) fn choose_subtitles(&mut self, choice: Choice) {
         self.view.subtitles.not_added = None;
         self.captions.is_hosts = false;
         self.take_choice(choice);
+        self.keep_for_show();
         self.remember_subtitles();
+        if self.view.room.as_ref().is_some_and(|room| !room.is_host) {
+            let hosts = self.captions.host_pick.as_ref();
+            let hosts = hosts.and_then(|h| h.pick.choice(&self.view.subtitles.shared));
+            let hosts = hosts.map(|choice| spoken(&choice, &self.view.tracks));
+            self.captions.declined = Some(hosts.unwrap_or_default());
+        }
         self.captions.untold = true;
         self.show_subtitles();
         self.tell_host_pick();
     }
 
     fn take_choice(&mut self, choice: Choice) {
-        self.captions.automatic = false;
+        (self.captions.automatic, self.captions.wanted) = (false, None);
+        self.view.subtitles.movie.carried = false;
         self.view.subtitles.movie.choose(choice);
     }
 
@@ -372,6 +565,14 @@ impl Worker {
     /// Tells the room what the host shows, once that's settled.
     fn tell_host_pick(&mut self) {
         if !self.captions.untold || self.may_change_soon() {
+            return;
+        }
+        // A pick for a movie that the room doesn't have yet would go to the one before.
+        let is_coming = match &self.view.room {
+            Some(room) => room.is_host && !self.follows_room(),
+            None => self.view.opening_room,
+        };
+        if is_coming {
             return;
         }
         self.captions.untold = false;
@@ -754,6 +955,7 @@ impl Worker {
         let captions = &mut self.captions;
         (captions.host_pick, captions.host_shift) = (None, None);
         (captions.followed_pick, captions.followed_shift) = (None, None);
+        captions.declined = None;
         captions.given = None;
         self.view.subtitles.shared.clear();
     }
@@ -789,8 +991,16 @@ impl Worker {
             && self.captions.followed_pick != Some(*n)
             // A file waits until the host's copy of it reaches the room.
             && let Some(choice) = pick.choice(&self.view.subtitles.shared)
+            // What a friend chose over the host's tells by the movie's tracks.
+            && (self.captions.declined.is_none() || self.media.loaded)
         {
             self.captions.followed_pick = Some(*n);
+            let goes_on = self.captions.automatic || self.view.subtitles.movie.carried;
+            let language = spoken(&choice, &self.view.tracks);
+            let keeps_own = goes_on && self.captions.declined == Some(language);
+            if !keeps_own {
+                self.captions.declined = None;
+            }
             let mine = &self.view.subtitles.movie.choice;
             let is_new = !is_same(&choice, mine);
             // This PC may have timed the same ones in its own way.
@@ -798,7 +1008,7 @@ impl Worker {
             if !is_new {
                 self.captions.is_hosts = true;
             }
-            if is_new || was_timed {
+            if !keeps_own && (is_new || was_timed) {
                 let rest = match &choice {
                     Choice::Off => " turned subtitles off".into(),
                     shown if is_retimed(mine, shown) => " timed the subtitles to the movie".into(),
@@ -806,6 +1016,7 @@ impl Worker {
                 };
                 self.captions.is_hosts = true;
                 self.take_choice(choice);
+                self.keep_for_show();
                 self.remember_subtitles();
                 self.show_subtitles();
                 self.flash(Flash {
@@ -994,6 +1205,10 @@ impl Worker {
                 Ok(found) => Search::Done(found),
                 Err(problem) => Search::Failed(problem),
             };
+            if self.captions.wanted.is_some() {
+                self.pick_found();
+                self.show_subtitles();
+            }
         }
     }
 }

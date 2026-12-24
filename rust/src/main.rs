@@ -37,6 +37,7 @@ mod room;
 mod seats;
 mod server;
 mod settings_view;
+mod show_picks;
 mod sound;
 mod subtitle_search;
 mod subtitles;

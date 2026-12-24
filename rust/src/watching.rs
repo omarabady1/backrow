@@ -200,7 +200,7 @@ fn picture(card: &Card, episode: Option<&Episode>) -> Option<String> {
 }
 
 /// The show an episode's id is from: "tt0903747:1:2" is of tt0903747, "kitsu:12:5" of kitsu:12.
-fn show_of(id: &str) -> Option<&str> {
+pub fn show_of(id: &str) -> Option<&str> {
     if id.starts_with("tt") {
         return id.split_once(':').map(|(show, _)| show);
     }

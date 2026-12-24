@@ -3,6 +3,7 @@
 
 use crate::addons::write_whole;
 use crate::align::Alignment;
+use crate::show_picks::ForShow;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -16,7 +17,7 @@ pub const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_OFFSET_SEC: f64 = 600.0;
 /// Each press of the timing buttons (or [ and ]) moves subtitles this far.
 pub const OFFSET_STEP_SEC: f64 = 0.05;
-/// The latest movies whose subtitles are remembered.
+/// The latest movies whose subtitles are remembered, and the latest shows.
 const MOST: usize = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -396,6 +397,9 @@ pub struct ForMovie {
     /// How the last ones that BackRow timed go with the movie.
     #[serde(default)]
     pub timed: Option<Timed>,
+    /// Nobody picked them for this episode: they're like the ones of another.
+    #[serde(default)]
+    pub carried: bool,
 }
 
 /// How some subtitles go with one file of a movie.
@@ -428,6 +432,8 @@ pub struct Remembered {
     /// Subtitles are shown as they come, instead of timed to the movie.
     pub as_they_are: bool,
     movies: Vec<(String, ForMovie)>,
+    /// What to go on with in the other episodes of a show, by its id.
+    shows: Vec<(String, ForShow)>,
 }
 
 fn file(folder: &Path) -> PathBuf {
@@ -473,6 +479,17 @@ impl Remembered {
         self.movies.retain(|(known, _)| known != movie);
         self.movies.insert(0, (movie.into(), subtitles));
         self.movies.truncate(MOST);
+    }
+
+    pub fn of_show(&self, show: &str) -> Option<&ForShow> {
+        let found = self.shows.iter().find(|(known, _)| known == show);
+        found.map(|(_, picks)| picks)
+    }
+
+    pub fn set_show(&mut self, show: &str, picks: ForShow) {
+        self.shows.retain(|(known, _)| known != show);
+        self.shows.insert(0, (show.into(), picks));
+        self.shows.truncate(MOST);
     }
 }
 
