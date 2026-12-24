@@ -62,6 +62,9 @@ mod protocol;
 #[path = "../../../rust/src/release.rs"]
 mod release;
 #[allow(dead_code)]
+#[path = "../../../rust/src/releases.rs"]
+mod releases;
+#[allow(dead_code)]
 #[path = "../../../rust/src/room.rs"]
 mod room;
 #[allow(dead_code)]
@@ -103,6 +106,8 @@ mod phone;
 mod pictures;
 mod player;
 mod shell;
+#[cfg(target_os = "android")]
+mod updates;
 mod view;
 
 pub use app::{App, Start};

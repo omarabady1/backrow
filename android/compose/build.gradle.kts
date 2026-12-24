@@ -5,7 +5,6 @@ plugins {
 
 android {
     namespace = "app.backrow.compose"
-    defaultConfig { applicationId = "app.backrow.test" }
     buildFeatures { compose = true }
     // The Windows app's letters.
     sourceSets.getByName("main") { assets.directories.add(rootProject.file("../rust/fonts").path) }

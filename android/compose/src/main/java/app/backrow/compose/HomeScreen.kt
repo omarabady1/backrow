@@ -73,6 +73,7 @@ private fun Lists(home: Home, movie: Movie, stage: Stage, openAddons: () -> Unit
         contentPadding = PaddingValues(bottom = 28.dp),
     ) {
         item("top", "top") { Top(home) }
+        item("update") { Box(Modifier.padding(horizontal = Side)) { UpdateLine() } }
         if (movie.notice != null) {
             item("notice") { Box(Modifier.padding(Side, 8.dp)) { NoticeLine(movie) } }
         }

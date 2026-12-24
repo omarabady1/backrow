@@ -1,9 +1,10 @@
-# Builds the Android test app, and goes through it on an emulator with a friend in the party.
-name: Android test app
+# Builds the Android app, as a test app and as the one to release, and goes through it on an emulator:
+# with a friend in the party, and updating itself.
+name: Android app
 
 on:
   push:
-    branches: [android-test-apps]
+    branches: [android-test-apps, android-updates]
     paths:
       - android/**
       - rust/src/**
@@ -88,6 +89,26 @@ jobs:
         with:
           name: app
           path: android/compose/build/outputs/apk/release/compose-release.apk
+      # The real one, for phones. "Release Android" signs it.
+      - run: |
+          real() { gradle --console=plain assembleRelease -Preal "$@"; }
+          made=compose/build/outputs/apk/release/compose-release-unsigned.apk
+          mkdir -p to-sign to-try
+          real -Pabis=arm64-v8a
+          cp $made to-sign/BackRow.apk
+          for version in 0.1.0 98.0.0 99.0.0; do
+            real -Pabis=x86_64 -PbackrowVersion=$version
+            cp $made to-try/$version.apk
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-to-sign
+          path: android/to-sign
+      - uses: actions/upload-artifact@v4
+        with:
+          name: updates-to-try
+          path: android/to-try
+          retention-days: 3
 
   try:
     needs: [app, friend]
@@ -132,4 +153,42 @@ jobs:
         if: always()
         with:
           name: pictures
+          path: android/pictures
+
+  update:
+    needs: app
+    strategy:
+      fail-fast: false
+      matrix:
+        # Android 11 asks about every update, 14 and 16 only about the first.
+        android: [30, 34, 36]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: updates-to-try
+          path: android/to-try
+      - name: Let the emulator use the processor
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q && sudo apt-get install -y -q python3-pil
+          ls -d "$ANDROID_HOME"/build-tools/*.*.* | sort -V | tail -1 >> "$GITHUB_PATH"
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.android }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 android/scripts/try-update.py android/to-try android/pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-pictures-${{ matrix.android }}
           path: android/pictures

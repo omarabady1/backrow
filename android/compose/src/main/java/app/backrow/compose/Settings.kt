@@ -158,6 +158,7 @@ fun SettingsScreen(askToDelete: (Kept) -> Unit) = Box(
             val all = (UploadLimits + s.uploadLimit).distinct().sorted()
             Choices(all, { "$it KB/s" }, { it == s.uploadLimit }) { Settings.uploadLimit(it) }
         }
+        UpdateSetting()
     }
 }
 

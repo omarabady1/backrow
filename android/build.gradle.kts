@@ -15,6 +15,12 @@ plugins {
 /** `-Pabis=arm64-v8a` for phones only. */
 val abis = (findProperty("abis") as String? ?: "arm64-v8a,x86_64").split(",")
 
+/** From gradle.properties, or `-PbackrowVersion=0.2.0`. */
+val appVersion = findProperty("backrowVersion") as String
+
+/** `-Preal` for the app that's released. It comes out unsigned: only "Release Android" has its key. */
+val real = hasProperty("real")
+
 subprojects {
     plugins.withId("com.android.application") {
         configure<ApplicationExtension> {
@@ -22,8 +28,11 @@ subprojects {
             defaultConfig {
                 minSdk = 26
                 targetSdk = 36
-                versionCode = 1
-                versionName = "0.1"
+                applicationId = if (real) "app.backrow" else "app.backrow.test"
+                manifestPlaceholders["label"] = if (real) "BackRow" else "BackRow test"
+                versionName = appVersion
+                // 0.2.1 is 2001: Android only updates to a higher one.
+                versionCode = appVersion.split(".").fold(0) { all, part -> all * 1000 + part.toInt() }
                 ndk { abiFilters += abis }
             }
             // Made for this test app and open to anyone: it only lets a new build replace an
@@ -35,7 +44,7 @@ subprojects {
                 keyPassword = "android"
             }
             buildTypes.getByName("release") {
-                signingConfig = signingConfigs.getByName("test")
+                signingConfig = signingConfigs.getByName("test").takeUnless { real }
             }
             compileOptions {
                 sourceCompatibility = JavaVersion.VERSION_17
