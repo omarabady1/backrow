@@ -269,17 +269,7 @@ private fun WaitingRoom(s: Movie, room: Room, panels: Panels, stage: Stage) = Co
     Arrangement.spacedBy(14.dp),
 ) {
     NoticeLine(s)
-    Block {
-        Words("Friends join with this code, on a PC too", 15)
-        Loud(room.code ?: "•••• ••••", 52)
-    }
-    Block {
-        Words(if (room.online) "Who's here" else "Connecting…", 15)
-        PeopleList(room, panels)
-    }
-    if (room.hasCompany) {
-        Block { ChatPart(panels, Modifier.height(260.dp)) }
-    }
+    // First, since everyone waits for it.
     Block {
         if (s.needsFile != null) {
             Loud("Open your copy", 30)
@@ -306,6 +296,17 @@ private fun WaitingRoom(s: Movie, room: Room, panels: Panels, stage: Stage) = Co
         } else {
             Words("Waiting for the host to pick a movie.", 16)
         }
+    }
+    Block {
+        Words("Friends join with this code, on a PC too", 15)
+        Loud(room.code ?: "•••• ••••", 52)
+    }
+    Block {
+        Words(if (room.online) "Who's here" else "Connecting…", 15)
+        PeopleList(room, panels)
+    }
+    if (room.hasCompany) {
+        Block { ChatPart(panels, Modifier.height(260.dp)) }
     }
     WideButton("Leave", Paint.Dark) { panels.leave() }
 }
