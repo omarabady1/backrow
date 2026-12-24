@@ -9,7 +9,7 @@
 
     <application
         android:allowBackup="false"
-        android:icon="@drawable/icon"
+        android:icon="@mipmap/icon"
         android:label="${label}"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 

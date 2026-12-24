@@ -22,7 +22,14 @@ TALKING = 0.4
 adb("install", "-r", "-g", apk)
 adb("reverse", "tcp:8787", "tcp:8787")
 adb("push", str(film), "/sdcard/Download/")
-shell("content call --uri content://media --method scan_volume --arg external_primary")
+# Android's file picker shows only what its media index knows, and the index can take a while.
+for _ in range(30):
+    shell("content call --uri content://media --method scan_volume --arg external_primary")
+    if film.name in shell("content query --uri content://media/external/file --projection _display_name"):
+        break
+    time.sleep(2)
+else:
+    sys.exit("Android's media index never got the film")
 phone = Phone(Path(pictures))
 print(shell(f"am start -W -n {ACTIVITY} --es server http://127.0.0.1:8787"))
 

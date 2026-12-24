@@ -62,7 +62,11 @@ def nodes():
             box = [int(n) for n in re.findall(r"-?\d+", node.get("bounds", ""))]
             if words and len(box) == 4:
                 found.append((words, ((box[0] + box[2]) // 2, (box[1] + box[3]) // 2)))
-        if found:
+        # A box about one of the slow emulator's own apps covers ours.
+        waits = [at for words, at in found if words == "Wait"]
+        if waits and any("isn't responding" in words for words, _ in found):
+            shell(f"input tap {waits[0][0]} {waits[0][1]}")
+        elif found:
             return found
         time.sleep(1)
     return []
