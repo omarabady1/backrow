@@ -8,6 +8,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import app.backrow.phone.Stage
+import app.backrow.phone.Updates
 
 class MovieActivity : ComponentActivity() {
     private val stage = Stage(this)
@@ -20,6 +21,7 @@ class MovieActivity : ComponentActivity() {
         enableEdgeToEdge(bars, bars)
         Areas.listen()
         val problem = stage.start()
+        Updates.start(this)
         setContent { BackRow(stage, problem) }
     }
 
@@ -34,6 +36,11 @@ class MovieActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         stage.shown(true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Updates.shown()
     }
 
     override fun onStop() {

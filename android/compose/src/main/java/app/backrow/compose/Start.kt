@@ -79,6 +79,7 @@ private fun Page(s: Movie, party: PartyNow, problem: String, stage: Stage) = Box
         if (problem.isNotEmpty()) Words("The player couldn't start: $problem", 15, Ink.warning)
         NoticeLine(s)
         val room = party.room
+        if (room == null) UpdateLine()
         if (room == null) Beginning(party, stage) else WaitingRoom(s, room, stage)
     }
 }

@@ -14,6 +14,8 @@ is the Windows app's own Rust code. It isn't released yet.
   takes commands like `{"do": "seek", "to": 12.5}`. Kotlin is told of an area only when its JSON
   changed.
 - `shared/` is the Kotlin around it: calling Rust, the surface mpv draws on, and choosing a file.
+- `Updates.kt` in `shared/` and `compose/` finds, downloads and installs newer versions, with the
+  Windows app's own `releases.rs` doing the first two.
 - `compose/` is the screens. `Areas.kt` is the other end of `view/`, and a file such as `Movie.kt`
   has an area's data and commands.
 - The movie is on a surface of its own under the screens. mpv draws picture and subtitles there, with
@@ -32,5 +34,30 @@ With the Android SDK, the newest NDK, Rust and Gradle 9.9:
 gradle assembleRelease
 ```
 
-The GitHub check "Android test app" does that, and goes through the app on an emulator with
+The GitHub check "Android app" does that, and goes through the app on an emulator with
 `scripts/check.py`, with `engine/examples/friend.rs` as someone else in the party.
+
+`backrowVersion` in `gradle.properties` is the app's version. As it is, this makes the test app,
+"BackRow test", which is signed with a key that's open to anyone, and installs beside the real one.
+`-Preal` makes the real one, unsigned.
+
+## Release
+
+1. Raise `backrowVersion`, push, and wait for "Android app". It also goes through updating, with
+   `scripts/try-update.py`, on Android 11, 14 and 16.
+2. Start "Release Android" on main with that run's number, the version and what's new. It signs the
+   app that run made and publishes it.
+
+The PC app and the website's Download button read the repository's latest release, so an Android
+release is never marked as that. Each version is a release of its own, `android-v0.1.0`, and the
+release `android` always has the newest one:
+
+- `releases/download/android/BackRow.apk` is the link to give people.
+- `releases/download/android/android.yml` is what the app reads to find a newer version.
+
+A phone only updates an app signed with the same key. BackRow's was made with `scripts/make-key.ps1`:
+it's on Omar's PC, and "Release Android" has a copy that only main can use. `release-key.sha256` says
+which key it is. If the key is lost, everyone has to uninstall BackRow and start over.
+
+For testing, `am start -n app.backrow/app.backrow.compose.MovieActivity --es updates ADDRESS` has the
+app look for updates in another `android.yml`, when USB debugging is on.

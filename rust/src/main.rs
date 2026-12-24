@@ -34,6 +34,7 @@ mod player_panels;
 mod playing;
 mod protocol;
 mod release;
+mod releases;
 mod room;
 mod seats;
 mod server;

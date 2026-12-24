@@ -13,6 +13,12 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 
+/** What a computer asked for with `am start --es`, if the phone is set up for that. */
+internal fun Activity.testing(name: String): String? =
+    intent.getStringExtra(name)?.takeIf {
+        Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+    }
+
 /** What the app needs of its activity: choosing a file, and the screen while watching. */
 class Stage(private val activity: Activity) {
     private val files = PickedFiles(activity.applicationContext)
@@ -26,7 +32,7 @@ class Stage(private val activity: Activity) {
         Native.load()
         Native.files = files
         val movies = app.getExternalFilesDir(null) ?: app.filesDir
-        Native.prepare(app, app.filesDir.path, movies.path, testing("server").orEmpty())
+        Native.prepare(app, app.filesDir.path, movies.path, activity.testing("server").orEmpty())
     }
 
     /** Starts the Rust part, or finds it running. Gives what went wrong, or nothing. */
@@ -35,12 +41,6 @@ class Stage(private val activity: Activity) {
         if (problem.isEmpty()) followConnection(activity.applicationContext)
         return problem
     }
-
-    /** What a computer asked for with `am start --es`, if the phone is set up for that. */
-    private fun testing(name: String): String? =
-        activity.intent.getStringExtra(name)?.takeIf {
-            Settings.Global.getInt(activity.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
-        }
 
     /** Has the person choose a file, and gives its address. */
     fun pick(then: (String) -> Unit) {

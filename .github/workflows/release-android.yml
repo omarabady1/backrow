@@ -1,0 +1,74 @@
+# Signs the app a "Android app" run made with BackRow's own key, and publishes it where phones look for
+# updates. Started by hand once that version has been tried and approved.
+#
+# The PC app and the website read the repository's latest release, so an Android one is never that.
+# Each version is a release of its own, android-v0.1.0, and the release "android" always has the
+# newest app and the list that says which version it is.
+name: Release Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The "Android app" run that made it (the number in its address)
+        required: true
+      version:
+        description: Its version, such as 0.1.0
+        required: true
+      notes:
+        description: What's new
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency: release-android
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    # Only main gets the key.
+    environment: android-release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ inputs.run }}
+      VERSION: ${{ inputs.version }}
+      NOTES: ${{ inputs.notes }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Get the app, and check that it's the right one
+        run: |
+          set -euo pipefail
+          built=$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq '[.name, .conclusion, .head_sha] | @tsv')
+          IFS=$'\t' read -r name conclusion commit <<< "$built"
+          [ "$name $conclusion" = "Android app success" ] || { echo "That run is: $built"; exit 1; }
+          echo "COMMIT=$commit" >> "$GITHUB_ENV"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/*.*.* | sort -V | tail -1)
+          echo "$tools" >> "$GITHUB_PATH"
+          gh run download "$RUN" --name app-to-sign --dir unsigned
+          about=$("$tools/aapt2" dump badging unsigned/*.apk | head -1)
+          echo "$about"
+          [[ "$about" == *"name='app.backrow' "*"versionName='$VERSION' "* ]] || exit 1
+      - name: Sign it
+        env:
+          KEY: ${{ secrets.ANDROID_KEY }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: android/scripts/sign.sh unsigned/*.apk out "$VERSION"
+      - name: Publish it
+        run: |
+          set -euo pipefail
+          latest() { gh api "repos/$GH_REPO/releases/latest" --jq .tag_name; }
+          before=$(latest)
+          # Nobody sees it until all of it is there.
+          gh release create "android-v$VERSION" out/BackRow.apk \
+            --draft --latest=false --target "$COMMIT" --title "Android $VERSION" --notes "$NOTES"
+          gh release edit "android-v$VERSION" --draft=false --latest=false
+          # From here on phones find it.
+          gh release view android > /dev/null 2>&1 || gh release create android \
+            --latest=false --target "$COMMIT" --title "BackRow for Android" \
+            --notes "The newest BackRow for Android is always here. Phones look here for updates."
+          gh release upload android out/BackRow.apk --clobber
+          gh release upload android out/android.yml --clobber
+          [ "$(latest)" = "$before" ] || { echo "The PC app's release isn't the latest anymore"; exit 1; }
