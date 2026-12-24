@@ -1,7 +1,12 @@
 package app.backrow.compose
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -79,18 +84,18 @@ fun <T> Choices(
         state = list,
         contentPadding = edge,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.marks(list, at, Ink.raised, Ink.pink, Orientation.Horizontal),
     ) {
-        itemsIndexed(all) { _, one ->
+        itemsIndexed(all, { i, _ -> i }) { _, one ->
             val on = isOn(one)
             Box(
                 Modifier
                     .height(44.dp)
                     .clip(Corner)
-                    .background(if (on) Ink.pink else Ink.raised)
                     .selectable(on, role = Role.Tab) { pick(one) }
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center,
-            ) { Words(label(one), 15, if (on) Ink.page else Ink.text, 600) }
+            ) { Words(label(one), 15, changing(if (on) Ink.page else Ink.text), 600) }
         }
     }
 }
@@ -137,11 +142,20 @@ fun CheckLine(label: String, on: Boolean, change: () -> Unit) = Row(
         Modifier
             .size(26.dp)
             .clip(RoundedCornerShape(6.dp))
-            .background(if (on) Ink.accent else Ink.raised),
+            .background(changing(if (on) Ink.accent else Ink.raised)),
         contentAlignment = Alignment.Center,
-    ) { if (on) Drawing(Icon.CHECK, 20.dp, Ink.text) }
+    ) { Ticked(on) { Drawing(Icon.CHECK, 20.dp, Ink.text) } }
     Words(label, 15, Ink.text, 500)
 }
+
+/** A tick that grows into its place, and shrinks out of it. */
+@Composable
+fun Ticked(on: Boolean, modifier: Modifier = Modifier, tick: @Composable () -> Unit) = AnimatedVisibility(
+    on,
+    modifier,
+    scaleIn(settles(COMES), 0.4f) + appears(),
+    scaleOut(settles(GOES), 0.4f) + fadesAway(),
+) { tick() }
 
 /** Takes the touches that would otherwise reach what's under it. */
 @Composable
@@ -151,11 +165,12 @@ fun Modifier.solid(press: () -> Unit = {}): Modifier = clickable(
     onClick = press,
 )
 
-/** A page of its own over the lists, with a way back. */
+/** A page of its own over the lists, with a way back. In [Comes] it moves by itself. */
 @Composable
 fun FullPage(name: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Box(
     Modifier
         .fillMaxSize()
+        .comes(rises(48.dp), sinks(48.dp))
         .background(Ink.page)
         .solid()
         .safeDrawingPadding(),
@@ -196,10 +211,12 @@ fun Ask(
     WideButton(no, Paint.Dark, press = cancel)
 }
 
+/** A card over everything, which is dimmed behind it. In [Comes] both move by themselves. */
 @Composable
 fun Over(cancel: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Box(
     Modifier
         .fillMaxSize()
+        .comes(appears(), fadesAway())
         .background(Color.Black.copy(alpha = 0.6f))
         .solid(cancel)
         .safeDrawingPadding()
@@ -208,11 +225,13 @@ fun Over(cancel: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Box(
 ) {
     Column(
         Modifier
+            .comes(rises(48.dp), sinks(48.dp))
             .widthIn(max = 440.dp)
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(Ink.waiting)
             .solid()
+            .animateContentSize(settles(TRAVELS))
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
         Arrangement.spacedBy(12.dp),

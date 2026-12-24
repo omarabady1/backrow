@@ -1,5 +1,6 @@
 package app.backrow.compose
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,12 +114,15 @@ fun WhoIsReady(room: Room, panels: Panels) = Row(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box {
-                Seat(head, false, 46.dp, Modifier.alpha(if (person.ready) 1f else 0.45f))
-                if (person.ready) {
+                val strength by animateFloatAsState(
+                    if (person.ready) 1f else 0.45f,
+                    settles(COMES),
+                    label = "ready",
+                )
+                Seat(head, false, 46.dp, Modifier.alpha(strength))
+                Ticked(person.ready, Modifier.align(Alignment.BottomEnd).offset(4.dp, 2.dp)) {
                     Box(
                         Modifier
-                            .align(Alignment.BottomEnd)
-                            .offset(4.dp, 2.dp)
                             .size(20.dp)
                             .clip(CircleShape)
                             .background(Ink.pink),
@@ -128,7 +133,7 @@ fun WhoIsReady(room: Room, panels: Panels) = Row(
             Words(
                 if (person.me) "You" else person.name,
                 12,
-                if (person.ready) Ink.text else Ink.faint,
+                changing(if (person.ready) Ink.text else Ink.faint),
                 700,
                 oneLine = true,
             )

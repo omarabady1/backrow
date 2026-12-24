@@ -1,8 +1,13 @@
 package app.backrow.compose
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -31,9 +37,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -41,47 +48,46 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import app.backrow.phone.Stage
 
 private val Categories = listOf("Home", "Movies", "Shows", "Anime")
 private val PosterWide = 118.dp
 
 /** The first screen: what to carry on with, and the addons' lists. */
 @Composable
-fun HomeScreen(stage: Stage, openAddons: () -> Unit) {
+fun HomeScreen(openAddons: () -> Unit) {
     val home by Browse.home.collectAsState()
     val movie by Movies.now.collectAsState()
     BackHandler(home.category != "Home") { Browse.show("Home") }
     // Each of the four stays where it was scrolled to.
-    rememberSaveableStateHolder().SaveableStateProvider(home.category) {
-        Lists(home, movie, stage, openAddons)
-    }
+    val lists = Categories.associateWith { key(it) { rememberLazyListState() } }
+    Lists(home, movie, lists[home.category] ?: lists.getValue(Categories[0]), openAddons)
 }
 
 @Composable
-private fun Lists(home: Home, movie: Movie, stage: Stage, openAddons: () -> Unit) {
+private fun Lists(home: Home, movie: Movie, list: LazyListState, openAddons: () -> Unit) {
     LazyColumn(
         Modifier
             .fillMaxSize()
             .background(Ink.page),
+        list,
         contentPadding = PaddingValues(bottom = 28.dp),
     ) {
         item("top", "top") { Top(home) }
-        item("update") { Box(Modifier.padding(horizontal = Edge)) { UpdateLine() } }
+        item("update") { Box(Modifier.animateContentSize(settles(TRAVELS)).padding(horizontal = Edge)) { UpdateLine() } }
         if (movie.notice != null) {
-            item("notice") { Box(Modifier.padding(Edge, 8.dp)) { NoticeLine(movie) } }
+            item("notice") { Box(softly().padding(Edge, 8.dp)) { NoticeLine(movie) } }
         }
         if (home.watching.isNotEmpty()) {
-            item("watching", "watching") { Watching(home.watching) }
+            item("watching", "watching") { Box(softly()) { Watching(home.watching) } }
         }
-        if (home.category == "Home") item("own") { OwnMovie(stage, movie) }
-        items(home.rows, { it.key }, { "row" }) { Shelf(it) }
+        items(home.rows, { it.key }, { "row" }) { Box(softly()) { Shelf(it) } }
         when {
             home.loading -> item("loading") { Note("Loading…") }
             home.failed.isNotEmpty() -> item("failed") {
@@ -109,6 +115,7 @@ fun Note(line: String, button: String? = null, press: () -> Unit = {}) = Column(
 @Composable
 private fun Top(home: Home) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     val featured = home.featured
+    val flight = LocalFlight.current
     val wide = maxWidth > 600.dp
     val tall = if (wide) 380.dp else 460.dp
     if (featured != null) {
@@ -136,7 +143,7 @@ private fun Top(home: Home) = BoxWithConstraints(Modifier.fillMaxWidth()) {
         ) {
             Loud(featured.card.name, if (featured.card.name.length > 22) 34 else 46, most = 3)
             featured.description?.let { Words(it, 15, most = 2) }
-            Pill("Watch it", Paint.Pink) { Browse.open(featured.card) }
+            Pill("Watch it", Paint.Pink) { flight.open(featured.card) }
         }
     }
 }
@@ -177,7 +184,7 @@ private fun Watching(all: List<Started>) = Column(Modifier.padding(top = 10.dp))
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         items(all, { it.key }) { one ->
-            Column(Modifier.width(230.dp), Arrangement.spacedBy(6.dp)) {
+            Column(softly().width(230.dp), Arrangement.spacedBy(6.dp)) {
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -220,33 +227,6 @@ private fun Watching(all: List<Started>) = Column(Modifier.padding(top = 10.dp))
     }
 }
 
-/** The ways to a movie that isn't in any list. */
-@Composable
-private fun OwnMovie(stage: Stage, movie: Movie) {
-    var pasting by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.padding(Edge, 16.dp), Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Open a file") { stage.pick(Movies::open) }
-            Pill("Paste a link", if (pasting) Paint.Pink else Paint.Dark) { pasting = !pasting }
-        }
-        if (pasting) {
-            var link by rememberSaveable { mutableStateOf("") }
-            val open = { Movies.find(link) }
-            Field(
-                "A magnet link, or an https:// link to a video",
-                link,
-                "Paste it here",
-                KeyboardOptions(keyboardType = KeyboardType.Uri),
-                done = open,
-                button = {
-                    Pill(if (movie.tryingLink) "Trying…" else "Open", Paint.Pink, press = open)
-                },
-            ) { link = it }
-            Words("Only watch what you have the rights to.", 13, Ink.faint)
-        }
-    }
-}
-
 /** A row of posters. It loads when it nears the screen, and brings more as it's scrolled. */
 @Composable
 private fun Shelf(row: Row) {
@@ -273,7 +253,9 @@ private fun Shelf(row: Row) {
                 items(6) { Poster(null, Modifier.width(PosterWide)) }
             } else {
                 // An addon can list a title twice.
-                itemsIndexed(now.titles) { _, card -> Poster(card, Modifier.width(PosterWide)) }
+                itemsIndexed(now.titles) { i, card ->
+                    Poster(card, Modifier.width(PosterWide), "${row.key} $i")
+                }
                 if (now.failed) {
                     item { Note("Couldn't load more.", "Try again") { Browse.more(row.key) } }
                 }
@@ -282,25 +264,39 @@ private fun Shelf(row: Row) {
     }
 }
 
-/** A title in a list, or a place for one that's on its way. */
+/** A title in a list, or a place for one that's on its way. [place] is its own among all lists. */
 @Composable
-fun Poster(card: Card?, modifier: Modifier) = Column(
-    modifier
-        .clip(Corner)
-        .let {
-            if (card == null) it else it.clickable(role = Role.Button) { Browse.open(card) }
-        },
+fun Poster(card: Card?, modifier: Modifier, place: String = "") = Column(
+    modifier,
     Arrangement.spacedBy(6.dp),
 ) {
-    Picture(
-        card?.poster,
-        Modifier
+    val flight = LocalFlight.current
+    val touches = remember { MutableInteractionSource() }
+    val held by touches.collectIsPressedAsState()
+    val grown by animateFloatAsState(if (held) 1.04f else 1f, settles(COMES), label = "held")
+    Box(
+        flight.leaves(Modifier, place)
             .fillMaxWidth()
             .aspectRatio(2f / 3)
-            .clip(Corner),
+            .clip(Corner)
+            .clickable(touches, LocalIndication.current, card != null, role = Role.Button) {
+                card?.let { flight.open(it, place) }
+            },
     ) {
-        // Its name in place of the poster it doesn't have.
-        card?.let { Words(it.name, 14, Ink.text, 600, Modifier.padding(10.dp), align = TextAlign.Center) }
+        Picture(
+            card?.poster,
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = grown
+                    scaleY = grown
+                },
+        ) {
+            // Its name in place of the poster it doesn't have.
+            card?.let {
+                Words(it.name, 14, Ink.text, 600, Modifier.padding(10.dp), align = TextAlign.Center)
+            }
+        }
     }
     Words(card?.name.orEmpty(), 13, Ink.text, 500, oneLine = true)
     Words(card?.year.orEmpty(), 12, Ink.faint, oneLine = true)

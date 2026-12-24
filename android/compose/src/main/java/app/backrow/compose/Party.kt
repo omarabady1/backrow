@@ -205,6 +205,7 @@ fun JoinScreen() = BoxWithConstraints(
 private fun FrontRow(width: Dp) = Row(
     Modifier
         .fillMaxWidth()
+        .rising(64.dp)
         .padding(horizontal = 8.dp),
     Arrangement.SpaceAround,
 ) {

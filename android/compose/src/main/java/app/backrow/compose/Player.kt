@@ -1,8 +1,6 @@
 package app.backrow.compose
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -90,7 +88,7 @@ fun Player(s: Movie, room: Room?, panels: Panels, stage: Stage) {
                 touched()
             },
     ) {
-        AnimatedVisibility(showing, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(showing, enter = appears(), exit = fadesAway()) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -98,22 +96,26 @@ fun Player(s: Movie, room: Room?, panels: Panels, stage: Stage) {
                     .background(Ink.night.copy(alpha = 0.45f))
                     .safeDrawingPadding()
                     .padding(24.dp, 12.dp)
-                    .padding(end = panels.sideWidth),
+                    .padding(end = panels.takes()),
             ) {
                 TopBar(s, room, panels)
                 Middle(s, room, panels, touched)
                 BottomBar(scrub, { scrub = it }, touched) { tracksOpen = !tracksOpen }
             }
         }
-        if (!showing && s.buffering) {
-            Words("Loading…", 17, Ink.text, 500, Modifier.align(Alignment.Center))
-        }
+        AnimatedVisibility(
+            !showing && s.buffering,
+            Modifier.align(Alignment.Center),
+            appears(),
+            fadesAway(),
+        ) { Words("Loading…", 17, Ink.text, 500) }
         if (room != null) PartyOver(room, panels, controls = showing)
-        if (tracksOpen) {
-            SubtitleMenu({ stage.pick(Subtitles::add) }) { tracksOpen = false }
-        } else {
-            FlashLine()
+        AnimatedVisibility(tracksOpen, enter = rises(24.dp), exit = sinks(24.dp)) {
+            Box(Modifier.fillMaxSize()) {
+                SubtitleMenu({ stage.pick(Subtitles::add) }) { tracksOpen = false }
+            }
         }
+        if (!tracksOpen) FlashLine()
     }
 }
 
@@ -236,7 +238,7 @@ private fun BoxScope.Middle(s: Movie, room: Room?, panels: Panels, touched: () -
             }
         }
         // The movie goes on once everyone has pressed play: this says who has.
-        if (asks != null) WhoIsReady(asks, panels)
+        Comes(asks, enter = appears(), exit = fadesAway()) { WhoIsReady(it, panels) }
     }
 }
 

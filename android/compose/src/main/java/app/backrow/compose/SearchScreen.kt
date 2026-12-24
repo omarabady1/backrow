@@ -1,10 +1,12 @@
 package app.backrow.compose
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,8 +16,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -29,10 +33,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import app.backrow.phone.Stage
 
 @Composable
-fun SearchScreen() {
+fun SearchScreen(stage: Stage) {
     val found by Browse.search.collectAsState()
     var typed by rememberSaveable { mutableStateOf(Browse.search.value?.query.orEmpty()) }
     val field = remember { FocusRequester() }
@@ -66,7 +72,7 @@ fun SearchScreen() {
             )
         }
         val now = found?.takeIf { it.query == typed.trim() }
-        if (typed.isBlank()) return@Column
+        if (typed.isBlank()) return@Column OwnMovie(stage)
         val groups = now?.groups ?: return@Column Note("Searching…")
         if (groups.isEmpty()) {
             val why = if (now.failed.isEmpty()) {
@@ -85,7 +91,9 @@ fun SearchScreen() {
         ) {
             for (group in groups) {
                 item(span = { GridItemSpan(maxLineSpan) }) { Words(group.name, 19, Ink.text, 700) }
-                items(group.titles) { Poster(it, Modifier.fillMaxWidth()) }
+                itemsIndexed(group.titles) { i, card ->
+                    Poster(card, Modifier.fillMaxWidth(), "search ${group.name} $i")
+                }
             }
             if (now.failed.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -93,5 +101,43 @@ fun SearchScreen() {
                 }
             }
         }
+    }
+}
+
+/** The ways to a movie that isn't in any list, while nothing is searched for. */
+@Composable
+private fun OwnMovie(stage: Stage) {
+    val movie by Movies.now.collectAsState()
+    var pasting by rememberSaveable { mutableStateOf(false) }
+    Column(
+        Modifier
+            .verticalScroll(rememberScrollState())
+            .padding(Edge, 6.dp),
+        Arrangement.spacedBy(10.dp),
+    ) {
+        Words("Or play a movie of your own", 15, Ink.text, 600)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Open a file") { stage.pick(Movies::open) }
+            Pill("Paste a link", if (pasting) Paint.Pink else Paint.Dark) { pasting = !pasting }
+        }
+        AnimatedVisibility(pasting, enter = opens(), exit = closes()) {
+            var link by rememberSaveable { mutableStateOf("") }
+            val open = { Movies.find(link) }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Field(
+                    "A magnet link, or an https:// link to a video",
+                    link,
+                    "Paste it here",
+                    KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    done = open,
+                    button = {
+                        Pill(if (movie.tryingLink) "Trying…" else "Open", Paint.Pink, press = open)
+                    },
+                ) { link = it }
+                Words("Only watch what you have the rights to.", 13, Ink.faint)
+            }
+        }
+        // Why the link or file didn't open.
+        NoticeLine(movie)
     }
 }

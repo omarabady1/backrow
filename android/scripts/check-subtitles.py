@@ -18,6 +18,8 @@ apk, friend, film, pictures = sys.argv[1:]
 film = Path(film)
 # How far into the film people are talking, 0 to 1.
 TALKING = 0.4
+# The player's controls are surely gone after this many seconds without a touch.
+HIDDEN_AFTER = 6
 
 adb("install", "-r", "-g", apk)
 adb("reverse", "tcp:8787", "tcp:8787")
@@ -33,6 +35,7 @@ else:
 phone = Phone(Path(pictures))
 print(shell(f"am start -W -n {ACTIVITY} --es server http://127.0.0.1:8787"))
 
+phone.tap("Search", 60)
 phone.tap("Open a file", 60)
 time.sleep(3)
 phone.picture("1-choosing")
@@ -41,7 +44,7 @@ phone.tap(re.escape(film.name))
 code = phone.wait_for(r"Code \d{4} \d{4}", 60)[0]
 code = "".join(re.findall(r"\d", code))
 with_friend = subprocess.Popen(
-    [friend, "http://127.0.0.1:8787", code, str(film), "100"],
+    [friend, "http://127.0.0.1:8787", code, str(film), "150"],
     stdout=subprocess.PIPE,
     stderr=subprocess.STDOUT,
     text=True,
@@ -50,18 +53,32 @@ time.sleep(6)
 phone.picture("2-playing")
 
 
-def open_menu():
-    """The controls may be gone, and a touch on the movie brings them back."""
-    if not any(words == "Subtitles" for words, _ in phone.words()):
+def find_controls():
+    """Where the player's controls are. They hide soon, and a touch on the movie brings them back."""
+    for _ in range(12):
+        found = dict(phone.words())
+        if {"Subtitles", "Playback position"} <= found.keys():
+            return found
         phone.tap_at(0.3, 0.3)
-    phone.tap("Subtitles")
+    phone.finish("the player's controls never came")
 
 
-open_menu()
+def press_control(across, down):
+    """Reading the screen takes longer than the controls stay, so this goes by where they were."""
+    time.sleep(HIDDEN_AFTER)
+    phone.tap_at(0.3, 0.3)
+    time.sleep(0.5)
+    shell(f"input tap {across} {down}")
+
+
+controls = find_controls()
+press_control(*controls["Subtitles"])
 found = phone.wait_for(r"Arabic  [1-9]\d*", 60)[0]
 print(found)
 phone.picture("3-found")
-phone.tap(r"Charade.*")
+# One for the same version of the film. The first ones are for a DVD, and this little of the film
+# isn't enough to time those.
+phone.tap(r"Charade\.1963\.720p\.BluRay.*")
 phone.tap("Timing and look")
 print(phone.wait_for("Timed to this movie.|These already fit this movie.", 90)[0])
 phone.tap("Show subtitles later")
@@ -72,13 +89,9 @@ phone.tap("Large")
 phone.tap("Box")
 time.sleep(1)
 phone.picture("4-look")
-# Outside the menu, and then for the controls.
+# Outside the menu, which closes it.
 phone.tap_at(0.2, 0.3)
-time.sleep(1)
-if not any(words == "Playback position" for words, _ in phone.words()):
-    phone.tap_at(0.2, 0.3)
-_, (_, bar) = phone.wait_for("Playback position")
-shell(f"input tap {int(phone.size[0] * TALKING)} {bar}")
+press_control(int(phone.size[0] * TALKING), controls["Playback position"][1])
 time.sleep(3)
 phone.picture("5-over-the-controls")
 time.sleep(4)
@@ -86,7 +99,7 @@ for shot in "678":
     phone.picture(f"{shot}-talking")
     time.sleep(2)
 
-said = with_friend.communicate(timeout=130)[0]
+said = with_friend.communicate(timeout=180)[0]
 print("FRIEND\n" + said)
 if "subtitles=Charade" not in said:
     phone.problems.append("the subtitles picked on the phone didn't reach the friend")

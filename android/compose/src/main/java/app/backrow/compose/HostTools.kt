@@ -29,13 +29,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
-/** Something to read or answer, over everything else. */
+/** Something to read or answer, over everything else. In [Comes] it moves by itself. */
 @Composable
 fun Sheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = close)
     Box(
         Modifier
             .fillMaxSize()
+            .comes(appears(), fadesAway())
             .background(Ink.night.copy(alpha = 0.7f))
             .clickable(remember { MutableInteractionSource() }, indication = null, onClick = close)
             .safeDrawingPadding()
@@ -44,6 +45,7 @@ fun Sheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() 
     ) {
         Column(
             Modifier
+                .comes(rises(48.dp), sinks(48.dp))
                 .widthIn(max = 480.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))

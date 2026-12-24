@@ -92,7 +92,8 @@ object Icon {
         "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM7 12.5h4M13.5 12.5H17M7 15.5h7"
 }
 
-val Corner = RoundedCornerShape(8.dp)
+val CORNER = 8.dp
+val Corner = RoundedCornerShape(CORNER)
 
 class Letters(assets: AssetManager) {
     @OptIn(ExperimentalTextApi::class)

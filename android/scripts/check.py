@@ -130,7 +130,11 @@ def scroll_to(label):
 def write(field, words):
     need(field)
     shell("input text '" + words.replace(" ", "%s") + "'")
-    time.sleep(1)
+    # The slow emulator is a while putting in the last letters.
+    for _ in range(6):
+        time.sleep(1)
+        if any(words in shown for shown, _ in nodes()):
+            return
 
 
 def expect(what, holds):

@@ -1,6 +1,11 @@
 package app.backrow.compose
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,8 +38,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -50,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.backrow.phone.MovieView
 import app.backrow.phone.Stage
+import kotlinx.coroutines.delay
 
 private enum class Tab(val label: String, val icon: String) {
     Home("Home", Icon.HOME),
@@ -58,6 +66,8 @@ private enum class Tab(val label: String, val icon: String) {
     Addons("Addons", Icon.ADDONS),
     Settings("Settings", Icon.SETTINGS),
 }
+
+private const val FADED_MS = 600L
 
 @Composable
 fun BackRow(stage: Stage, problem: String) {
@@ -68,8 +78,12 @@ fun BackRow(stage: Stage, problem: String) {
     // Where every list was scrolled to outlives the movie.
     val places = rememberSaveableStateHolder()
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
-    // The ticket is used up once the party is there.
-    LaunchedEffect(party.room?.id) { if (party.room != null && tab == Tab.Join) tab = Tab.Home }
+    // The ticket is used up once the party is there, and has faded away.
+    LaunchedEffect(party.room?.id) {
+        if (party.room == null || tab != Tab.Join) return@LaunchedEffect
+        delay(FADED_MS)
+        tab = Tab.Home
+    }
     CompositionLocalProvider(LocalLetters provides remember { Letters(assets) }) {
         LaunchedEffect(movie.isOpen) { stage.watch(movie.isOpen) }
         val panels = rememberPanels(party.room)
@@ -82,14 +96,21 @@ fun BackRow(stage: Stage, problem: String) {
             when {
                 movie.isOpen -> Player(movie, room, panels, stage)
                 room != null -> WaitingRoom(movie, room, panels, stage)
-                else -> places.SaveableStateProvider("browsing") {
+            }
+            // It fades away over the movie, and comes back over it.
+            AnimatedVisibility(
+                !movie.isOpen && room == null,
+                enter = appears(GENTLY),
+                exit = fadesAway(GOES_GENTLY),
+            ) {
+                places.SaveableStateProvider("browsing") {
                     Browsing(tab, problem, stage) { tab = it }
                 }
             }
             PartyLayer(party, panels) { stage.pick(Movies::open) }
             val panel by Browse.panel.collectAsState()
-            panel?.let { EpisodePanel(it) }
-            sources?.let { SourcesOver(it, stage, Addons::open) }
+            Comes(panel) { EpisodePanel(it) }
+            Comes(sources) { SourcesOver(it, stage, Addons::open) }
             Questions(movie)
         }
     }
@@ -97,24 +118,49 @@ fun BackRow(stage: Stage, problem: String) {
 
 /** Everything there is while no movie or party is open. */
 @Composable
-private fun Browsing(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Unit) {
+private fun Browsing(
+    tab: Tab,
+    problem: String,
+    stage: Stage,
+    show: (Tab) -> Unit,
+) = SharedTransitionLayout {
+    val later = rememberCoroutineScope()
+    val flight = remember { Flight(this, later) }
+    val title by Browse.title.collectAsState()
+    // Before the posters and the page look at it.
+    flight.isOpen = title != null
+    CompositionLocalProvider(LocalFlight provides flight) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Ink.page)
+                .imePadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+        ) {
+            Pages(tab, problem, stage, show)
+            // It leaves the way it came: down, while the cover goes back to its row.
+            Comes(title, enter = appears(), exit = sinks(90.dp)) {
+                key(flight.number) { TitleScreen(it, stage) }
+            }
+        }
+        val addons by Addons.now.collectAsState()
+        Comes(addons) { AddonsScreen(it) }
+    }
+}
+
+/** The tabs, and the page of the one that's picked. */
+@Composable
+private fun Pages(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Unit) {
     var deleting by remember { mutableStateOf<Kept?>(null) }
     val title by Browse.title.collectAsState()
-    val addons by Addons.now.collectAsState()
     val tabs = rememberSaveableStateHolder()
     BackHandler(tab != Tab.Home) { show(Tab.Home) }
     val focus = LocalFocusManager.current
     // The search's keyboard doesn't stay over what was found.
     LaunchedEffect(title != null) { if (title != null) focus.clearFocus() }
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val hasTabs = title == null && !typing
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(Ink.page)
-            .imePadding()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
-    ) {
+    val hasTabs = !typing
+    Column(Modifier.fillMaxSize()) {
         // The tabs keep clear of the phone's own bar, so what's above them needn't.
         val below = if (hasTabs) WindowInsets.navigationBars else WindowInsets(0)
         Box(
@@ -122,15 +168,22 @@ private fun Browsing(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Uni
                 .weight(1f)
                 .consumeWindowInsets(below),
         ) {
-            tabs.SaveableStateProvider(tab) {
-                when (tab) {
-                    Tab.Search -> SearchScreen()
-                    Tab.Join -> JoinScreen()
-                    Tab.Settings -> SettingsScreen { deleting = it }
-                    else -> HomeScreen(stage, Addons::open)
+            val comes = when (tab) {
+                Tab.Settings -> rises(48.dp)
+                // The ticket has an opening of its own.
+                Tab.Join -> EnterTransition.None
+                else -> appears()
+            }
+            AnimatedContent(tab, transitionSpec = { comes togetherWith fadesAway() using null }) {
+                tabs.SaveableStateProvider(it) {
+                    when (it) {
+                        Tab.Search -> SearchScreen(stage)
+                        Tab.Join -> JoinScreen()
+                        Tab.Settings -> SettingsScreen { deleting = it }
+                        else -> HomeScreen(Addons::open)
+                    }
                 }
             }
-            title?.let { TitleScreen(it, stage) }
         }
         if (problem.isNotEmpty()) Note("The player couldn't start: $problem")
         if (hasTabs) {
@@ -145,8 +198,7 @@ private fun Browsing(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Uni
             }
         }
     }
-    addons?.let { AddonsScreen(it) }
-    deleting?.let {
+    Comes(deleting) {
         Ask(
             "Delete this movie?",
             "${it.name} is taken off this phone. To watch it again, it's downloaded again.",
@@ -169,7 +221,7 @@ private fun Tabs(now: Tab, pick: (Tab) -> Unit) = Row(
         .height(62.dp),
 ) {
     for (tab in Tab.entries) {
-        val color = if (tab == now) Ink.text else Ink.faint
+        val color = changing(if (tab == now) Ink.text else Ink.faint)
         Column(
             Modifier
                 .weight(1f)
@@ -194,55 +246,64 @@ private fun Questions(movie: Movie) {
     val data = download?.waitsForWifi
     val torrent = movie.torrent
     val ended = settings.ended
-    when {
-        data != null && !waits -> Ask(
-            "Use mobile data?",
-            "You're not on Wi-Fi, and $data of this movie still has to be downloaded.",
-            "Download it now",
-            "Wait for Wi-Fi",
-            { waits = true },
-            Movies::allowDownload,
-        )
-        torrent != null -> Over(Movies::forgetTorrent) {
-            Loud(torrent.name, 24, most = 3)
-            val videos = torrent.videos
-            when {
-                videos == null -> Words("Finding people sharing it…", 16)
-                videos.isEmpty() -> Words("There's no movie in it that BackRow can play.", 16)
-                else -> for (video in videos) {
-                    WideButton("${video.name} · ${video.size}", Paint.Dark) {
-                        Movies.playTorrent(video.index)
-                    }
-                }
-            }
-            WideButton("Cancel", Paint.Dark, press = Movies::forgetTorrent)
+    val question: (@Composable () -> Unit)? = when {
+        data != null && !waits -> asking {
+            Ask(
+                "Use mobile data?",
+                "You're not on Wi-Fi, and $data of this movie still has to be downloaded.",
+                "Download it now",
+                "Wait for Wi-Fi",
+                { waits = true },
+                Movies::allowDownload,
+            )
         }
-        home.startAgain != null -> Ask(
-            "Start it again?",
-            "The party for ${home.startAgain} has ended. Only start it again if you have the rights " +
-                "to share and watch it.",
-            "I have the rights. Start it",
-            "Not now",
-            { Browse.answer(false) },
-        ) { Browse.answer(true) }
-        ended != null && !movie.isOpen -> Ask(
-            "Keep this movie?",
-            "${ended.name} · ${ended.line}. You can also decide later, in Settings.",
-            "Keep it",
-            "Decide later",
-            Settings::forgetEnded,
-        ) {
-            Settings.keep(ended.id)
+        torrent != null -> asking { TorrentCard(torrent) }
+        home.startAgain != null -> asking {
+            Ask(
+                "Start it again?",
+                "The party for ${home.startAgain} has ended. Only start it again if you have the " +
+                    "rights to share and watch it.",
+                "I have the rights. Start it",
+                "Not now",
+                { Browse.answer(false) },
+            ) { Browse.answer(true) }
+        }
+        ended != null && !movie.isOpen -> asking {
+            Ask(
+                "Keep this movie?",
+                "${ended.name} · ${ended.line}. You can also decide later, in Settings.",
+                "Keep it",
+                "Decide later",
+                Settings::forgetEnded,
+            ) { Settings.keep(ended.id) }
+        }
+        else -> null
+    }
+    Comes(question) { it() }
+}
+
+private fun asking(card: @Composable () -> Unit) = card
+
+/** A torrent that's being opened: finding people who have it, and then which video of it to play. */
+@Composable
+private fun TorrentCard(torrent: PastedTorrent) = Over(Movies::forgetTorrent) {
+    Loud(torrent.name, 24, most = 3)
+    val videos = torrent.videos
+    when {
+        videos == null -> Words("Finding people sharing it…", 16)
+        videos.isEmpty() -> Words("There's no movie in it that BackRow can play.", 16)
+        else -> for (video in videos) {
+            WideButton("${video.name} · ${video.size}", Paint.Dark) { Movies.playTorrent(video.index) }
         }
     }
+    WideButton("Cancel", Paint.Dark, press = Movies::forgetTorrent)
 }
 
 /** What went wrong or changed, until it's pressed away. */
 @Composable
-fun NoticeLine(s: Movie) {
-    val notice = s.notice ?: return
+fun NoticeLine(s: Movie) = Comes(s.notice, enter = opens(), exit = closes()) {
     Words(
-        notice,
+        it,
         15,
         Ink.warning,
         500,
@@ -264,6 +325,7 @@ private fun WaitingRoom(s: Movie, room: Room, panels: Panels, stage: Stage) = Co
     Modifier
         .fillMaxSize()
         .background(Ink.page)
+        .rising(48.dp)
         .safeDrawingPadding()
         .verticalScroll(rememberScrollState())
         .padding(Edge, 28.dp)
