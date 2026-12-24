@@ -152,7 +152,7 @@ impl SubtitleSearch {
             return Ok(kept);
         }
         if id.starts_with('u') {
-            return Err("That subtitle file isn't on this PC anymore. Add it again.".into());
+            return Err("That subtitle file isn't here anymore. Add it again.".into());
         }
         let link = self.links.lock().unwrap().get(id).cloned();
         let (link, language) = link.ok_or("Pick those subtitles again from the list")?;
