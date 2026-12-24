@@ -406,10 +406,11 @@ def motion():
     press(first)
     time.sleep(3)
     phone.film("3-another-right-after",
-               lambda: shell(f"input keyevent BACK; sleep 0.5; input tap {second[0]} {second[1]}"), 3)
+               lambda: shell(f"input keyevent BACK; sleep 0.3; input tap {second[0]} {second[1]}"), 3)
     phone.picture("4-the-second")
-    phone.back(0)
-    phone.back(2)
+    phone.expect("another title opens while the first one's page leaves", "Use a file on your phone")
+    if not phone.there("Settings"):
+        phone.back(2)
     phone.tap("Home")
     time.sleep(1)
     phone.tap("Home")
@@ -477,6 +478,10 @@ for part in [add_addon, *parts]:
         part()
     except Stuck:
         pass
+    # Something that wasn't there to press. The others still get their turn.
+    except (TypeError, IndexError) as error:
+        phone.picture("stopped")
+        phone.problems.append(f"{part}: {error!r}")
     usual()
     close_app()
     open_app()

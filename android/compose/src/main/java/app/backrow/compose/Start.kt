@@ -123,8 +123,8 @@ fun BackRow(stage: Stage, problem: String) {
             if (joining) JoinOver(isIn = party.room?.online == true) { joining = false }
             PartyLayer(party, panels) { stage.pick(Movies::open) }
             val panel by Browse.panel.collectAsState()
-            Comes(panel) { EpisodePanel(it) }
-            Comes(sources) { SourcesOver(it, stage, Addons::open) }
+            ComesOver(panel) { EpisodePanel(it) }
+            ComesOver(sources) { SourcesOver(it, stage, Addons::open) }
             Questions(movie)
         }
     }
@@ -136,7 +136,7 @@ private fun Browsing(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Uni
     SharedTransitionLayout { Titles(tab, problem, stage, show) }
     // Over a poster that's still on its way.
     val addons by Addons.now.collectAsState()
-    Comes(addons) { AddonsScreen(it) }
+    ComesOver(addons) { AddonsScreen(it) }
 }
 
 /** The tabs' pages, and a title's page over them. */
@@ -162,7 +162,7 @@ private fun SharedTransitionScope.Titles(
         ) {
             Pages(tab, problem, stage, show)
             // It leaves the way it came: down, while the cover goes back to its row.
-            Comes(title, enter = appears(), exit = sinks(90.dp)) {
+            ComesOver(title, enter = appears(), exit = sinks(90.dp)) {
                 key(it.id) { TitleScreen(it, stage) }
             }
         }

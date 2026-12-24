@@ -25,6 +25,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
@@ -57,6 +59,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -159,6 +166,38 @@ fun <T : Any> Comes(
         CompositionLocalProvider(LocalComing provides this) {
             last.what?.let { content(it) }
         }
+    }
+}
+
+/** [Comes] for a whole page. On its way out, touches already go to what's under it. */
+@Composable
+fun <T : Any> ComesOver(
+    what: T?,
+    enter: EnterTransition = EnterTransition.None,
+    exit: ExitTransition = ExitTransition.None,
+    content: @Composable (T) -> Unit,
+) {
+    val leaves = what == null
+    Comes(what, Modifier.then(LetsThrough(leaves)), enter, exit) {
+        content(it)
+        // In front of the page's own buttons, which are done.
+        if (leaves) Box(Modifier.fillMaxSize().pointerInput(Unit) {})
+    }
+}
+
+private data class LetsThrough(val on: Boolean) : ModifierNodeElement<LetsThrough.Node>() {
+    override fun create() = Node(on)
+
+    override fun update(node: Node) {
+        node.on = on
+    }
+
+    class Node(var on: Boolean) : Modifier.Node(), PointerInputModifierNode {
+        override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) = Unit
+
+        override fun onCancelPointerInput() = Unit
+
+        override fun sharePointerInputWithSiblings() = on
     }
 }
 

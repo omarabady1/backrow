@@ -283,8 +283,8 @@ def quick():
         raise Stuck
     need("The Long Way Home")
     time.sleep(3)
-    # Its page takes the touches until it's gone, which takes longer on a slow emulator.
-    shell(f"input keyevent BACK; sleep 1; input tap {second[0]} {second[1]}")
+    # While its page is still on its way out.
+    shell(f"input keyevent BACK; sleep 0.3; input tap {second[0]} {second[1]}")
     for moment in "abc":
         picture(f"24-second-{moment}")
     time.sleep(3)
