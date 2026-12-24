@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -101,6 +102,12 @@ data class Room(
     val hasCompany get() = people.size > 1
 }
 
+/**
+ * An invite link that was opened outside the app. Either the person is asked whether to leave the
+ * friends who are here for it, or it goes on the ticket, for someone new to add their name.
+ */
+data class Invited(val link: String, val asks: Boolean)
+
 /** The room, as `view/party.rs` has it. */
 data class PartyNow(
     /** The person's name for friends, as they last gave it. */
@@ -109,6 +116,7 @@ data class PartyNow(
     val entering: Boolean = false,
     val room: Room? = null,
     val closed: Closed? = null,
+    val invited: Invited? = null,
 )
 
 object Party {
@@ -120,12 +128,20 @@ object Party {
             closed = json?.optJSONObject("closed")?.run {
                 Closed(getString("reason"), text("movie"), getInt("people"), getInt("messages"))
             },
+            invited = json?.optJSONObject("invited")?.run {
+                Invited(getString("link"), getBoolean("asks"))
+            },
         )
     }
     val now = area.now
 
     fun start(name: String) = area.send("start", "name" to name)
     fun join(name: String, invite: String) = area.send("join", "name" to name, "invite" to invite)
+
+    /** An invite link was opened outside the app. */
+    fun invited(link: String) = area.send("invited", "link" to link)
+    fun joinInvited() = area.send("joinInvited")
+    fun forgetInvited() = area.send("forgetInvited")
     fun notReady() = area.send("notReady")
 
     /** Back to the start, for everyone. */
@@ -223,6 +239,11 @@ private fun Ticket(beside: Boolean, opening: Opening) {
     }
     var code by rememberSaveable(stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue())
+    }
+    LaunchedEffect(party.invited) {
+        val invited = party.invited?.takeIf { !it.asks } ?: return@LaunchedEffect
+        code = TextFieldValue(invited.link)
+        Party.forgetInvited()
     }
     val focus = LocalFocusManager.current
     val join = {

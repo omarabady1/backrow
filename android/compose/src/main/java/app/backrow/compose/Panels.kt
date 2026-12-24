@@ -58,6 +58,7 @@ enum class Side { People, Chat }
 sealed interface PartyQuestion {
     data object Leave : PartyQuestion
     data object End : PartyQuestion
+    data object JoinOther : PartyQuestion
     data class Remove(val person: Person) : PartyQuestion
 }
 
@@ -140,6 +141,9 @@ fun PartyLayer(party: PartyNow, panels: Panels, pickFile: () -> Unit) {
     BackHandler(panels.side != null) { panels.side = null }
     Comes(Unit.takeIf { room != null && panels.hostTools }) { HostTools(panels, pickFile) }
     Comes(panels.question) { QuestionCard(it, room) { panels.question = null } }
+    Comes(party.invited?.takeIf { it.asks }) {
+        QuestionCard(PartyQuestion.JoinOther, room, Party::forgetInvited)
+    }
     Comes(party.closed) { Goodbye(it) }
 }
 

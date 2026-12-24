@@ -84,6 +84,14 @@ fun BackRow(stage: Stage, problem: String) {
         delay(FADED_MS)
         tab = Tab.Home
     }
+    // Someone new says their name first, on the ticket.
+    LaunchedEffect(party.invited) {
+        if (party.invited?.asks != false) return@LaunchedEffect
+        Browse.close()
+        Addons.close()
+        Sources.close()
+        tab = Tab.Join
+    }
     CompositionLocalProvider(LocalLetters provides remember { Letters(assets) }) {
         LaunchedEffect(movie.isOpen) { stage.watch(movie.isOpen) }
         val panels = rememberPanels(party.room)

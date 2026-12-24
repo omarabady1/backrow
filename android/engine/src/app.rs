@@ -105,6 +105,7 @@ impl App {
             input: input.clone(),
             question: None,
             settings_problem: None,
+            invited: None,
             ended: None,
             file_title: None,
             tries: 0,
@@ -178,6 +179,15 @@ pub(crate) enum Question {
     StartAgain { code: String, title: String },
 }
 
+/// An invite link, which waits for an answer or for the person's name.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub(crate) struct Invited {
+    pub link: String,
+    /// It would leave the friends who are here, so the person is asked first. Without that, it
+    /// goes on the ticket, for someone new to say what friends call them.
+    pub asks: bool,
+}
+
 /// What the phone is on, and what that means for a download.
 #[derive(Default)]
 pub(crate) struct Connection {
@@ -200,6 +210,8 @@ pub(crate) struct Glue {
     input: Sender<Input>,
     pub question: Option<Question>,
     pub settings_problem: Option<String>,
+    /// An invite link that was opened outside the app, until it's used.
+    pub invited: Option<Invited>,
     /// A download that waits for an answer, as long as nobody has given one.
     pub ended: Option<Download>,
     /// The title a file of the person's own is being opened for.

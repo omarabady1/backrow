@@ -291,6 +291,15 @@ if code:
         tap("Leave")
         host_says(r"here=(1)", 10, leaving)
         picture("19-left")
+        # Back in with the link, as the website's "Open in BackRow" does, with the app closed.
+        if link := host_says(r"link=http\S+/r/(\S+)", 1):
+            shell(f"am force-stop {package}")
+            linked = len(theirs.read_text())
+            view = f"-a android.intent.action.VIEW -c android.intent.category.BROWSABLE -p {package}"
+            print(shell(f"am start -W {view} -d 'backrow://r/{link}' --es server {server}"))
+            host_says(r"here=(2)", 30, linked)
+            time.sleep(4)
+            picture("20-by-link")
 host.kill()
 print("HOST\n" + theirs.read_text())
 finish()
