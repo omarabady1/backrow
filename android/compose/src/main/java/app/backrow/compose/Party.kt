@@ -301,6 +301,8 @@ private fun Ticket(beside: Boolean, opening: Opening) {
         focus.clearFocus()
         if (code.text.isNotBlank() && !entering) Party.join(name.text, code.text.trim())
     }
+    // A small phone on its side.
+    val tight = beside && LocalConfiguration.current.screenWidthDp < 720
     val main = @Composable { modifier: Modifier ->
         Row(
             modifier
@@ -320,7 +322,7 @@ private fun Ticket(beside: Boolean, opening: Opening) {
                     Ink.page,
                 )
                 if (beside) Spacer(Modifier.weight(1f))
-                TicketDetails()
+                TicketDetails(tight)
             }
         }
     }
@@ -340,7 +342,7 @@ private fun Ticket(beside: Boolean, opening: Opening) {
                     "Invite code",
                     code,
                     "0000 0000",
-                    22,
+                    if (tight) 16 else 22,
                     58,
                     grow,
                     KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),

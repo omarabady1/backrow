@@ -330,7 +330,11 @@ fun Poster(card: Card?, modifier: Modifier, place: String = "") {
             ) {
                 // Its name in place of the poster it doesn't have.
                 card?.let {
-                    Words(it.name, 14, Ink.text, 600, Modifier.padding(10.dp), align = TextAlign.Center)
+                    BoxWithConstraints(Modifier.padding(10.dp)) {
+                        val words = remember(it.name) { it.name.split(' ') }
+                        val size = fitting(words, 14, maxWidth, LocalLetters.current.plain, 600)
+                        Words(it.name, size, Ink.text, 600, align = TextAlign.Center)
+                    }
                 }
             }
         }

@@ -124,9 +124,12 @@ def close_app():
 
 def look(width, height, density, letters=1.0, sideways=False):
     """Makes it another phone."""
+    # Upright first: a new size that comes while it's on its side stays on its side.
+    shell("settings put system accelerometer_rotation 0; settings put system user_rotation 0")
+    time.sleep(2)
     shell(f"wm size {width}x{height}; wm density {density}; settings put system font_scale {letters}")
-    shell("settings put system accelerometer_rotation 0; "
-          f"settings put system user_rotation {int(sideways)}")
+    time.sleep(2)
+    shell(f"settings put system user_rotation {int(sideways)}")
     time.sleep(3)
 
 
@@ -327,6 +330,8 @@ def leaving():
     time.sleep(2)
     open_app(12)
     phone.picture("8-opened-again")
+    # It opens where the person was, which was the search.
+    phone.tap("Home")
     phone.expect("what was playing can be carried on with", "Continue watching|Carry on.*")
 
 

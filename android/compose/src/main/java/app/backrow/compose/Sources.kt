@@ -8,16 +8,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -25,15 +25,22 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.backrow.phone.Stage
+import kotlinx.coroutines.delay
 
 /** Where a title can be watched from, as `view/sources.rs` has it. */
 data class SourceSheet(
@@ -46,6 +53,8 @@ data class SourceSheet(
     val isShow: Boolean,
     /** Finding people who share a torrent can take a while. */
     val isSlow: Boolean,
+    /** A link was asked for, and hasn't answered yet. */
+    val isAsking: Boolean,
     val problem: String?,
     val button: String,
     val ready: Boolean,
@@ -93,6 +102,7 @@ object Sources {
                 rights = it.getBoolean("rights"),
                 isShow = it.getBoolean("is_show"),
                 isSlow = it.getBoolean("is_slow"),
+                isAsking = it.getBoolean("is_asking"),
                 problem = it.text("problem"),
                 button = it.getString("button"),
                 ready = it.getBoolean("ready"),
@@ -225,6 +235,9 @@ fun Tag(label: String, fill: Color = Ink.raised, words: Color = Ink.text) = Word
         .padding(8.dp, 2.dp),
 )
 
+/** How long a link may take to answer before there's a word about it. */
+private const val SLOW_MS = 6000L
+
 /** The rights, what's happening, and the button that starts it. */
 @Composable
 private fun Foot(sheet: SourceSheet) = Column(
@@ -232,19 +245,49 @@ private fun Foot(sheet: SourceSheet) = Column(
         .fillMaxWidth()
         .background(Ink.waiting)
         .padding(Edge, 12.dp),
-    Arrangement.spacedBy(10.dp),
 ) {
-    val what = if (sheet.isShow) "this show" else "this"
-    CheckLine("I have the rights to share and watch $what", sheet.rights, Sources::toggleRights)
-    if (sheet.isSlow) {
-        Words(
-            "This can take a minute or more when few people share it. You can choose another " +
-                "source meanwhile.",
-            14,
-        )
+    var isLate by remember { mutableStateOf(false) }
+    LaunchedEffect(sheet.isAsking) {
+        isLate = false
+        if (!sheet.isAsking) return@LaunchedEffect
+        delay(SLOW_MS)
+        isLate = true
     }
-    sheet.problem?.let { Words(it, 15, Ink.warning, 500) }
-    WideButton(sheet.button, if (sheet.ready) Paint.Red else Paint.Dark, press = Sources::play)
+    val rights = @Composable { modifier: Modifier ->
+        val what = if (sheet.isShow) "this show" else "this"
+        Box(modifier) {
+            CheckLine("I have the rights to share and watch $what", sheet.rights, Sources::toggleRights)
+        }
+    }
+    val button = @Composable { modifier: Modifier ->
+        WideButton(sheet.button, if (sheet.ready) Paint.Red else Paint.Dark, modifier, Sources::play)
+    }
+    val news = @Composable {
+        val wait = when {
+            sheet.isSlow -> "This can take a minute or more when few people share it. You can choose " +
+                "another source meanwhile."
+            isLate -> "This source is slow to answer. You can choose another one meanwhile."
+            else -> null
+        }
+        Comes(wait, enter = opens(), exit = closes()) {
+            Words(it, 14, modifier = Modifier.padding(bottom = 10.dp))
+        }
+        Comes(sheet.problem, enter = opens(), exit = closes()) {
+            Words(it, 15, Ink.warning, 500, Modifier.padding(bottom = 10.dp))
+        }
+    }
+    if (LocalConfiguration.current.screenHeightDp.dp < SHORT) {
+        // Side by side, so that the list above keeps its room.
+        news()
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            rights(Modifier.weight(1f))
+            button(Modifier.width(190.dp))
+        }
+    } else {
+        rights(Modifier.padding(bottom = 10.dp))
+        news()
+        button(Modifier.fillMaxWidth())
+    }
 }
 
 /** The heading of a panel, and the button that closes it. */
@@ -266,6 +309,7 @@ fun SidePanel(
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
     BackHandler(onBack = close)
     val beside = maxWidth > 600.dp
+    val wide = if (maxHeight < SHORT) 480.dp else 400.dp
     if (beside) {
         Box(
             Modifier
@@ -278,7 +322,7 @@ fun SidePanel(
     Column(
         Modifier
             .align(Alignment.CenterEnd)
-            .let { if (beside) it.width(400.dp) else it.fillMaxWidth() }
+            .let { if (beside) it.width(wide) else it.fillMaxWidth() }
             .fillMaxHeight()
             .comes(FromTheSide, ToTheSide)
             .background(Ink.page)

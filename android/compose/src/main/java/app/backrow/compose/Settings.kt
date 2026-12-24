@@ -183,7 +183,7 @@ fun SettingsScreen(folder: MovieFolder, askToDelete: (Kept) -> Unit) = Box(
         }
         Block {
             Words("Upload limit", 17, Ink.text, 700)
-            Words("How much of a torrent you pass on to others, in KB/s.", 14)
+            Words("How much of a torrent you pass on to others.", 14)
             val all = (UploadLimits + s.uploadLimit).distinct().sorted()
             Choices(all, { "$it KB/s" }, { it == s.uploadLimit }) { Settings.uploadLimit(it) }
         }

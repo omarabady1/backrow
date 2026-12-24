@@ -22,6 +22,8 @@ pub struct Sheet {
     is_show: bool,
     /// The try to play that's going on is a torrent's, which can take a while.
     is_slow: bool,
+    /// It's a link's.
+    is_asking: bool,
     problem: Option<String>,
     button: &'static str,
     ready: bool,
@@ -67,6 +69,7 @@ pub fn shows(app: &Glue) -> Option<Sheet> {
         rights: sources.rights,
         is_show: sources.watch.show.is_some(),
         is_slow: sources.trying.is_some() && torrent,
+        is_asking: sources.trying.is_some() && !torrent && chosen.is_some(),
         problem: sources.problem.clone(),
         button: match (chosen, sources.trying, torrent) {
             (None, ..) if sources.at_once => "Looking for a similar source…",

@@ -301,9 +301,9 @@ fun TicketTop(typed: String) = Printed {
 private val Details =
     listOf("Screen" to "Yours", "Row" to "Back", "Seat" to "Comfiest", "Price" to "Free")
 
-/** Where to sit, between two lines. */
+/** Where to sit, between two lines. `tight`: there's little room for it. */
 @Composable
-fun TicketDetails() = Printed {
+fun TicketDetails(tight: Boolean) = Printed {
     Column(Modifier.clearAndSetSemantics {}) {
         val line = Modifier
             .fillMaxWidth()
@@ -319,9 +319,10 @@ fun TicketDetails() = Printed {
                 Row {
                     val first = name == Details[0].first
                     if (!first) Rule(Modifier.width(2.dp).fillMaxHeight())
-                    Column(Modifier.padding(if (first) 0.dp else 10.dp, 7.dp, 6.dp, 7.dp)) {
-                        Words(name, 13, Ink.page, oneLine = true)
-                        Loud(value, 21, color = Ink.page, most = 1)
+                    val before = if (tight) 7.dp else 10.dp
+                    Column(Modifier.padding(if (first) 0.dp else before, 7.dp, before - 4.dp, 7.dp)) {
+                        Words(name, if (tight) 11 else 13, Ink.page, oneLine = true)
+                        Loud(value, if (tight) 18 else 21, color = Ink.page, most = 1)
                     }
                 }
             }
