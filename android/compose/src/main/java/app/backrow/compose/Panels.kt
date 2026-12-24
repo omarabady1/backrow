@@ -205,13 +205,23 @@ private fun SidePanel(room: Room, panels: Panels) {
         // The keyboard leaves room for little more than the last messages.
         if (!typing) SideHead(room, side, panels)
         when (side) {
-            Side.People -> PeopleList(
-                room,
-                panels,
+            Side.People -> Column(
                 Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
-            )
+            ) {
+                PeopleList(room, panels)
+                Words(
+                    if (room.hasCompany) {
+                        "There's room for more. This code lets them in."
+                    } else {
+                        "Just you so far. Send friends the code to fill the row."
+                    },
+                    14,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+                CodeButton(room.code)
+            }
             Side.Chat -> ChatPart(panels, Modifier.weight(1f))
         }
     }

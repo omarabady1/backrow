@@ -94,9 +94,11 @@ def shows(*labels):
             problems.append(f"'{label}' isn't on screen: {found[:400]}")
 
 
-def tap_middle():
+def tap_middle(times=1):
+    """Several touches in one go: the controls go away by themselves after a few seconds."""
     width, height = size()
-    shell(f"input tap {width // 2} {height // 2}")
+    touch = f"input tap {width // 2} {height // 2}"
+    shell("; sleep 1; ".join([touch] * times))
 
 
 def finish():
@@ -155,9 +157,7 @@ time.sleep(14)
 picture("2-playing")
 
 # Stops for both. The friend presses play, and then it waits for this phone, controls and all.
-tap_middle()
-time.sleep(0.6)
-tap_middle()
+tap_middle(2)
 time.sleep(7)
 picture("3-paused")
 shows("Friend: ready", "Omar: not ready yet")

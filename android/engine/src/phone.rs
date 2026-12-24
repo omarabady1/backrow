@@ -9,8 +9,8 @@ use jni::{JNIEnv, JavaVM};
 use std::ffi::c_void;
 use std::fmt::Write as _;
 use std::fs::File;
-use std::io;
-use std::os::fd::FromRawFd;
+use std::io::{self, BufRead, BufReader};
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -64,6 +64,23 @@ impl Picked for Files {
         });
         name.unwrap_or_else(|| "Movie".into())
     }
+}
+
+/// The files shared with the PC app complain on stderr, which Android throws away. This puts it in
+/// the phone's log.
+fn log_complaints() {
+    let Ok((complaints, stderr)) = io::pipe() else {
+        return;
+    };
+    // SAFETY: both are open, and stderr stays so when this one closes.
+    if unsafe { libc::dup2(stderr.as_raw_fd(), libc::STDERR_FILENO) } < 0 {
+        return;
+    }
+    std::thread::spawn(move || {
+        for line in BufReader::new(complaints).lines().map_while(Result::ok) {
+            log::warn!("{line}");
+        }
+    });
 }
 
 /// Calls Kotlin's `Native`, from any thread.
@@ -226,6 +243,7 @@ pub extern "system" fn Java_app_backrow_phone_Native_prepare(
             .with_tag("BackRow")
             .with_max_level(log::LevelFilter::Info),
     );
+    log_complaints();
     let (data, movies) = (text(&mut env, &data), text(&mut env, &movies));
     let server = Some(text(&mut env, &server)).filter(|server| !server.is_empty());
     let data = PathBuf::from(data);

@@ -25,7 +25,6 @@ pub struct Movie {
     /// The room plays this one, and this phone needs a copy of its own.
     needs_file: Option<String>,
     notice: Option<String>,
-    sounds: Vec<Sound>,
     /// "1920×1080 HEVC · decoded by the phone's chip"
     how: String,
     /// It was chosen from a show's page, so its other episodes are a press away.
@@ -37,13 +36,6 @@ pub struct Movie {
     /// The movies in a torrent whose link was pasted.
     torrent: Option<Torrent>,
     trying_link: bool,
-}
-
-#[derive(Serialize)]
-struct Sound {
-    id: i64,
-    name: String,
-    on: bool,
 }
 
 #[derive(Serialize)]
@@ -84,14 +76,6 @@ pub fn shows(app: &Glue) -> Movie {
         }),
         needs_file: s.needs_file.clone(),
         notice: s.notice.clone(),
-        sounds: (s.tracks.iter())
-            .filter(|track| track.is_in_file("audio"))
-            .map(|track| Sound {
-                id: track.id,
-                name: track.name(),
-                on: track.selected,
-            })
-            .collect(),
         how: how(app),
         has_episodes: app
             .playing_title()
@@ -241,9 +225,6 @@ pub enum Command {
     Jump {
         by: f64,
     },
-    Sound {
-        id: i64,
-    },
     Leave,
     /// The episode before or after this one.
     Before,
@@ -275,7 +256,6 @@ pub fn take(app: &mut Glue, command: Command) {
         Command::TogglePlay => app.send(Do::TogglePlay),
         Command::Seek { to } => app.send(Do::Seek(to)),
         Command::Jump { by } => app.send(Do::Jump(by)),
-        Command::Sound { id } => app.send(Do::Audio(id)),
         Command::Leave => app.leave(),
         Command::Before => app.play_beside(false),
         Command::After => app.play_beside(true),

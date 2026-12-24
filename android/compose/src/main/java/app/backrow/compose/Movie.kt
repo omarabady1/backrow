@@ -13,7 +13,6 @@ data class Movie(
     /** The room plays this one, and this phone needs a copy of its own. */
     val needsFile: String? = null,
     val notice: String? = null,
-    val sounds: List<Track> = emptyList(),
     val how: String = "",
     val hasEpisodes: Boolean = false,
     val hasBefore: Boolean = false,
@@ -25,9 +24,6 @@ data class Movie(
     /** The player is on screen, not browsing or the waiting room. */
     val isOpen get() = loaded || loading || finding != null
 }
-
-/** Something to pick for the movie: its sound, or its subtitles. */
-data class Track(val id: Int, val label: String, val on: Boolean)
 
 /** A torrent whose link was pasted. Its videos are nothing until someone has sent the list. */
 data class PastedTorrent(val name: String, val videos: List<Video>?)
@@ -63,9 +59,6 @@ object Movies {
             finding = json.text("finding"),
             needsFile = json.text("needs_file"),
             notice = json.text("notice"),
-            sounds = json.list("sounds") {
-                Track(it.getInt("id"), it.getString("name"), it.getBoolean("on"))
-            },
             how = json.getString("how"),
             hasEpisodes = json.getBoolean("has_episodes"),
             hasBefore = json.getBoolean("has_before"),
@@ -114,7 +107,6 @@ object Movies {
     fun togglePlay() = area.send("togglePlay")
     fun seek(to: Double) = area.send("seek", "to" to to)
     fun jump(by: Double) = area.send("jump", "by" to by)
-    fun sound(id: Int) = area.send("sound", "id" to id)
     fun leave() = area.send("leave")
     fun before() = area.send("before")
     fun after() = area.send("after")
