@@ -73,9 +73,9 @@ private fun Lists(home: Home, movie: Movie, stage: Stage, openAddons: () -> Unit
         contentPadding = PaddingValues(bottom = 28.dp),
     ) {
         item("top", "top") { Top(home) }
-        item("update") { Box(Modifier.padding(horizontal = Side)) { UpdateLine() } }
+        item("update") { Box(Modifier.padding(horizontal = Edge)) { UpdateLine() } }
         if (movie.notice != null) {
-            item("notice") { Box(Modifier.padding(Side, 8.dp)) { NoticeLine(movie) } }
+            item("notice") { Box(Modifier.padding(Edge, 8.dp)) { NoticeLine(movie) } }
         }
         if (home.watching.isNotEmpty()) {
             item("watching", "watching") { Watching(home.watching) }
@@ -98,7 +98,7 @@ private fun Lists(home: Home, movie: Movie, stage: Stage, openAddons: () -> Unit
 
 @Composable
 fun Note(line: String, button: String? = null, press: () -> Unit = {}) = Column(
-    Modifier.padding(Side, 18.dp),
+    Modifier.padding(Edge, 18.dp),
     Arrangement.spacedBy(12.dp),
 ) {
     Words(line, 16)
@@ -116,21 +116,21 @@ private fun Top(home: Home) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     }
     Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
         Row(
-            Modifier.padding(Side, 14.dp),
+            Modifier.padding(Edge, 14.dp),
             Arrangement.spacedBy(10.dp),
             Alignment.CenterVertically,
         ) {
             Mark()
             Loud("Back Row", 26)
         }
-        Choices(Categories, { it }, { it == home.category }, PaddingValues(horizontal = Side)) {
+        Choices(Categories, { it }, { it == home.category }, PaddingValues(horizontal = Edge)) {
             Browse.show(it)
         }
         if (featured == null) return@Column
         Spacer(Modifier.height(if (wide) 70.dp else 150.dp))
         Column(
             Modifier
-                .padding(Side, 12.dp)
+                .padding(Edge, 12.dp)
                 .widthIn(max = 520.dp),
             Arrangement.spacedBy(12.dp),
         ) {
@@ -160,7 +160,7 @@ fun Backdrop(address: String?, modifier: Modifier) = Box(modifier.fillMaxWidth()
 
 @Composable
 private fun Heading(line: String, about: String? = null) = Row(
-    Modifier.padding(Side, 10.dp),
+    Modifier.padding(Edge, 10.dp),
     Arrangement.spacedBy(10.dp),
     Alignment.CenterVertically,
 ) {
@@ -173,7 +173,7 @@ private fun Heading(line: String, about: String? = null) = Row(
 private fun Watching(all: List<Started>) = Column(Modifier.padding(top = 10.dp)) {
     Heading("Continue watching")
     LazyRow(
-        contentPadding = PaddingValues(horizontal = Side),
+        contentPadding = PaddingValues(horizontal = Edge),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         items(all, { it.key }) { one ->
@@ -224,7 +224,7 @@ private fun Watching(all: List<Started>) = Column(Modifier.padding(top = 10.dp))
 @Composable
 private fun OwnMovie(stage: Stage, movie: Movie) {
     var pasting by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.padding(Side, 16.dp), Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.padding(Edge, 16.dp), Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Open a file") { stage.pick(Movies::open) }
             Pill("Paste a link", if (pasting) Paint.Pink else Paint.Dark) { pasting = !pasting }
@@ -266,7 +266,7 @@ private fun Shelf(row: Row) {
         }
         LazyRow(
             state = list,
-            contentPadding = PaddingValues(horizontal = Side),
+            contentPadding = PaddingValues(horizontal = Edge),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (now == null || now.titles.isEmpty()) {

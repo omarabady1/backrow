@@ -81,14 +81,14 @@ fun TitleScreen(title: Title, stage: Stage) = BoxWithConstraints(
             }
         }
     }
-    Box(Modifier.statusBarsPadding().padding(Side, 10.dp)) {
+    Box(Modifier.statusBarsPadding().padding(Edge, 10.dp)) {
         RoundButton(Icon.LEFT, "Back", 48.dp, 24.dp, Ink.page.copy(alpha = 0.75f)) { Browse.close() }
     }
 }
 
 private fun Modifier.page() = widthIn(max = 760.dp)
     .fillMaxWidth()
-    .padding(horizontal = Side)
+    .padding(horizontal = Edge)
 
 @Composable
 private fun Head(title: Title, stage: Stage, wide: Boolean) = Column(

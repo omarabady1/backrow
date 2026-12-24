@@ -68,16 +68,19 @@ fun BackRow(stage: Stage, problem: String) {
     val places = rememberSaveableStateHolder()
     CompositionLocalProvider(LocalLetters provides remember { Letters(assets) }) {
         LaunchedEffect(movie.isOpen) { stage.watch(movie.isOpen) }
-        BackHandler(movie.isOpen || party.room != null) { Movies.leave() }
+        val panels = rememberPanels(party.room)
+        BackHandler(movie.isOpen || party.room != null) { panels.leave() }
         Box(Modifier.fillMaxSize()) {
             // Always there, so mpv keeps its screen from one movie to the next.
             AndroidView(::MovieView, Modifier.fillMaxSize())
             val room = party.room
+            room?.let { panels.Follow(it) }
             when {
-                movie.isOpen -> Player(movie, room, stage)
-                room != null -> WaitingRoom(movie, room, stage)
+                movie.isOpen -> Player(movie, room, panels, stage)
+                room != null -> WaitingRoom(movie, room, panels, stage)
                 else -> places.SaveableStateProvider("browsing") { Browsing(problem, stage) }
             }
+            PartyLayer(party, panels) { stage.pick(Movies::open) }
             val panel by Browse.panel.collectAsState()
             panel?.let { EpisodePanel(it) }
             sources?.let { SourcesOver(it, stage, Addons::open) }
@@ -90,6 +93,7 @@ fun BackRow(stage: Stage, problem: String) {
 @Composable
 private fun Browsing(problem: String, stage: Stage) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    var joining by rememberSaveable { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Kept?>(null) }
     val title by Browse.title.collectAsState()
     val addons by Addons.now.collectAsState()
@@ -113,17 +117,26 @@ private fun Browsing(problem: String, stage: Stage) {
         ) {
             tabs.SaveableStateProvider(tab) {
                 when (tab) {
-                    Tab.Home, Tab.Addons -> HomeScreen(stage, Addons::open)
                     Tab.Search -> SearchScreen()
-                    Tab.Join -> JoinParty { tab = Tab.Home }
                     Tab.Settings -> SettingsScreen { deleting = it }
+                    else -> HomeScreen(stage, Addons::open)
                 }
             }
             title?.let { TitleScreen(it, stage) }
         }
         if (problem.isNotEmpty()) Note("The player couldn't start: $problem")
-        if (hasTabs) Tabs(tab) { if (it == Tab.Addons) Addons.open() else tab = it }
+        if (hasTabs) {
+            Tabs(tab) {
+                when (it) {
+                    // These two come over whatever is there.
+                    Tab.Addons -> Addons.open()
+                    Tab.Join -> joining = true
+                    else -> tab = it
+                }
+            }
+        }
     }
+    if (joining) JoinParty { joining = false }
     addons?.let { AddonsScreen(it) }
     deleting?.let {
         Ask(
@@ -239,13 +252,13 @@ private fun OwnMovie(label: String, stage: Stage) =
     WideButton(label, Paint.Red) { stage.pick(Movies::open) }
 
 @Composable
-private fun WaitingRoom(s: Movie, room: Room, stage: Stage) = Column(
+private fun WaitingRoom(s: Movie, room: Room, panels: Panels, stage: Stage) = Column(
     Modifier
         .fillMaxSize()
         .background(Ink.page)
         .safeDrawingPadding()
         .verticalScroll(rememberScrollState())
-        .padding(Side, 28.dp)
+        .padding(Edge, 28.dp)
         .widthIn(max = 480.dp),
     Arrangement.spacedBy(14.dp),
 ) {
@@ -256,17 +269,10 @@ private fun WaitingRoom(s: Movie, room: Room, stage: Stage) = Column(
     }
     Block {
         Words(if (room.online) "Who's here" else "Connecting…", 15)
-        for (person in room.people) {
-            val about = listOfNotNull(
-                "you".takeIf { person.me },
-                "host".takeIf { person.host },
-                person.trouble,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Words(person.name, 16, Ink.text, 600)
-                Words(about.joinToString(" · "), 16)
-            }
-        }
+        PeopleList(room, panels)
+    }
+    if (room.hasCompany) {
+        Block { ChatPart(panels, Modifier.height(260.dp)) }
     }
     Block {
         if (s.needsFile != null) {
@@ -295,5 +301,5 @@ private fun WaitingRoom(s: Movie, room: Room, stage: Stage) = Column(
             Words("Waiting for the host to pick a movie.", 16)
         }
     }
-    WideButton("Leave", Paint.Dark) { Movies.leave() }
+    WideButton("Leave", Paint.Dark) { panels.leave() }
 }

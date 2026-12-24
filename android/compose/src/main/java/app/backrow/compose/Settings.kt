@@ -102,7 +102,7 @@ fun SettingsScreen(askToDelete: (Kept) -> Unit) = Box(
     Column(
         Modifier
             .verticalScroll(rememberScrollState())
-            .padding(Side, 16.dp)
+            .padding(Edge, 16.dp)
             .widthIn(max = 640.dp)
             .fillMaxWidth(),
         Arrangement.spacedBy(10.dp),

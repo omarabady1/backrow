@@ -47,8 +47,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.backrow.phone.Stage
-import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 
 /** The controls go this long after the last touch, while the movie plays. */
 private const val HIDE_AFTER_MS = 4000L
@@ -59,7 +59,7 @@ private const val CONTROLS_TAKE = 120f
 
 /** What's over the movie. */
 @Composable
-fun Player(s: Movie, room: Room?, stage: Stage) {
+fun Player(s: Movie, room: Room?, panels: Panels, stage: Stage) {
     var controls by remember { mutableStateOf(true) }
     var touches by remember { mutableIntStateOf(0) }
     var tracksOpen by remember { mutableStateOf(false) }
@@ -73,8 +73,8 @@ fun Player(s: Movie, room: Room?, stage: Stage) {
             controls = false
         }
     }
-    // They'd be in the way of seeing how the subtitles look.
-    val showing = controls && !tracksOpen
+    // They'd be in the way of seeing how the subtitles look, and the keyboard leaves no room.
+    val showing = controls && !tracksOpen && !isTyping()
     val height = LocalConfiguration.current.screenHeightDp
     LaunchedEffect(showing, height) {
         Subtitles.lift(if (showing) (CONTROLS_TAKE / height).coerceAtMost(0.3f) else 0f)
@@ -97,16 +97,18 @@ fun Player(s: Movie, room: Room?, stage: Stage) {
                     // Darkens the movie, so that white words are read over anything.
                     .background(Ink.night.copy(alpha = 0.45f))
                     .safeDrawingPadding()
-                    .padding(24.dp, 12.dp),
+                    .padding(24.dp, 12.dp)
+                    .padding(end = panels.sideWidth),
             ) {
-                TopBar(s, room)
-                Middle(s, room, touched)
+                TopBar(s, room, panels)
+                Middle(s, room, panels, touched)
                 BottomBar(scrub, { scrub = it }, touched) { tracksOpen = !tracksOpen }
             }
         }
         if (!showing && s.buffering) {
             Words("Loading…", 17, Ink.text, 500, Modifier.align(Alignment.Center))
         }
+        if (room != null) PartyOver(room, panels, controls = showing)
         if (tracksOpen) {
             SubtitleMenu({ stage.pick(Subtitles::add) }) { tracksOpen = false }
         } else {
@@ -149,7 +151,7 @@ fun RoundButton(
 ) { Drawing(path, drawing, color, filled) }
 
 @Composable
-private fun BoxScope.TopBar(s: Movie, room: Room?) = Column(
+private fun BoxScope.TopBar(s: Movie, room: Room?, panels: Panels) = Column(
     Modifier.align(Alignment.TopCenter),
     Arrangement.spacedBy(8.dp),
 ) {
@@ -159,29 +161,30 @@ private fun BoxScope.TopBar(s: Movie, room: Room?) = Column(
         Alignment.CenterVertically,
     ) {
         RoundButton(Icon.LEFT, "Leave", 48.dp, 24.dp, Color.White.copy(alpha = 0.22f)) {
-            Movies.leave()
+            panels.leave()
         }
         Column(Modifier.weight(1f)) {
             Words(s.title.orEmpty(), 17, Ink.text, 500, oneLine = true)
             Words(s.how, 12, Ink.faint, 500, oneLine = true)
             room?.let { Words(syncLine(s, it), 13, weight = 500) }
         }
-        if (s.hasEpisodes) RoundButton(Icon.EPISODES, "Episodes", 48.dp, 24.dp, press = Movies::episodes)
-        if (s.hasSources) {
-            RoundButton(Icon.SWAP, "Change source", 48.dp, 24.dp, press = Movies::changeSource)
-        }
-        room?.let {
-            Column(horizontalAlignment = Alignment.End) {
-                Words("Code ${it.code ?: "•••• ••••"}", 15, Ink.text, 500)
-                Words("${it.people.size} here", 13, weight = 500)
+        // The panel has the room these take while it's open.
+        if (panels.side == null) {
+            if (s.hasEpisodes) {
+                RoundButton(Icon.EPISODES, "Episodes", 48.dp, 24.dp, press = Movies::episodes)
             }
+            if (s.hasSources) {
+                RoundButton(Icon.SWAP, "Change source", 48.dp, 24.dp, press = Movies::changeSource)
+            }
+            if (room != null) PartyButtons(room, panels)
         }
     }
     NoticeLine(s)
+    if (room != null) News(room, panels)
 }
 
 @Composable
-private fun BoxScope.Middle(s: Movie, room: Room?, touched: () -> Unit) {
+private fun BoxScope.Middle(s: Movie, room: Room?, panels: Panels, touched: () -> Unit) {
     if (!s.loaded) {
         val line = when {
             s.failed -> "This can't be played."
@@ -190,7 +193,7 @@ private fun BoxScope.Middle(s: Movie, room: Room?, touched: () -> Unit) {
         return Words(line, 17, Ink.text, 500, Modifier.align(Alignment.Center))
     }
     val asks = room?.takeIf { it.asksEveryone }
-    val ready = asks?.people?.any { it.me && it.ready } == true
+    val ready = asks?.me?.ready == true
     Column(
         Modifier.align(Alignment.Center),
         Arrangement.spacedBy(14.dp),
@@ -222,7 +225,7 @@ private fun BoxScope.Middle(s: Movie, room: Room?, touched: () -> Unit) {
                 !ready,
             ) {
                 touched()
-                Movies.togglePlay()
+                if (ready) Party.notReady() else Movies.togglePlay()
             }
             RoundButton(Icon.FORWARD, "Forward 10 seconds", 56.dp, 30.dp) {
                 touched()
@@ -233,23 +236,7 @@ private fun BoxScope.Middle(s: Movie, room: Room?, touched: () -> Unit) {
             }
         }
         // The movie goes on once everyone has pressed play: this says who has.
-        if (asks != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (person in asks.people) {
-                    val state = person.trouble ?: if (person.ready) "ready" else "not yet"
-                    Words(
-                        "${person.name}: $state",
-                        14,
-                        if (person.ready) Ink.page else Ink.text,
-                        500,
-                        Modifier
-                            .clip(Corner)
-                            .background(if (person.ready) Ink.pink else Ink.raised)
-                            .padding(12.dp, 6.dp),
-                    )
-                }
-            }
-        }
+        if (asks != null) WhoIsReady(asks, panels)
     }
 }
 
@@ -268,7 +255,8 @@ private fun BoxScope.BottomBar(
 ) = Column(Modifier.align(Alignment.BottomCenter)) {
     val clock by Movies.clock.collectAsState()
     val shown = scrub ?: clock.time
-    SeekBar(shown, clock.duration, setScrub) {
+    val chat by Chat.now.collectAsState()
+    SeekBar(shown, clock.duration, chat, setScrub) {
         touched()
         Movies.seek(it)
     }
@@ -311,6 +299,7 @@ private fun DownloadLine(touched: () -> Unit) {
 private fun SeekBar(
     at: Double,
     length: Double,
+    chat: List<Said>,
     setScrub: (Double?) -> Unit,
     seek: (Double) -> Unit,
 ) {
@@ -361,6 +350,13 @@ private fun SeekBar(
             StrokeCap.Round,
         )
         drawLine(Ink.accent, Offset(from, middle), here, thick, StrokeCap.Round)
+        // A tick for every moment someone wrote about.
+        for (said in chat) {
+            if (length <= 0 || said.at <= 0 || said.at > length) continue
+            val x = from + (said.at / length).toFloat() * (to - from)
+            val top = middle - thick * 1.5f
+            drawLine(Ink.muted, Offset(x, top), Offset(x, top - thick), 2.dp.toPx())
+        }
         drawCircle(Ink.accent, knob / 2, here)
     }
 }
