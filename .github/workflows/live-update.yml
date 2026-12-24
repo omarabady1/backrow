@@ -1,0 +1,71 @@
+# Installs released versions from the public releases and lets each one update itself from there, to
+# see that people with that version get the newest one. Run it after a release, or by hand.
+name: Live update
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [rust-rune-player]
+    paths:
+      - .github/workflows/live-update.yml
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [0.2.0, 0.3.0]
+    steps:
+      - name: Update from ${{ matrix.from }}
+        shell: pwsh
+        env:
+          FROM: ${{ matrix.from }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ProgressPreference = "SilentlyContinue"
+          $releases = "https://github.com/omarabady1/backrow/releases"
+          $about = "$env:TEMP\latest.yml"
+          Invoke-WebRequest "$releases/latest/download/latest.yml" -OutFile $about
+          $newest = (Select-String $about -Pattern '^version: (.+)$').Matches[0].Groups[1].Value
+          Write-Host "The newest is $newest"
+
+          function Entry {
+            Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" |
+              Where-Object { $_.DisplayName -like "BackRow*" }
+          }
+          function Wait-For($what, $seconds, $test) {
+            $until = (Get-Date).AddSeconds($seconds)
+            while (-not (& $test)) {
+              if ((Get-Date) -gt $until) { throw "Waited $seconds seconds for this: $what" }
+              Start-Sleep 1
+            }
+            Write-Host "OK: $what"
+          }
+
+          $setup = "$env:TEMP\BackRow-Setup-$env:FROM.exe"
+          Invoke-WebRequest "$releases/download/v$env:FROM/BackRow-Setup.exe" -OutFile $setup
+          Start-Process $setup -ArgumentList "/S" -Wait
+          Wait-For "BackRow $env:FROM is installed" 60 { (Entry).DisplayVersion -eq $env:FROM }
+
+          $folder = (Get-ItemProperty "HKCU:\Software\*" -ErrorAction SilentlyContinue |
+            Where-Object { $_.InstallLocation -like "*backrow*" }).InstallLocation
+          Start-Process "$folder\BackRow.exe"
+          if ($env:FROM -eq "0.2.0") {
+            $log = "$env:APPDATA\BackRow\backrow.log"
+            Wait-For "it downloaded $newest" 180 { (Test-Path $log) -and (Select-String $log -Pattern "has been downloaded" -Quiet) }
+          } else {
+            $size = [long](Select-String $about -Pattern '^\s+size: (\d+)$').Matches[0].Groups[1].Value
+            Wait-For "it downloaded $newest" 180 {
+              Get-ChildItem "$env:LOCALAPPDATA\BackRow\updates" -Filter *.exe -ErrorAction SilentlyContinue |
+                Where-Object { $_.Length -eq $size }
+            }
+          }
+          # It checks the download before it calls it ready.
+          Start-Sleep 5
+          Get-Process BackRow | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+          Wait-For "closing it installed $newest" 90 { (Entry).DisplayVersion -eq $newest }
