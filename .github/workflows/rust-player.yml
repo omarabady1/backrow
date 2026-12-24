@@ -77,6 +77,11 @@ jobs:
           name: pictures
           path: rust/pictures
 
+      - name: Time subtitles by the speech in the sound
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        shell: powershell
+        run: ./scripts/check-timing.ps1 -Player package/backrow-player.exe
+
       - name: Make the installer
         id: installer
         if: ${{ !cancelled() && steps.package.outcome == 'success' && github.ref_name == 'rust-rune-player' }}
