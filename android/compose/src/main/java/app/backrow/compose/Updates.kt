@@ -13,24 +13,26 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.backrow.phone.Update
 import app.backrow.phone.Updates
 
 private const val CLOSES = "BackRow closes to update. Open it again after a few seconds."
-private const val ASKS = "Android first asks you to allow installs from BackRow."
+private const val ASKS = "Android first asks you to allow installs from BackRow. Turn that on and come back."
 
 private fun megabytes(size: Long) = "${(size + 999_999) / 1_000_000} MB"
 
 private fun aboutReady(now: Update.Ready) = when {
     now.problem != null -> "It wasn't installed. ${now.problem}"
-    Updates.allowed -> CLOSES
-    else -> "$CLOSES $ASKS"
+    now.asks -> "$ASKS $CLOSES"
+    else -> CLOSES
 }
 
 /** On Home, when there's a newer version to install, or to download on mobile data. */
 @Composable
 fun UpdateLine(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     val update by Updates.update.collectAsState()
     // What was asked for here is followed here.
     var asked by rememberSaveable { mutableStateOf(false) }
@@ -51,7 +53,7 @@ fun UpdateLine(modifier: Modifier = Modifier) {
             Line(modifier, "The update didn't download", now.why, "Try again") { Updates.checkNow() }
         }
         is Update.Ready -> Line(modifier, "BackRow ${now.version} is ready", aboutReady(now), "Update now") {
-            Updates.install()
+            Updates.install(context)
         }
         is Update.Installing -> Line(modifier, "Installing BackRow ${now.version}", CLOSES)
         else -> {}
@@ -83,6 +85,7 @@ private fun Line(
 /** In settings: which version this is, whether there's a newer one, and looking for it now. */
 @Composable
 fun UpdateSetting() {
+    val context = LocalContext.current
     val update by Updates.update.collectAsState()
     var asked by rememberSaveable { mutableStateOf(false) }
     val now = update
@@ -105,7 +108,7 @@ fun UpdateSetting() {
                 Updates.checkNow()
             }
             is Update.Found -> Pill("Download", Paint.Pink) { Updates.downloadNow() }
-            is Update.Ready -> Pill("Update now", Paint.Pink) { Updates.install() }
+            is Update.Ready -> Pill("Update now", Paint.Pink) { Updates.install(context) }
             else -> {}
         }
     }
