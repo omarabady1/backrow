@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -101,9 +102,11 @@ val FromTheSide = slideInHorizontally(moves(GENTLY)) { it }
 val ToTheSide = slideOutHorizontally(moves(GOES_GENTLY)) { it }
 
 /** Makes room for itself as it fades in, and gives it back. */
-fun opens(): EnterTransition = expandVertically(settles(TRAVELS, IntSize.VisibilityThreshold)) + appears()
+fun opens(): EnterTransition =
+    expandVertically(settles(TRAVELS, IntSize.VisibilityThreshold), Alignment.Top) + appears()
 
-fun closes(): ExitTransition = shrinkVertically(settles(GOES, IntSize.VisibilityThreshold)) + fadesAway()
+fun closes(): ExitTransition =
+    shrinkVertically(settles(GOES, IntSize.VisibilityThreshold), Alignment.Top) + fadesAway()
 
 /** What's coming or going around here, so that its parts can each do that their own way. */
 private val LocalComing = compositionLocalOf<AnimatedVisibilityScope?> { null }

@@ -47,6 +47,9 @@ import androidx.compose.ui.unit.dp
 /** The space beside everything on a page. */
 val Edge = 20.dp
 
+/** Lower than this, the screen is a phone's on its side. */
+val SHORT = 480.dp
+
 /** A small button as wide as its words. */
 @Composable
 fun Pill(
@@ -203,11 +206,14 @@ fun Ask(
     yes: String,
     no: String,
     cancel: () -> Unit,
+    /** Another answer, between the two. */
+    other: Pair<String, () -> Unit>? = null,
     accept: () -> Unit,
 ) = Over(cancel) {
     Loud(title, 28)
     Words(what, 16)
     WideButton(yes, Paint.Red, press = accept)
+    other?.let { (words, press) -> WideButton(words, Paint.Dark, press = press) }
     WideButton(no, Paint.Dark, press = cancel)
 }
 

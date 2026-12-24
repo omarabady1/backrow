@@ -114,6 +114,9 @@ fun SearchScreen(stage: Stage) {
 private fun OwnMovie(stage: Stage) {
     val movie by Movies.now.collectAsState()
     var pasting by rememberSaveable { mutableStateOf(false) }
+    // Just now: coming back to the page doesn't bring the keyboard.
+    var pressed by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
     Column(
         Modifier
             .verticalScroll(rememberScrollState())
@@ -123,11 +126,17 @@ private fun OwnMovie(stage: Stage) {
         Words("Or play a movie of your own", 15, Ink.text, 600)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Open a file") { stage.pick(Movies::open) }
-            Pill("Paste a link", if (pasting) Paint.Pink else Paint.Dark) { pasting = !pasting }
+            Pill("Paste a link", if (pasting) Paint.Pink else Paint.Dark) {
+                pasting = !pasting
+                pressed = pasting
+                if (!pasting) focus.clearFocus()
+            }
         }
         AnimatedVisibility(pasting, enter = opens(), exit = closes()) {
             var link by rememberSaveable { mutableStateOf("") }
             val open = { Movies.find(link) }
+            val field = remember { FocusRequester() }
+            LaunchedEffect(Unit) { if (pressed) field.requestFocus() }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Field(
                     "A magnet link, or an https:// link to a video",
@@ -138,6 +147,7 @@ private fun OwnMovie(stage: Stage) {
                     button = {
                         Pill(if (movie.tryingLink) "Trying…" else "Open", Paint.Pink, press = open)
                     },
+                    modifier = Modifier.focusRequester(field),
                 ) { link = it }
                 Words("Only watch what you have the rights to.", 13, Ink.faint)
             }

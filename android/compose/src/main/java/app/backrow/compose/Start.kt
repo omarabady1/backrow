@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -58,6 +59,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import app.backrow.phone.MovieView
 import app.backrow.phone.Stage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 
 private enum class Tab(val label: String, val icon: String) {
     Home("Home", Icon.HOME),
@@ -171,6 +173,7 @@ private fun Pages(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Unit) 
     var deleting by remember { mutableStateOf<Kept?>(null) }
     val title by Browse.title.collectAsState()
     val tabs = rememberSaveableStateHolder()
+    val toTop = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
     BackHandler(tab != Tab.Home) { show(Tab.Home) }
     val focus = LocalFocusManager.current
     // The search's keyboard doesn't stay over what was found.
@@ -194,7 +197,7 @@ private fun Pages(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Unit) 
                     when (it) {
                         Tab.Search -> SearchScreen(stage)
                         Tab.Settings -> SettingsScreen(stage.folder) { deleting = it }
-                        else -> HomeScreen(Addons::open)
+                        else -> HomeScreen(toTop, Addons::open)
                     }
                 }
             }
@@ -205,8 +208,13 @@ private fun Pages(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Unit) 
                 when (it) {
                     // These come over whatever is there.
                     Tab.Addons -> Addons.open()
-                    // Pressed again, it goes back to the first list.
-                    Tab.Home -> if (tab == it) Browse.show("Home") else show(it)
+                    // Pressed again, it goes back to the first list, and up to where that begins.
+                    Tab.Home -> if (tab == it) {
+                        Browse.show("Home")
+                        toTop.tryEmit(Unit)
+                    } else {
+                        show(it)
+                    }
                     else -> show(it)
                 }
             }
@@ -221,7 +229,7 @@ private fun Pages(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Unit) 
             "Open the phone's settings",
             "Not now",
             stage.folder::forget,
-            stage.folder::allow,
+            accept = stage.folder::allow,
         )
     }
     Comes(deleting) {
@@ -239,28 +247,34 @@ private fun Pages(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Unit) 
 }
 
 @Composable
-private fun Tabs(now: Tab, pick: (Tab) -> Unit) = Row(
+private fun Tabs(now: Tab, pick: (Tab) -> Unit) = BoxWithConstraints(
     Modifier
         .fillMaxWidth()
         .background(Ink.waiting)
         .navigationBarsPadding()
         .height(62.dp),
 ) {
-    for (tab in Tab.entries) {
-        val color = changing(if (tab == now) Ink.text else Ink.faint)
-        Column(
-            Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .selectable(tab == now, role = Role.Tab) { pick(tab) },
-            Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
-            Alignment.CenterHorizontally,
-        ) {
-            Drawing(tab.icon, 24.dp, color)
-            Words(tab.label, 11, color, 600, oneLine = true)
+    val room = maxWidth / Tab.entries.size - 4.dp
+    val size = fitting(TabLabels, 11, room, LocalLetters.current.plain, 600)
+    Row {
+        for (tab in Tab.entries) {
+            val color = changing(if (tab == now) Ink.text else Ink.faint)
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .selectable(tab == now, role = Role.Tab) { pick(tab) },
+                Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                Alignment.CenterHorizontally,
+            ) {
+                Drawing(tab.icon, 24.dp, color)
+                Words(tab.label, size, color, 600, oneLine = true)
+            }
         }
     }
 }
+
+private val TabLabels = Tab.entries.map { it.label }
 
 /** What the app has to know before it goes on, over whatever is open. */
 @Composable
@@ -280,7 +294,7 @@ private fun Questions(movie: Movie) {
                 "Download it now",
                 "Wait for Wi-Fi",
                 { waits = true },
-                Movies::allowDownload,
+                accept = Movies::allowDownload,
             )
         }
         torrent != null -> asking { TorrentCard(torrent) }
@@ -301,6 +315,10 @@ private fun Questions(movie: Movie) {
                 "Keep it",
                 "Decide later",
                 Settings::forgetEnded,
+                "Delete it now" to {
+                    Settings.delete(ended.id)
+                    Settings.forgetEnded()
+                },
             ) { Settings.keep(ended.id) }
         }
         else -> null
@@ -313,7 +331,7 @@ private fun asking(card: @Composable () -> Unit) = card
 /** A torrent that's being opened: finding people who have it, and then which video of it to play. */
 @Composable
 private fun TorrentCard(torrent: PastedTorrent) = Over(Movies::forgetTorrent) {
-    Loud(torrent.name, 24, most = 3)
+    Named(torrent.name, 24, most = 3)
     val videos = torrent.videos
     when {
         videos == null -> Words("Finding people sharing it…", 16)
