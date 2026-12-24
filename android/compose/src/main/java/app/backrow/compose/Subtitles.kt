@@ -173,7 +173,7 @@ fun BoxScope.SubtitleMenu(addFile: () -> Unit, close: () -> Unit) {
         Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Loud(if (settings) "Timing and look" else "Subtitles", 22, Modifier.weight(1f))
+            Named(if (settings) "Timing and look" else "Subtitles", 22, Modifier.weight(1f))
             if (menu.on && !settings) QuietButton("Turn off", Subtitles::turnOff)
             QuietButton(if (settings) "Back to the list" else "Timing and look") {
                 settings = !settings

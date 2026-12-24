@@ -254,7 +254,7 @@ fun Head(title: String, label: String, close: () -> Unit) = Row(
     Arrangement.spacedBy(12.dp),
     Alignment.CenterVertically,
 ) {
-    Loud(title, if (title.length > 24) 24 else 30, Modifier.weight(1f), most = 2)
+    Named(title, if (title.length > 24) 24 else 30, Modifier.weight(1f), most = 2)
     RoundButton(Icon.CLOSE, label, 48.dp, 22.dp, Ink.raised, press = close)
 }
 
