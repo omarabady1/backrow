@@ -18,6 +18,10 @@ on:
       notes:
         description: What's new
         required: true
+      publish:
+        description: Publish it, and not only try signing it
+        type: boolean
+        default: true
 
 permissions:
   actions: read
@@ -57,6 +61,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: android/scripts/sign.sh unsigned/*.apk out "$VERSION"
       - name: Publish it
+        if: inputs.publish
         run: |
           set -euo pipefail
           latest() { gh api "repos/$GH_REPO/releases/latest" --jq .tag_name; }
