@@ -216,4 +216,69 @@ print("FRIEND\n" + said)
 for wanted in ['"Omar" at', "hello there", 'closed="kicked"']:
     if wanted not in said:
         problems.append(f"the friend never had {wanted}")
+
+# The other way round: a friend's party, joined from the phone with their code. The friend starts
+# last, since the sample is a minute long.
+if tap("Join a party"):
+    tap("Your friend's 8-digit code")
+theirs = pictures / "host.txt"
+with open(theirs, "w") as said:
+    host = subprocess.Popen(
+        [f"{tools}/friend", server, "start", sample, "240"], stdout=said, stderr=subprocess.STDOUT
+    )
+
+
+def host_says(pattern, seconds, after=0, needed=True):
+    """Waits for it in what the friend said after that many letters."""
+    end = time.time() + seconds
+    while time.time() < end:
+        if found := re.search(pattern, theirs.read_text()[after:]):
+            return found.group(1)
+        time.sleep(0.5)
+    if needed:
+        problems.append(f"the friend who hosts never said {pattern}")
+
+
+code = host_says(r"code=(\d{8})", 30)
+if code:
+    shell(f"input text {code}")
+    time.sleep(1)
+    picture("14-code")
+    shell("input keyevent ENTER")
+    time.sleep(3)
+    picture("15-waiting-room")
+    shows("Friend", "Open your copy")
+    if tap("Choose it on this phone"):
+        time.sleep(3)
+        chosen = len(theirs.read_text())
+        tap("sample.mkv")
+        both = r"here=2 playing=(true)"
+        if not host_says(both, 15, chosen, needed=False):
+            # The room may have stopped for this phone, and then everyone presses play.
+            picture("16-asked")
+            tap("Play")
+            host_says(both, 15, chosen)
+        time.sleep(4)
+        picture("16-watching")
+        # Not the host here, so this phone gets no host's tools, and can't remove anyone.
+        watching = len(theirs.read_text())
+        tap_middle(2)
+        host_says(r"here=2 playing=(false)", 10, watching)
+        time.sleep(5)
+        picture("17-paused")
+        found = [words for words, _ in nodes()]
+        if "Host tools" in found:
+            problems.append("a guest has the host's tools")
+        if tap("2 here"):
+            picture("18-people")
+            shows("Friend", "Host")
+            if any(words.startswith("Remove") for words, _ in nodes()):
+                problems.append("a guest can remove people")
+            tap("Close")
+        leaving = len(theirs.read_text())
+        tap("Leave")
+        host_says(r"here=(1)", 10, leaving)
+        picture("19-left")
+host.kill()
+print("HOST\n" + theirs.read_text())
 finish()
