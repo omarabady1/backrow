@@ -12,6 +12,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// What Kotlin gave before anything else.
@@ -35,6 +36,7 @@ struct Screen {
 static PHONE: OnceLock<Phone> = OnceLock::new();
 static APP: OnceLock<Result<App, String>> = OnceLock::new();
 static SCREEN: Mutex<Option<Screen>> = Mutex::new(None);
+static NUDGED: AtomicBool = AtomicBool::new(false);
 
 /// Android's side of the files a person picks.
 struct Files;
@@ -359,8 +361,16 @@ pub extern "system" fn Java_app_backrow_phone_Native_surfaceSize(
     let Some(screen) = screen.as_mut() else {
         return;
     };
+    let again = screen.size == Some((width, height));
     screen.size = Some((width, height));
-    if let Some(app) = app() {
+    let Some(app) = app() else {
+        return;
+    };
+    if !again {
         app.set("android-surface-size", &format!("{width}x{height}"));
+    } else {
+        // Moving the picture by less than a pixel is how mpv is made to draw it again.
+        let nudged = NUDGED.fetch_xor(true, Ordering::Relaxed);
+        app.set("video-pan-y", if nudged { "0" } else { "0.00001" });
     }
 }

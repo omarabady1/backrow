@@ -307,7 +307,12 @@ if code:
             print(shell(f"am start -W {view} -d 'backrow://r/{link}' --es server {server}"))
             host_says(r"here=(2)", 30, linked)
             time.sleep(4)
-            picture("20-by-link")
+            linked = picture("20-by-link")
+            # The movie turned the phone, and may not move for a while: all of it is there anyway.
+            width, height = linked.size
+            for x, y in [(0.3, 0.2), (0.6, 0.26), (0.3, 0.7), (0.6, 0.7)]:
+                if linked.getpixel((int(width * x), int(height * y)))[0] < 22:
+                    problems.append(f"the movie isn't drawn whole at {x}, {y} after the link")
 host.kill()
 print("HOST\n" + theirs.read_text())
 finish()

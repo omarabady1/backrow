@@ -287,8 +287,19 @@ fn waits(room: &RoomView) -> Option<Waits> {
         let why = "The movie doesn't play there yet. It goes on for everyone once it does.";
         (broken, why)
     } else {
-        let why = "The movie goes on by itself once everyone is ready.";
-        (names(|m| m.buffering), why)
+        let slow = names(|m| m.buffering);
+        // "Waiting for you" would sound as if there's something to do.
+        if slow == ["you"] {
+            return Some(Waits {
+                title: "Getting the movie ready".into(),
+                why: match room.members.len() {
+                    1 => "It goes on by itself.",
+                    _ => "Everyone waits for this phone. The movie goes on by itself.",
+                },
+                remove: None,
+            });
+        }
+        (slow, "The movie goes on by itself once everyone is ready.")
     };
     let stuck = (room.members.iter())
         .find(|m| (!m.connected || m.failed) && m.id != room.member_id)
@@ -491,6 +502,8 @@ mod tests {
         let all = waits(&room).unwrap();
         assert_eq!(all.title, "Waiting for you, \u{2068}Sam\u{2069}");
         assert_eq!(all.remove, None);
+        room.members[1].buffering = false;
+        assert_eq!(waits(&room).unwrap().title, "Getting the movie ready");
         let mut room = party(
             "waiting",
             "wait",
