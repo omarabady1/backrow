@@ -38,6 +38,9 @@ pub fn ago(at_ms: f64) -> String {
     format!("{n} {what}{} ago", if n == 1 { "" } else { "s" })
 }
 
+/// How long the room gets to answer.
+const PATIENCE: Duration = Duration::from_secs(3);
+
 /// Where someone asked the room to go. The playhead stays there until the room answers, and a place
 /// picked in the meantime is asked for after that.
 pub struct Aim {
@@ -47,9 +50,6 @@ pub struct Aim {
 }
 
 impl Aim {
-    /// How long the room gets to answer.
-    const PATIENCE: Duration = Duration::from_secs(3);
-
     pub fn new(to: f64) -> Self {
         Self {
             to,
@@ -59,7 +59,7 @@ impl Aim {
     }
 
     pub fn is_lost(&self) -> bool {
-        self.since.elapsed() > Self::PATIENCE
+        self.since.elapsed() > PATIENCE
     }
 
     /// What's still to be asked for, once the room did `action`.
@@ -70,6 +70,37 @@ impl Aim {
             && action.is_some_and(|action| (action.position_sec - self.asked).abs() < 0.01);
         // Another movie has other places.
         (!is_there && kind != "source").then_some(self.to)
+    }
+}
+
+/// What someone asked the room for with the play button. This PC does it at once, and keeps to it
+/// until the room answers.
+pub struct Wish {
+    pub play: bool,
+    since: Instant,
+}
+
+impl Wish {
+    pub fn new(play: bool) -> Self {
+        Self {
+            play,
+            since: Instant::now(),
+        }
+    }
+
+    pub fn is_lost(&self) -> bool {
+        self.since.elapsed() > PATIENCE
+    }
+
+    /// Whether it's still to be asked for, now that an action of this kind left the room at
+    /// `status`.
+    pub fn is_left(&self, status: Status, kind: &str) -> bool {
+        // The movie it was about is over.
+        if matches!(kind, "source" | "stop") {
+            return false;
+        }
+        let is_on = matches!(status, Status::Playing | Status::Waiting);
+        self.play != is_on
     }
 }
 
@@ -225,5 +256,21 @@ mod tests {
         assert_eq!(aim.left_over(Some(&did("seek", 60.0))), Some(90.0));
         // Another movie began.
         assert_eq!(Aim::new(60.0).left_over(Some(&did("source", 0.0))), None);
+    }
+
+    #[test]
+    fn asks_again_to_play_or_pause_until_the_room_does() {
+        let (play, pause) = (Wish::new(true), Wish::new(false));
+        assert!(!play.is_left(Status::Playing, "play"));
+        assert!(!pause.is_left(Status::Paused, "pause"));
+        // The answer to a seek just before it.
+        assert!(pause.is_left(Status::Playing, "seek"));
+        assert!(play.is_left(Status::Paused, "pause"));
+        // It plays once everyone has the movie.
+        assert!(!play.is_left(Status::Waiting, "play"));
+        assert!(pause.is_left(Status::Waiting, "wait"));
+        // Another movie began, or this one was stopped.
+        assert!(!pause.is_left(Status::Idle, "source"));
+        assert!(!play.is_left(Status::Idle, "stop"));
     }
 }

@@ -25,7 +25,7 @@ use crate::sound::Sound;
 use crate::subtitle_search::{self, SubtitleSearch};
 use crate::subtitles::{self, Choice, Look};
 use crate::sync::{
-    Aim, ClockSync, Correction, DRIFT_IGNORE_SEC, DRIFT_SEEK_SEC, drift_correction,
+    Aim, ClockSync, Correction, DRIFT_IGNORE_SEC, DRIFT_SEEK_SEC, Wish, drift_correction,
     expected_position, now_ms,
 };
 use crate::timekeeper::Outcome;
@@ -527,6 +527,8 @@ struct Follow {
     copy_sent: bool,
     /// Where this person asked the room to go, until it's there.
     aim: Option<Aim>,
+    /// What this person asked for with the play button, until the room does it.
+    wish: Option<Wish>,
 }
 
 struct Worker {
@@ -697,7 +699,10 @@ impl Worker {
         self.view.loading = media.source.is_some() && !media.loaded && !media.failed;
         self.view.buffering = media.loaded && (media.starved || media.seeking);
         self.view.playing = match self.playback() {
-            Some(playback) if self.follows_room() => playback.status == Status::Playing,
+            Some(playback) if self.follows_room() => match &self.sync.wish {
+                Some(wish) => wish.play,
+                None => playback.status == Status::Playing,
+            },
             _ => media.loaded && !media.paused,
         };
         self.view.download = self.torrents.as_ref().and_then(Torrents::progress);
@@ -836,26 +841,8 @@ impl Worker {
             }
             Command::TogglePlay => {
                 let play = !self.view.playing;
-                let at = self.time();
                 if self.follows_room() {
-                    let playback = self.playback().expect("following it");
-                    let base_version = playback.version;
-                    let position_sec = if play {
-                        playback.position_sec
-                    } else {
-                        at.max(0.0)
-                    };
-                    self.send(if play {
-                        ClientMessage::Play {
-                            position_sec,
-                            base_version,
-                        }
-                    } else {
-                        ClientMessage::Pause {
-                            position_sec,
-                            base_version,
-                        }
-                    });
+                    self.play_for_everyone(play);
                 } else if self.media.loaded {
                     if play && self.media.ended {
                         self.seek(0.0);
@@ -871,8 +858,7 @@ impl Worker {
                     (None, Some(playback)) if self.follows_room() => {
                         expected_position(playback, self.room_now())
                     }
-                    _ if self.is_leaving() => self.view.time,
-                    _ => self.time(),
+                    _ => self.place(),
                 };
                 self.seek_everyone(from + by);
             }
@@ -913,6 +899,7 @@ impl Worker {
                         position_sec,
                         base_version,
                     });
+                    self.show_ready(false);
                 }
             }
             Command::PauseDownload(paused) => {
@@ -926,6 +913,66 @@ impl Worker {
                 }
             }
             Command::Quit => {}
+        }
+    }
+
+    /// Plays or pauses the room's movie. Like a seek, it happens here at once where it can, and the
+    /// room follows.
+    fn play_for_everyone(&mut self, play: bool) {
+        let is_online = self.view.room.as_ref().is_some_and(|room| room.online);
+        if is_online && self.media.loaded && (!play || self.can_start()) {
+            self.pause(!play);
+            if let Some(wish) = &mut self.sync.wish {
+                // Pressed again before the room's answer to the first, which decides what's asked.
+                wish.play = play;
+                return;
+            }
+            self.sync.wish = Some(Wish::new(play));
+        }
+        self.ask_to_play(play);
+        if is_online && play {
+            self.show_ready(true);
+        }
+    }
+
+    fn ask_to_play(&self, play: bool) {
+        let Some(playback) = self.playback() else {
+            return;
+        };
+        let base_version = playback.version;
+        self.send(if play {
+            ClientMessage::Play {
+                position_sec: playback.position_sec,
+                base_version,
+            }
+        } else {
+            ClientMessage::Pause {
+                position_sec: self.place().max(0.0),
+                base_version,
+            }
+        });
+    }
+
+    /// Whether the room will play as soon as this person asks: nobody else has to say so first.
+    fn can_start(&self) -> bool {
+        let Some(room) = &self.view.room else {
+            return false;
+        };
+        let status = room.playback.as_ref().map(|playback| playback.status);
+        let is_stopped = matches!(status, Some(Status::Paused | Status::Idle));
+        let mut others = room.members.iter().filter(|m| m.id != room.member_id);
+        others.all(|m| {
+            is_stopped && m.connected && !m.buffering && !m.failed && m.ready != Some(false)
+        })
+    }
+
+    /// Shows this person as ready, or not, before the room says so too.
+    fn show_ready(&mut self, ready: bool) {
+        if let Some(room) = self.view.room.as_mut()
+            && let Some(me) = room.members.iter_mut().find(|m| m.id == room.member_id)
+            && me.ready.is_some()
+        {
+            me.ready = Some(ready);
         }
     }
 
@@ -962,6 +1009,15 @@ impl Worker {
             position_sec: to,
             base_version,
         });
+    }
+
+    /// Where the movie is, or where it's on its way to.
+    fn place(&self) -> f64 {
+        if self.sync.aim.is_some() || self.is_leaving() {
+            self.view.time
+        } else {
+            self.time()
+        }
     }
 
     /// Whether the last seek has only begun, so that mpv may not have left yet.
@@ -1812,7 +1868,15 @@ impl Worker {
                     self.host_shifted(subtitle_shift);
                 }
                 ServerMessage::State { playback } => self.new_playback(playback),
-                ServerMessage::Members { members } => room.members = members,
+                ServerMessage::Members { members } => {
+                    room.members = members;
+                    let is_starting = self.sync.wish.as_ref().is_some_and(|wish| wish.play);
+                    if is_starting && !self.can_start() {
+                        // Someone came, or isn't ready after all.
+                        self.sync.wish = None;
+                        self.apply(false);
+                    }
+                }
                 ServerMessage::Chat { message } => room.chat.push(message),
                 ServerMessage::Pong {
                     client_time,
@@ -1838,7 +1902,7 @@ impl Worker {
         };
         let action = playback.last_action.clone();
         room.playback = Some(playback);
-        let aim = self.sync.aim.take();
+        let (aim, wish) = (self.sync.aim.take(), self.sync.wish.take());
         let Some(source) = source else { return };
         self.view.entering = false;
         if !self.follows_room() {
@@ -1857,14 +1921,30 @@ impl Worker {
                 self.open_movie(source);
             }
         }
-        let is_answer = aim.is_some() && action.as_ref().is_some_and(|did| did.kind == "seek");
+        let kind = action.as_ref().map_or("", |did| did.kind.as_str());
+        let went_there = aim.is_some() && kind == "seek";
         if self.follows_room()
             && let Some(to) = aim.and_then(|aim| aim.left_over(action.as_ref()))
         {
             self.ask_to_seek(to);
             self.view.time = to;
         }
-        self.apply(is_answer);
+        let status = self.playback().map(|playback| playback.status);
+        let is_wished = wish.is_some();
+        self.sync.wish = wish.filter(|wish| {
+            self.follows_room()
+                && status.is_some_and(|status| wish.is_left(status, kind))
+                && (!wish.play || self.can_start())
+        });
+        let Some(play) = self.sync.wish.as_ref().map(|wish| wish.play) else {
+            return self.apply(went_there || is_wished);
+        };
+        // The room did something else first, or this person changed their mind since.
+        if kind == "seek" && !went_there {
+            self.apply(false);
+        }
+        self.sync.wish = Some(Wish::new(play));
+        self.ask_to_play(play);
     }
 
     /// Opens this PC's copy of a movie: the person's own file, or what the link or torrent gives.
@@ -1962,7 +2042,8 @@ impl Worker {
             self.seek(target);
         }
         self.set_rate(1.0);
-        self.pause(!playing || self.is_held_back(target));
+        let plays = self.sync.wish.as_ref().map_or(playing, |wish| wish.play);
+        self.pause(!plays || self.is_held_back(target));
     }
 
     /// An own copy that's shown later hasn't begun yet at this moment of the room's.
@@ -1976,6 +2057,10 @@ impl Worker {
         if self.sync.aim.as_ref().is_some_and(Aim::is_lost) {
             self.sync.aim = None;
             // The room never went there.
+            self.apply(false);
+        }
+        if self.sync.wish.as_ref().is_some_and(Wish::is_lost) {
+            self.sync.wish = None;
             self.apply(false);
         }
         if self.media.loaded && self.sync.aim.is_none() && !self.is_leaving() {
@@ -2070,7 +2155,8 @@ impl Worker {
             });
         }
 
-        if stalled || playback.status != Status::Playing || self.media.ended {
+        let is_asked = self.sync.wish.is_some();
+        if stalled || is_asked || playback.status != Status::Playing || self.media.ended {
             return;
         }
         let expected = expected_position(&playback, self.room_now());
