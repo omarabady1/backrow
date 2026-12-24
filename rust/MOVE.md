@@ -17,6 +17,7 @@ the old one did, kept so nothing gets lost: `[x]` is here, `[ ]` isn't.
       question about rights
 - [x] Answers and pictures kept on disk (60 MB and 300 MB), and used when an addon is down
 - [x] Playing a file from this PC from a title's page
+- [x] New here: Home starts with what was begun and not finished, and the next episodes of shows
 - [x] Leaving the movie comes back to the same spot
 - [x] The mouse's back button, Alt+Left and Escape step back
 

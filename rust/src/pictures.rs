@@ -25,6 +25,8 @@ pub enum Size {
     Poster,
     Backdrop,
     Thumbnail,
+    /// What Home offers to carry on with.
+    Still,
     AddonLogo,
 }
 
@@ -34,13 +36,14 @@ impl Size {
             Size::Poster => [180.0, 270.0],
             Size::Backdrop => [1280.0, 720.0],
             Size::Thumbnail => [180.0, 102.0],
+            Size::Still => [272.0, 153.0],
             Size::AddonLogo => [40.0, 40.0],
         }
     }
 
     pub fn fit(self) -> SurfaceFit {
         match self {
-            Size::Poster | Size::Backdrop | Size::Thumbnail => SurfaceFit::Fill,
+            Size::Poster | Size::Backdrop | Size::Thumbnail | Size::Still => SurfaceFit::Fill,
             Size::AddonLogo => SurfaceFit::Fit,
         }
     }

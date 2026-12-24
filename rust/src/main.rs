@@ -47,6 +47,7 @@ mod torrents;
 mod ui;
 mod updates;
 mod video;
+mod watching;
 mod web;
 mod widgets;
 

@@ -55,6 +55,10 @@ pub fn middle(ui: &Ui) -> Option<El> {
             )),
         ));
     }
+    // The room's own line at the top says when it's connecting.
+    if s.title.is_none() && s.entering {
+        return None;
+    }
     if s.title.is_none() {
         let host = s.room.as_ref().is_some_and(|r| r.is_host);
         return Some(if host {
@@ -83,10 +87,6 @@ pub fn middle(ui: &Ui) -> Option<El> {
                 ),
             )
         } else {
-            // The room's own line at the top says it's connecting.
-            if !s.room.as_ref().is_some_and(|room| room.online) {
-                return None;
-            }
             notice(
                 "Waiting for the host",
                 "The host hasn't picked a movie yet.",

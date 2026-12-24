@@ -8,6 +8,7 @@ use crate::catalog::{Category, category_rows, episode_after, episode_to_play, se
 use crate::pictures::Pictures;
 use crate::playing::{PickedFrom, PlayingTitle, Show, Titles, Watch, info_hash, similar};
 use crate::protocol::Source;
+use crate::watching::{Offer, Watched, Watching};
 use rune::{TextEdit, Waker};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -55,6 +56,10 @@ pub struct Browse {
     pub up_next: Option<UpNext>,
     pub managing: Option<Managing>,
     pub remembered: Remembered,
+    /// What was started and not finished, for the top of Home.
+    pub watching: Watching,
+    /// The one of them that was pressed last.
+    pub carrying_on: Option<String>,
 }
 
 /// The titles of a row, as far as they've been asked for.
@@ -237,6 +242,8 @@ pub fn row_key(row: &Row) -> String {
 impl Browse {
     pub fn new() -> Browse {
         let folder = crate::folders::data();
+        let remembered = Remembered::open_in(&folder);
+        let watching = Watching::open_in(&folder, &remembered.titles, crate::parties::all);
         Browse {
             addons: Arc::new(Addons::open(&folder, crate::web::fetcher())),
             updates: channel(),
@@ -258,7 +265,9 @@ impl Browse {
             panel: None,
             up_next: None,
             managing: None,
-            remembered: Remembered::open_in(&folder),
+            remembered,
+            watching,
+            carrying_on: None,
         }
     }
 
@@ -283,6 +292,7 @@ impl Browse {
         let addons = self.addons.clone();
         std::thread::spawn(move || addons.tidy());
         self.load_lists();
+        self.learn_watching();
     }
 
     /// Does something slow with the addons on another thread, then takes in what came of it.
@@ -491,16 +501,16 @@ impl Browse {
         self.ask(
             move |addons| addons.details(&asked.0, &asked.1),
             move |browse, details| {
-                let last = browse.remembered.episodes.get(&id).cloned();
+                let season = details.as_ref().ok().and_then(|details| {
+                    let next = browse.episode_for(&id, &details.episodes);
+                    let first = seasons(&details.episodes).first().copied();
+                    next.map(|e| e.season).or(first)
+                });
                 let Some(open) = &mut browse.open else { return };
                 if open.card.id != id || open.card.kind != kind {
                     return;
                 }
-                if let Ok(details) = &details {
-                    let next = episode_to_play(&details.episodes, last.as_deref(), Day::today());
-                    let first = seasons(&details.episodes).first().copied();
-                    open.season = next.map(|e| e.season).or(first).unwrap_or(1);
-                }
+                open.season = season.unwrap_or(1);
                 open.details = Some(details);
             },
         );
@@ -510,8 +520,16 @@ impl Browse {
     pub fn next_episode(&self) -> Option<&Episode> {
         let open = self.open.as_ref()?;
         let details = open.details.as_ref()?.as_ref().ok()?;
-        let last = self.remembered.episodes.get(&open.card.id);
-        episode_to_play(&details.episodes, last.map(String::as_str), Day::today())
+        self.episode_for(&open.card.id, &details.episodes)
+    }
+
+    /// The episode played last, or the one after it once that was watched to its end.
+    fn episode_for<'a>(&self, show: &str, episodes: &'a [Episode]) -> Option<&'a Episode> {
+        let last = self.remembered.episodes.get(show).map(String::as_str);
+        let today = Day::today();
+        last.filter(|last| self.watching.has_finished(last))
+            .and_then(|last| episode_after(episodes, last, today))
+            .or_else(|| episode_to_play(episodes, last, today))
     }
 
     /// The open title, or an episode of it, as something to watch.
@@ -749,6 +767,53 @@ impl Browse {
         self.remembered.save_in(&crate::folders::data());
     }
 
+    // ---- carrying on ----
+
+    /// How far the movie that's open got.
+    pub fn note_watching(&mut self, watched: Watched) {
+        if self.watching.note(watched) {
+            self.watching.save_in(&crate::folders::data());
+        }
+    }
+
+    /// Asks the addons about what was started: its picture, and the episode after it.
+    pub fn learn_watching(&mut self) {
+        for watched in self.watching.all() {
+            let Some((kind, id)) = watched.whole() else {
+                continue;
+            };
+            let key = watched.key();
+            self.ask(
+                move |addons| addons.details(&kind, &id),
+                move |browse, details| {
+                    // What was known before stays when the addons can't be reached.
+                    if let Ok(details) = details
+                        && browse.watching.learn(&key, &details, Day::today())
+                    {
+                        browse.watching.save_in(&crate::folders::data());
+                    }
+                },
+            );
+        }
+    }
+
+    pub fn forget_watching(&mut self, key: &str) {
+        self.watching.remove(key);
+        self.watching.save_in(&crate::folders::data());
+    }
+
+    /// Looks for sources of the next episode, one like the last chosen to begin with.
+    pub fn watch_next(&mut self, key: &str) {
+        let Some(watched) = self.watching.get(key) else {
+            return;
+        };
+        let like = watched.title.as_ref().and_then(|title| title.from.clone());
+        if let Some(Offer::Next(next)) = watched.offer() {
+            let watch = next.watch.clone();
+            self.find_sources(watch, like, None);
+        }
+    }
+
     // ---- managing addons ----
 
     pub fn manage(&mut self) {
@@ -827,6 +892,8 @@ impl Browse {
 /// The names of the scrolling pages that aren't a category's.
 pub const SEARCH: &str = "Search";
 pub const TITLE: &str = "Title";
+/// The row on Home of what was started.
+pub const WATCHING: &str = "Continue watching";
 
 impl Default for Shelf {
     fn default() -> Shelf {

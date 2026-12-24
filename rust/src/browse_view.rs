@@ -2,7 +2,9 @@
 
 use crate::addon_parse::{Card, Details, Episode, Stream, StreamSource};
 use crate::addons::{AddonInfo, Found, MAX_SEARCH_LENGTH, Row};
-use crate::browse::{Browse, Managing, OpenTitle, SEARCH, SourceRow, Sources, TITLE, row_key};
+use crate::browse::{
+    Browse, Managing, OpenTitle, SEARCH, SourceRow, Sources, TITLE, WATCHING, row_key,
+};
 use crate::catalog::{Category, kind_name, row_title, season_name, seasons};
 use crate::join_view::{join_page, past_sheet};
 use crate::pictures::{Picture, Size};
@@ -11,6 +13,7 @@ use crate::protocol::Source;
 use crate::release::sharpness;
 use crate::ui::Ui;
 use crate::updates::Status;
+use crate::watching::{Offer, Watched};
 use crate::widgets::*;
 use rune::{
     Align, Color, Cx, El, GrowthSpec, IntersectionSpec, Key, KeyEvent, ScrollSpec, Transition, Tx,
@@ -45,7 +48,7 @@ pub fn browsing(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     } else if searching {
         (SEARCH, search_results(browse, width))
     } else {
-        (browse.category.name(), category(browse, width, height))
+        (browse.category.name(), category(ui, width, height))
     };
     let mut screen = el()
         .key("browse")
@@ -263,12 +266,18 @@ pub fn note(key: &'static str, line: &str, action: Option<El>) -> El {
         .children(action)
 }
 
-fn category(browse: &Browse, width: f32, height: f32) -> El {
-    let page = col().pt(BAR).pb(48.0).children(
-        browse
-            .featured()
-            .map(|card| featured(browse, card, width, height)),
-    );
+fn category(ui: &Ui, width: f32, height: f32) -> El {
+    let browse = &ui.browse;
+    let is_home = browse.category == Category::Home;
+    let page = col()
+        .pt(BAR)
+        .pb(48.0)
+        .children(is_home.then(|| watching(ui, width)).flatten())
+        .children(
+            browse
+                .featured()
+                .map(|card| featured(browse, card, width, height)),
+        );
     let again = || pill("Try again", false, |ui: &mut Ui| ui.browse.load_lists());
     let Some(lists) = &browse.lists else {
         return page.child(note("loading", "Loading…", None).enter_delay(0.4));
@@ -326,6 +335,162 @@ pub fn picture(
         Picture::OnItsWay => el(),
         Picture::None => instead(),
     }
+}
+
+/// How wide a card of something that was started is.
+const STILL: f32 = 272.0;
+
+/// What was started and not finished, and the next episodes of shows.
+fn watching(ui: &Ui, width: f32) -> Option<El> {
+    let all = ui.browse.watching.all().iter();
+    let cards: Vec<El> = all
+        .filter_map(|watched| Some(started(ui, watched, watched.offer()?)))
+        .collect();
+    if cards.is_empty() {
+        return None;
+    }
+    let overflows = cards.len() as f32 * (STILL + GAP) - GAP > width - 2.0 * PAD;
+    let arrow = |path: &'static str, label: &'static str, by: f32| {
+        icon_button(path, label, false, move |ui: &mut Ui, tx: &mut Tx| {
+            let left = ui.browse.tops.get(WATCHING).copied().unwrap_or_default();
+            tx.scroll_to("watching-strip", (left + by * width).max(0.0), 0.0);
+        })
+    };
+    let head = row()
+        .w(width)
+        .px(PAD)
+        .pb(6.0)
+        .center_y()
+        .child(loud(WATCHING, 34.0))
+        .child(el().grow(1.0))
+        .children(overflows.then(|| {
+            row()
+                .gap(6.0)
+                .child(arrow(icon::LEFT, "Scroll what you started back", -0.85))
+                .child(arrow(icon::RIGHT, "Scroll what you started on", 0.85))
+        }));
+    let strip = row()
+        .key("watching-strip")
+        .w(width)
+        .px(PAD)
+        .scroll_x()
+        .child(row().key("started").gap(GAP).children(cards))
+        .on_scroll_offset_state(|ui: &mut Ui, at, tx| {
+            ui.browse.tops.insert(WATCHING, at.offset[0]);
+            tx.live_only();
+        });
+    Some(
+        col()
+            .key("watching")
+            .w(width)
+            .pt(18.0)
+            .pb(18.0)
+            .child(head)
+            .child(strip),
+    )
+}
+
+/// "1 h 12 min left"
+fn time_left(seconds: f64) -> String {
+    let minutes = (seconds / 60.0).ceil().max(1.0) as u64;
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{minutes} min left"),
+        (hours, 0) => format!("{hours} h left"),
+        (hours, minutes) => format!("{hours} h {minutes} min left"),
+    }
+}
+
+/// Something to carry on with: a press plays it from where it stopped.
+fn started(ui: &Ui, watched: &Watched, offer: Offer) -> El {
+    let browse = &ui.browse;
+    let (key, gone) = (watched.key(), watched.key());
+    let name = watched.name();
+    let is_opening = ui.s.opening_room && browse.carrying_on.as_ref() == Some(&key);
+    let what = match offer {
+        _ if is_opening => "Opening…".into(),
+        Offer::Rest(_, left) => time_left(left),
+        Offer::Next(_) => "Next episode".into(),
+    };
+    let friends = match &watched.friends[..] {
+        [] => None,
+        [one] => Some(format!("with {one}")),
+        [one, others @ ..] => Some(format!("with {one} and {} more", others.len())),
+    };
+    let line = [watched.number(), Some(what), friends];
+    let line = line.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let tall = STILL * 9.0 / 16.0;
+    let progress = match offer {
+        Offer::Rest(part, _) => Some(
+            el().key("progress")
+                .absolute(0.0, tall - 5.0)
+                .size(STILL, 5.0)
+                .fill(Color::srgb(0xffffff).alpha(0.3))
+                .child(
+                    el().size(STILL * part.clamp(0.02, 1.0) as f32, 5.0)
+                        .fill(ink::accent()),
+                ),
+        ),
+        Offer::Next(_) => None,
+    };
+    // Some episodes have no picture, whatever the addon says.
+    let wide = || picture(browse, watched.known.wide.as_deref(), Size::Still, el);
+    let still = el()
+        .key("still")
+        .size(STILL, tall)
+        .radius(PICTURE_ROUND)
+        .clip_rounded(PICTURE_ROUND)
+        .fill(ink::waiting())
+        .child(picture(browse, watched.picture(), Size::Still, wide).group_scale(1.04))
+        .child(
+            el().key("play")
+                .absolute((STILL - 48.0) / 2.0, (tall - 48.0) / 2.0)
+                .size(48.0, 48.0)
+                .center()
+                .radius(24.0)
+                .fill(ink::page().alpha(0.72))
+                .group_fill(ink::accent())
+                .child(draw(icon::PLAY, 24.0, true, ink::text())),
+        )
+        .children(progress);
+    let card = col()
+        .key("card")
+        .w(STILL)
+        .label(format!("Carry on with {name}. {line}"))
+        .child(still)
+        .child(
+            text(name.clone())
+                .key("name")
+                .pt(9.0)
+                .font(style(15.0, 600.0))
+                .color(ink::text())
+                .dir_by_paragraph()
+                .truncate(),
+        )
+        .child(
+            text(line)
+                .key("line")
+                .font(style(13.0, 400.0))
+                .color(ink::muted())
+                .truncate(),
+        )
+        .on_press(move |ui: &mut Ui| ui.carry_on(&key));
+    el().key(format!("started-{gone}"))
+        .w(STILL)
+        .hover_group()
+        .child(card)
+        .child(
+            icon_button(
+                icon::CLOSE,
+                "Remove from this row",
+                false,
+                move |ui: &mut Ui| ui.browse.forget_watching(&gone),
+            )
+            .absolute(STILL - 40.0, 8.0)
+            .size(32.0, 32.0)
+            .fill(ink::page().alpha(0.72))
+            .hover_fill(ink::page())
+            .group_opacity(0.0, 1.0),
+        )
 }
 
 /// One title from the first list: its name as large as fits, and its picture in the dark beside it.

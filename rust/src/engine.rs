@@ -106,6 +106,15 @@ pub enum Command {
         name: String,
         code: String,
     },
+    /// Carries on with something that was started here, from where it stopped: in its party while
+    /// that's open, and else in a new one. The person has confirmed they may share it.
+    CarryOn {
+        name: String,
+        source: Source,
+        position: f64,
+        /// The party, if it's still open.
+        code: Option<String>,
+    },
     LeaveRoom,
     /// These three are the host's.
     EndRoom,
@@ -293,6 +302,8 @@ pub struct Snapshot {
     pub ended: Option<(u32, Download)>,
     /// What's playing, as the room knows it.
     pub source: Option<Source>,
+    /// In a room that hasn't said yet what it plays.
+    pub entering: bool,
     /// Opening a room, before there's one to show.
     pub opening_room: bool,
     /// Asking the room server which party an invite code is for.
@@ -424,6 +435,7 @@ impl Engine {
             room_number: 0,
             opening: 0,
             begin: None,
+            carries_on: false,
             party: None,
             party_changed: false,
             party_saved: Instant::now(),
@@ -530,6 +542,9 @@ struct Worker {
     opening: u32,
     /// An earlier party's movie, for the room that's opening, and where it stopped.
     begin: Option<Begin>,
+    /// The person asked for the movie, not only for the party it's in, so it starts by itself
+    /// while nobody else is there.
+    carries_on: bool,
     /// This PC's copy of the party it's in.
     party: Option<Party>,
     party_changed: bool,
@@ -583,6 +598,8 @@ struct Wanted {
 struct Begin {
     source: Source,
     position: f64,
+    /// The person's, for the new room.
+    name: String,
 }
 
 impl Worker {
@@ -772,11 +789,35 @@ impl Worker {
                 };
                 let Some(source) = party.source else { return };
                 (self.view.notice, self.view.closed) = (None, None);
-                self.open_room(&name);
-                self.begin = Some(Begin {
+                self.begin_again(Begin {
                     source,
                     position: party.position_sec,
+                    name,
                 });
+            }
+            Command::CarryOn {
+                name,
+                source,
+                position,
+                code,
+            } => {
+                (self.view.notice, self.view.closed) = (None, None);
+                let begin = Begin {
+                    source,
+                    position,
+                    name,
+                };
+                match code.and_then(|code| parties::get(&code)) {
+                    Some(party) => {
+                        let (code, token) = (party.code.clone(), party.invite_token.clone());
+                        // For when the room turns out to be gone. Only the host may share it.
+                        let (hosted, alone) = (party.hosted, party.others().is_empty());
+                        self.join(&begin.name, code, token, party);
+                        // Nobody watches without the others: with friends, it waits for a press.
+                        (self.begin, self.carries_on) = (hosted.then_some(begin), alone);
+                    }
+                    None => self.begin_again(begin),
+                }
             }
             Command::LeaveRoom => self.leave_room(),
             Command::EndRoom => self.send(ClientMessage::EndRoom),
@@ -951,14 +992,16 @@ impl Worker {
         if guest || waiting {
             return self.use_copy(path);
         }
-        let size = match Copy::of(path) {
-            Ok(copy) => copy.size,
+        let copy = match Copy::of(path) {
+            Ok(copy) => copy,
             Err(problem) => return self.notice(problem),
         };
-        let mut source = file_source(path, size, None);
+        let mut source = file_source(path, copy.size, None);
         if let Source::File { about, .. } = &mut source {
             about.clone_from(&playing.about);
         }
+        // To find it again when it's carried on with.
+        self.copies.set(&source.key(), Some(copy));
         if self.wanted.is_none() {
             self.stop_search();
         }
@@ -1507,6 +1550,12 @@ impl Worker {
         });
     }
 
+    /// Opens a new room with a movie from before.
+    fn begin_again(&mut self, begin: Begin) {
+        self.open_room(&begin.name);
+        self.begin = Some(begin);
+    }
+
     fn stop_opening(&mut self) {
         self.opening += 1;
         (self.view.opening_room, self.view.finding_party) = (false, false);
@@ -1557,12 +1606,18 @@ impl Worker {
         match identity {
             Ok(identity) => self.enter(identity),
             Err(e) => {
-                self.begin = None;
+                if let Some(begin) = self.begin.take()
+                    && self.media.source.is_none()
+                {
+                    self.open_movie(begin.source);
+                    self.media.start_at = Some(begin.position);
+                }
                 if self.media.source.is_some() {
                     self.notice("Couldn't open a room, so you're watching alone for now.");
                     eprintln!("{e}");
                     self.start_alone();
                 } else {
+                    self.view.needs_file = None;
                     self.notice(e);
                 }
             }
@@ -1589,6 +1644,7 @@ impl Worker {
     fn enter(&mut self, identity: Identity) {
         self.leave_room();
         self.view.closed = None;
+        self.carries_on = false;
         let mut party = parties::get(&identity.code).unwrap_or_else(|| Party {
             code: identity.code.clone(),
             first_joined_at: now_ms(),
@@ -1614,6 +1670,7 @@ impl Worker {
         self.room = Some(Room::join(&server::address(), identity, move |event| {
             input.send(Input::Room(number, event)).ok();
         }));
+        self.view.entering = true;
     }
 
     fn leave_room(&mut self) {
@@ -1670,6 +1727,12 @@ impl Worker {
             party.state = parties::State::Closed;
             parties::save(party);
         }
+        if let Some(begin) = self.begin.take().filter(|_| over) {
+            // Only the movie was asked for, and the room was gone already.
+            self.party = None;
+            self.leave_room();
+            return self.begin_again(begin);
+        }
         if let Some(room) = &self.view.room {
             self.view.closed = Some(Closed {
                 reason,
@@ -1716,10 +1779,12 @@ impl Worker {
                     (room.members, room.chat) = (members, chat);
                     self.ask_invite_code();
                     self.sync.copy_sent = false;
-                    if playback.source.is_none()
+                    self.view.entering = false;
+                    if let Some(begin) = self.begin.take()
+                        && playback.source.is_none()
                         && is_host
-                        && let Some(begin) = self.begin.take()
                     {
+                        self.view.entering = true;
                         self.send(ClientMessage::SetSource {
                             source: begin.source,
                             rights_confirmed: true,
@@ -1748,7 +1813,10 @@ impl Worker {
                     room.round_trip_ms = self.clock.round_trip();
                 }
                 ServerMessage::Closed { reason } => self.room_closed(reason),
-                ServerMessage::Error { message } => self.notice(message),
+                ServerMessage::Error { message } => {
+                    self.view.entering = false;
+                    self.notice(message);
+                }
                 ServerMessage::Other => {}
             },
         }
@@ -1763,6 +1831,7 @@ impl Worker {
         room.playback = Some(playback);
         let aim = self.sync.aim.take();
         let Some(source) = source else { return };
+        self.view.entering = false;
         if !self.follows_room() {
             self.sync.copy_sent = false;
             let mine = self.media.source.as_ref();
@@ -1775,27 +1844,8 @@ impl Worker {
                     self.copies.set(&source.key(), copy.ok());
                 }
                 self.media.stands_for = Some(source);
-            } else if let Source::Url { url, .. } = &source {
-                let url = url.clone();
-                self.unload();
-                self.prepare(Media {
-                    source: Some(source.clone()),
-                    stands_for: Some(source),
-                    ..Media::default()
-                });
-                self.try_link(url, LinkFor::Room);
-            } else if let Some(copy) = self.known_copy(&source) {
-                self.play_copy(source, &copy);
-            } else if matches!(source, Source::Torrent { .. }) {
-                let missing = self.view.copy_missing;
-                self.follow_torrent(source);
-                self.view.copy_missing = missing;
-                if missing {
-                    self.notice("Your copy was moved or changed, so this downloads instead");
-                }
             } else {
-                self.unload();
-                self.view.needs_file = Some(source.title().to_string());
+                self.open_movie(source);
             }
         }
         self.apply();
@@ -1804,6 +1854,32 @@ impl Worker {
         {
             self.ask_to_seek(to);
             self.view.time = to;
+        }
+    }
+
+    /// Opens this PC's copy of a movie: the person's own file, or what the link or torrent gives.
+    fn open_movie(&mut self, source: Source) {
+        if let Source::Url { url, .. } = &source {
+            let url = url.clone();
+            self.unload();
+            self.prepare(Media {
+                source: Some(source.clone()),
+                stands_for: Some(source),
+                ..Media::default()
+            });
+            self.try_link(url, LinkFor::Room);
+        } else if let Some(copy) = self.known_copy(&source) {
+            self.play_copy(source, &copy);
+        } else if matches!(source, Source::Torrent { .. }) {
+            let missing = self.view.copy_missing;
+            self.follow_torrent(source);
+            self.view.copy_missing = missing;
+            if missing {
+                self.notice("Your copy was moved or changed, so this downloads instead");
+            }
+        } else {
+            self.unload();
+            self.view.needs_file = Some(source.title().to_string());
         }
     }
 
@@ -1950,13 +2026,18 @@ impl Worker {
             }
         }
 
-        // A movie that was just picked starts by itself, once a copy is ready.
+        // A movie that was just picked starts by itself, once a copy is ready. So does one that's
+        // carried on with, unless someone else is there: then everyone presses play.
         let fresh = playback.status == Status::Idle
             && playback
                 .last_action
                 .as_ref()
                 .is_some_and(|action| action.kind == "source");
-        if !stalled && fresh && self.sync.auto_started != Some(playback.version) {
+        let is_stopped = matches!(playback.status, Status::Paused | Status::Idle);
+        let is_alone = (self.view.room.as_ref()).is_some_and(|room| room.members.len() < 2);
+        let picks_up = self.carries_on && is_stopped && is_alone;
+        self.carries_on &= picks_up && stalled;
+        if !stalled && (fresh || picks_up) && self.sync.auto_started != Some(playback.version) {
             self.sync.auto_started = Some(playback.version);
             self.send(ClientMessage::Play {
                 position_sec: playback.position_sec,

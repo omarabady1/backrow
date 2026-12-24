@@ -23,6 +23,7 @@ use crate::subtitles::{self, Choice, Look, OFFSET_STEP_SEC};
 use crate::torrents::{TorrentFile, VIDEO_EXTENSIONS};
 use crate::updates::{self, Updates};
 use crate::video::Video;
+use crate::watching::{Offer, Watched};
 use crate::widgets::*;
 use rune::{
     Color, Cursor, Cx, El, FileDialogOptions, Key, KeyEvent, PointerEvent, ScrollSpec, TextEdit,
@@ -55,6 +56,8 @@ const COPIED_SHOWS: Duration = Duration::from_secs(2);
 const FLASH_SHOWS: Duration = Duration::from_secs(3);
 /// Movies whose time is up are deleted at the start, and again this often.
 const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
+/// How far the movie got is saved this often, and when it's left.
+const NOTE_EVERY: Duration = Duration::from_secs(15);
 /// How much of the picture's foot the controls cover, in points.
 const CONTROLS_TAKE: f32 = 98.0;
 pub const JUMP_SEC: f64 = 10.0;
@@ -149,6 +152,9 @@ pub struct Ui {
     to_toggle: bool,
     /// How the person wants subtitles to look, once they've said so here.
     look: Option<Look>,
+    /// How far the open movie got, as last seen, and when that was last saved.
+    watched: Option<Watched>,
+    noted: Instant,
     /// When the player was last asked for something.
     asked: Cell<Option<Instant>>,
     /// Whether the window fills the screen, as it was when it was last drawn.
@@ -251,6 +257,8 @@ impl Ui {
             pressed: None,
             to_toggle: false,
             look: None,
+            watched: None,
+            noted: Instant::now(),
             asked: Cell::new(None),
             fills_screen: Cell::new(false),
             before_full: None,
@@ -404,6 +412,102 @@ impl Ui {
             let name = self.take_name();
             self.send(Command::StartAgain { name, code });
         }
+    }
+
+    // ---- carrying on with what was started ----
+
+    /// Sees how far the movie is. It's saved now and then, and when another one or none is open.
+    fn follow_watching(&mut self) {
+        let playing = self.s.source.clone();
+        let is_over = self.watched.as_ref().is_some_and(|watched| {
+            !playing
+                .as_ref()
+                .is_some_and(|source| source.same(&watched.source))
+        });
+        if is_over {
+            self.note_watching();
+            self.watched = None;
+            self.browse.learn_watching();
+        }
+        // Before it's loaded, and on its way to another place, the time isn't where it is.
+        let Some(source) = playing.filter(|_| self.s.loaded && !self.s.buffering) else {
+            return;
+        };
+        if self.s.duration <= 0.0 {
+            return;
+        }
+        let room = self.s.room.as_ref();
+        let friends = room.into_iter().flat_map(|room| {
+            let others = room.members.iter().filter(|m| m.id != room.member_id);
+            others.map(|m| m.name.clone())
+        });
+        let mut friends: Vec<String> = friends.collect();
+        // Those who left earlier watched it too.
+        let before = self.watched.take().map(|watched| watched.friends);
+        for name in before.unwrap_or_default() {
+            if !friends.contains(&name) {
+                friends.push(name);
+            }
+        }
+        self.watched = Some(Watched {
+            title: self.browse.remembered.titles.of(&source).cloned(),
+            source,
+            position_sec: self.s.time,
+            length_sec: Some(self.s.duration),
+            party: room.map(|room| room.code.clone()),
+            hosted: room.is_none_or(|room| room.is_host),
+            friends,
+            known: Default::default(),
+        });
+        if self.noted.elapsed() >= NOTE_EVERY {
+            self.note_watching();
+        }
+    }
+
+    fn note_watching(&mut self) {
+        self.noted = Instant::now();
+        if let Some(watched) = &self.watched {
+            self.browse.note_watching(watched.clone());
+        }
+    }
+
+    /// Carries on with what a card on Home is for.
+    pub fn carry_on(&mut self, key: &str) {
+        let Some(watched) = self.browse.watching.get(key).cloned() else {
+            return;
+        };
+        if self.s.opening_room {
+            return;
+        }
+        if let Some(Offer::Next(_)) = watched.offer() {
+            return self.browse.watch_next(key);
+        }
+        self.browse.carrying_on = Some(key.into());
+        let party = watched.party.as_deref().and_then(parties::get);
+        // The room may have gone on to another movie.
+        let plays = |party: &&Party| {
+            let source = party.source.as_ref();
+            source.is_some_and(|source| source.same(&watched.source))
+        };
+        let party = party.as_ref().filter(plays);
+        let open = party.filter(|party| party.is_open());
+        if open.is_none() && !watched.hosted {
+            // Someone else confirmed the rights then, so this person has to now.
+            match (party, watched.watch()) {
+                (Some(party), _) => self.read_party(&party.code.clone()),
+                (None, Some(watch)) => self.browse.find_sources(watch, None, None),
+                (None, None) => {}
+            }
+            return;
+        }
+        let code = open.map(|party| party.code.clone());
+        let name = self.take_name();
+        self.send(Command::CarryOn {
+            name,
+            source: watched.source,
+            position: watched.position_sec,
+            code,
+        });
     }
 
     // ---- downloads and settings ----
@@ -986,6 +1090,7 @@ pub fn close(ui: &mut Ui, _: &mut Tx) {
     if std::env::var_os("BACKROW_LOG").is_some() {
         log_start(ui);
     }
+    ui.note_watching();
     // The picture stops before the player it comes from.
     ui.video = None;
     if let Some(engine) = ui.engine.take() {
@@ -1055,6 +1160,7 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
         }
     }
     follow_player(ui, &before, tx);
+    ui.follow_watching();
     let newest = |s: &Snapshot| s.room.as_ref().and_then(|r| r.chat.last()).map(|m| m.id);
     let heard = newest(&ui.s);
     if heard != newest(&before) {

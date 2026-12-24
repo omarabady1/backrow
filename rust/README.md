@@ -19,6 +19,10 @@ party on one PC.
 - **Browse:** Home, Movies, Shows and Anime, or search. The lists come from addons; Cinemeta is
   there from the start, and Addons adds others by their link. Those you had in
   BackRow 0.2.0 come over the first time this opens.
+- **Continue watching:** Home starts with what you began and didn't finish. A press carries on from
+  the same spot: in its party while that's open, and else in a new one. A show whose episode you
+  finished offers the next one. The cross on a card takes it off the row. It shows once a minute has
+  been watched, and goes when only the credits are left.
 - **Watch:** Play on a title's page lists the sources your addons have for it. Or use a file on your
   PC. The arrow in the player's corner goes back to where you were, as do the mouse's back button
   and Alt+Left.
@@ -93,6 +97,7 @@ many people.
   movies it downloaded.
 - `identity.rs` is what Windows knows the app by, `server.rs` finds the room server, and `updates.rs`
   gets new versions, when installed, and runs their installer on closing.
+- `watching.rs` remembers how far the movies and shows that were started got.
 - `browse.rs` is what the browsing screens know and do, `pictures.rs` their posters, and
   `browse_view.rs` how they look, `join_view.rs` the page for joining a party.
 - `ui.rs` is the window, `player.rs` what's over the movie, `player_panels.rs` what opens over it
