@@ -212,15 +212,10 @@ pub fn icon_button<M>(
     press: impl rune::IntoPressHandler<M>,
 ) -> El {
     let color = if on { ink::text() } else { ink::muted() };
-    el().size(36.0, 36.0)
+    outlined(el().size(36.0, 36.0))
         .center()
         .radius(ROUND)
-        .fill(if on {
-            Color::srgb(0xffffff).alpha(0.14)
-        } else {
-            ink::clear()
-        })
-        .hover_fill(Color::srgb(0xffffff).alpha(0.2))
+        .fill(if on { open_fill() } else { ink::clear() })
         .key(label)
         .label(label)
         .help(label)
@@ -294,13 +289,25 @@ pub fn chosen(group: &str, radius: f32, fill: Color) -> El {
         .a11y_hidden()
 }
 
+/// A thin line around it under the mouse. A brighter fill there would outshine the chosen one.
+pub fn outlined(button: El) -> El {
+    button
+        .border(1.0, ink::clear())
+        .hover_border(ink::pink().alpha(0.6))
+}
+
+/// The fill of a button over the movie that has something open.
+pub fn open_fill() -> Color {
+    Color::srgb(0xffffff).alpha(0.22)
+}
+
 /// One of a few buttons, with the mark when it's the chosen one. Then it's drawn before the
 /// others, so the mark slides under their words.
 pub fn slot(button: El, mark: Option<El>) -> El {
     match mark {
         Some(mark) => button.paint_order(-1).child(mark),
         // Something in its place, so the words stay the same ones when it comes and goes.
-        None => button.hover_fill(ink::raised_hover()).child(
+        None => outlined(button).child(
             el().key("not-chosen")
                 .pin(Some(0.0), Some(0.0), None, None)
                 .a11y_hidden(),
@@ -416,6 +423,27 @@ pub fn boxed(edit: El, tall: f32) -> El {
         .border(3.0, ink::page())
         .fill(Color::srgb(0xffffff))
         .child(edit.px(16.0).py(8.0).grow(1.0))
+}
+
+/// The BackRow mark: the screen, and two rows of seats.
+pub fn mark(screen: Color, back: Color, front: Color) -> El {
+    let seats = |y: f32| {
+        [3.0, 9.5, 16.0]
+            .map(|x| {
+                let (right, bottom) = (x + 5.0, y + 4.0);
+                format!("M{x} {y}H{right}V{bottom}H{x}z")
+            })
+            .concat()
+    };
+    let shape = Shape::new()
+        .view_box(24.0, 24.0)
+        .fill_svg(
+            "M4 2h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z",
+            screen,
+        )
+        .fill_svg(&seats(12.0), back)
+        .fill_svg(&seats(18.0), front);
+    canvas(shape).size(30.0, 30.0).a11y_hidden()
 }
 
 /// The dashes along which a ticket tears, down its left side.

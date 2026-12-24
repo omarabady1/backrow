@@ -9,6 +9,9 @@ on:
         description: The run that made the installer
         type: string
         required: true
+      name:
+        description: What the pictures' name ends with, when this runs more than once
+        type: string
   push:
     branches: [rust-rune-player]
     paths:
@@ -74,5 +77,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: update-pictures
+          name: update-pictures${{ inputs.name }}
           path: rust/update-pictures

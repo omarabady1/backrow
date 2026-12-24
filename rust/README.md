@@ -66,8 +66,8 @@ many people.
 - `torrents.rs` downloads one torrent at a time with [librqbit](https://github.com/ikatson/rqbit),
   what's being watched first. mpv reads it through a stream of its own (`backrow://torrent`), so
   there's no web server in between. It only connects outwards, so Windows' firewall doesn't ask.
-- `room.rs` and `protocol.rs` speak to the room server, unchanged. `sync.rs` has the same rules as
-  `shared/src/playback.ts`.
+- `room.rs` and `protocol.rs` speak to the room server, unchanged. `sync.rs` keeps the movie where
+  the room is.
 - `subtitles.rs` reads and writes subtitle files and keeps what was chosen, `subtitle_search.rs`
   finds them online, and `release.rs` reads file names. `links.rs` checks and reads direct links,
   through another stream of its own. `copies.rs` remembers people's own copies.

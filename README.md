@@ -64,8 +64,8 @@ npm run deploy       # builds and publishes to https://backrow.<your-subdomain>.
 The installer isn't signed yet, so Windows may warn about it.
 
 Every installer is built by GitHub Actions from this repository's source
-(`.github/workflows/rust-player.yml`) and published to
-[omarabady1/backrow releases](https://github.com/omarabady1/backrow/releases). mpv ships inside it
+(`.github/workflows/rust-player.yml`) and published, as built, to
+[its releases](https://github.com/omarabady1/backrow/releases) (`.github/workflows/release.yml`). mpv ships inside it
 as its upstream library.
 
 Team roles:

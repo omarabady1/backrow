@@ -17,11 +17,11 @@ pub fn settings_page(ui: &Ui, width: f32, height: f32) -> El {
     let content = col()
         .w(whole)
         .gap(18.0)
+        .children(ready_update(ui))
         .child(loud("Downloads", 56.0).pr(60.0))
         .child(downloads(ui, whole))
         .child(loud("Settings", 56.0).pt(26.0))
-        .child(settings(ui, whole))
-        .child(version(ui));
+        .child(settings(ui, whole));
     whole_page(
         "settings-page",
         "Downloads and settings",
@@ -31,38 +31,58 @@ pub fn settings_page(ui: &Ui, width: f32, height: f32) -> El {
     )
 }
 
+fn restart() -> El {
+    button(
+        "Restart to update",
+        Paint::Pink,
+        |ui: &mut Ui, tx: &mut Tx| ui.update_now(tx),
+    )
+}
+
+/// A version that's ready is the first thing on the page. Someone who looked for it from here is
+/// further down, where it says so too, and nothing moves under their mouse.
+fn ready_update(ui: &Ui) -> Option<El> {
+    let Status::Ready { version, .. } = &ui.update else {
+        return None;
+    };
+    let what = format!("You have {VERSION}. The new version also installs when you close BackRow.");
+    let words = setting(
+        &format!("BackRow {version} is ready"),
+        &what,
+        Some(restart()),
+    );
+    // Beside it is the button that closes the page.
+    let block = block("update").fill(ink::accent()).grow(1.0).child(words);
+    (!ui.update_asked).then(|| row().key("ready-update").pr(64.0).child(block))
+}
+
 /// Which BackRow this is, and how its next version is coming along.
-fn version(ui: &Ui) -> El {
+fn updates(ui: &Ui) -> El {
     let news = match &ui.update {
         Status::Off => {
             "It's a test version. It keeps its own settings and movies, apart from the BackRow you have."
                 .into()
         }
         Status::Checking => "Looking for a newer one…".into(),
+        Status::Newest if ui.update_asked => "It's the newest version, checked just now.".into(),
         Status::Newest => "It's the newest version.".into(),
         Status::Downloading { version, percent } => {
             format!("Downloading version {version}, {percent}%.")
         }
-        Status::Ready { version, .. } => {
-            format!("Version {version} installs when you close it.")
-        }
+        Status::Ready { version, .. } => format!("Version {version} is ready."),
         Status::Failed(why) => format!("Couldn't get the newest version. {why}"),
     };
-    let restart = matches!(ui.update, Status::Ready { .. }).then(|| {
-        pill("Restart now", false, |ui: &mut Ui, tx: &mut Tx| {
-            ui.update_now(tx)
-        })
-    });
-    row()
-        .key("version")
-        .gap(14.0)
-        .center_y()
-        .child(
-            words(format!("This is BackRow {VERSION}. {news}"), ink::faint())
-                .font(style(13.0, 400.0))
-                .shrink(),
-        )
-        .children(restart)
+    let check = |ui: &mut Ui| ui.check_for_updates();
+    let button = match &ui.update {
+        Status::Newest | Status::Failed(_) => Some(pill("Check for updates", false, check)),
+        Status::Ready { .. } => Some(restart()),
+        _ => None,
+    };
+    let what = format!("This is BackRow {VERSION}. {news}");
+    // As tall with the button as without it.
+    block("updates-block")
+        .min_h(94.0)
+        .child(setting("Updates", &what, button))
 }
 
 /// Two columns of blocks, or one under the other when there's no room. The left one is this much
@@ -380,8 +400,9 @@ fn settings(ui: &Ui, whole: f32) -> El {
                     ),
             )
     };
-    let right = |wide| {
-        col().key("settings-right").child(
+    let right =
+        |wide| {
+            col().key("settings-right").child(
             block("subtitles-block")
                 .child(setting(
                     "Subtitles",
@@ -391,7 +412,8 @@ fn settings(ui: &Ui, whole: f32) -> El {
                 .child(little_screen(ui.s.subtitles.look, wide - 48.0))
                 .child(crate::captions_view::look_fields(ui)),
         )
-    };
+        .child(updates(ui))
+        };
     columns(whole, 0.5, left, right)
 }
 

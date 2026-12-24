@@ -1,8 +1,7 @@
 # Moving BackRow to Rust
 
-BackRow's screens are being rebuilt here, a part at a time. The released app (Electron, in `desktop`
-and `client`) stays as it is until all of this is done, tried and released. This is the list of what
-it does, so nothing gets lost on the way: `[x]` is here, `[ ]` isn't yet.
+BackRow was an Electron app until 0.2.0, and is this Rust one since 0.3.0. This is the list of what
+the old one did, kept so nothing gets lost: `[x]` is here, `[ ]` isn't.
 
 ## 1. Browsing
 

@@ -1,5 +1,5 @@
 //! What a video or subtitle file's name says: the title, the year or episode, and which release
-//! it is. The same rules as the released app's `shared/src/release.ts`.
+//! it is.
 
 use regex::Regex;
 use std::sync::LazyLock;

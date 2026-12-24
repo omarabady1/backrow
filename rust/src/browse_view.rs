@@ -10,10 +10,11 @@ use crate::playing::is_playing;
 use crate::protocol::Source;
 use crate::release::sharpness;
 use crate::ui::Ui;
+use crate::updates::Status;
 use crate::widgets::*;
 use rune::{
-    Align, Color, Cx, El, GrowthSpec, IntersectionSpec, Key, KeyEvent, ScrollSpec, Shape,
-    Transition, Tx, canvas, col, el, row, text,
+    Align, Color, Cx, El, GrowthSpec, IntersectionSpec, Key, KeyEvent, ScrollSpec, Transition, Tx,
+    col, el, row, text,
 };
 use std::f32::consts::FRAC_PI_2;
 use std::rc::Rc;
@@ -105,27 +106,6 @@ pub fn return_to_place(browse: &Browse, tx: &mut Tx) {
 
 // ---- the bar on top ----
 
-/// The BackRow mark: the screen in red, a front row in the dark, and the back row lit.
-fn mark() -> El {
-    let seats = |y: f32| {
-        [3.0, 9.5, 16.0]
-            .map(|x| {
-                let (right, bottom) = (x + 5.0, y + 4.0);
-                format!("M{x} {y}H{right}V{bottom}H{x}z")
-            })
-            .concat()
-    };
-    let shape = Shape::new()
-        .view_box(24.0, 24.0)
-        .fill_svg(
-            "M4 2h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z",
-            ink::accent(),
-        )
-        .fill_svg(&seats(12.0), Color::srgb(0x8f4a4c))
-        .fill_svg(&seats(18.0), ink::text());
-    canvas(shape).size(30.0, 30.0).a11y_hidden()
-}
-
 fn bar(ui: &Ui, width: f32) -> El {
     let browse = &ui.browse;
     let searching = !browse.query().is_empty();
@@ -139,7 +119,7 @@ fn bar(ui: &Ui, width: f32) -> El {
             .px(if tight { 9.0 } else { 14.0 })
             .center()
             .radius(ROUND);
-        slot(tab, on.then(|| chosen("tabs", ROUND, ink::raised())))
+        slot(tab, on.then(|| chosen("tabs", ROUND, ink::raised_hover())))
             .child(
                 text(category.name())
                     .font(style(15.0, 600.0))
@@ -215,9 +195,9 @@ fn bar(ui: &Ui, width: f32) -> El {
         .px(if tight { 16.0 } else { PAD })
         .gap(if tight { 6.0 } else { 14.0 })
         .center_y()
-        .child(mark())
+        .child(mark(ink::accent(), Color::srgb(0x8f4a4c), ink::text()))
         .children(
-            (width >= 900.0).then(|| text("BackRow").font(style(20.0, 700.0)).color(ink::text())),
+            (width >= 940.0).then(|| text("BackRow").font(style(20.0, 700.0)).color(ink::text())),
         )
         .child(row().gap(2.0).children(Category::ALL.map(tab)))
         .child(el().grow(1.0))
@@ -237,13 +217,29 @@ fn bar(ui: &Ui, width: f32) -> El {
                         .h(44.0)
                         .px(if tight { 10.0 } else { 16.0 }),
                 )
-                .child(icon_button(
-                    icon::SETTINGS,
-                    "Downloads and settings",
-                    false,
-                    |ui: &mut Ui| ui.open_settings(),
-                )),
+                .child(settings_button(ui)),
         )
+}
+
+/// Opens the downloads and settings. A dot says that an update is ready there.
+fn settings_button(ui: &Ui) -> El {
+    let ready = matches!(ui.update, Status::Ready { .. });
+    let label = if ready {
+        "Downloads and settings. An update is ready"
+    } else {
+        "Downloads and settings"
+    };
+    let button = icon_button(icon::SETTINGS, label, false, |ui: &mut Ui| {
+        ui.open_settings()
+    });
+    button.key("settings").children(ready.then(|| {
+        el().key("update-ready")
+            .absolute(25.0, 3.0)
+            .size(9.0, 9.0)
+            .radius(4.5)
+            .fill(ink::pink())
+            .a11y_hidden()
+    }))
 }
 
 // ---- pages ----
@@ -1450,7 +1446,7 @@ fn source_ticket(sources: &Sources, at: (usize, usize), stream: &Stream) -> El {
                 })),
         );
     if playing {
-        return line.hover_fill(ink::waiting());
+        return line.hover_border(ink::clear());
     }
     line.on_press(move |ui: &mut Ui| ui.choose_source(at))
 }

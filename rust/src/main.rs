@@ -38,6 +38,7 @@ mod sound;
 mod subtitle_search;
 mod subtitles;
 mod sync;
+mod ticket;
 mod torrents;
 mod ui;
 mod updates;

@@ -1,0 +1,79 @@
+# Copies the releases from the repository they used to be in to this one, once. The versions people
+# have look for updates by that repository's name, which this one takes over afterwards.
+name: Copy releases
+
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: Where the releases are now
+        default: omarabady1/backrow
+        required: true
+      releases:
+        description: Each version and the commit it was built from, the newest last
+        default: 0.1.0=a19d8c7 0.1.1=029e70d 0.1.2=f617bf9 0.2.0=9508bb5 0.3.0=1a7ad1a 0.3.1=de955aa
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Copy them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM: ${{ inputs.from }}
+          RELEASES: ${{ inputs.releases }}
+        run: |
+          set -euo pipefail
+          newest=$(gh api "repos/$FROM/releases/latest" --jq .tag_name)
+          for release in $RELEASES; do last=v${release%%=*}; done
+          [ "$newest" = "$last" ] || { echo "$FROM has $newest as its newest, not $last"; exit 1; }
+          for release in $RELEASES; do
+            tag=v${release%%=*}
+            commit=$(git rev-parse "${release##*=}^{commit}")
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "$tag is here already"
+              continue
+            fi
+            mkdir "$tag"
+            gh release download "$tag" --repo "$FROM" --dir "$tag"
+            ls -l "$tag"
+            # What the updater inside the app checks too.
+            said=$(sed -n 's/^sha512: //p' "$tag/latest.yml")
+            is=$(openssl dgst -sha512 -binary "$tag/BackRow-Setup.exe" | base64 -w0)
+            [ "$said" = "$is" ] || { echo "$tag's installer isn't the one latest.yml names"; exit 1; }
+            gh api "repos/$FROM/releases/tags/$tag" --jq '.body // ""' > notes.md
+            printf '\n\nReleased on %s.\n' "$(gh api "repos/$FROM/releases/tags/$tag" --jq '.published_at[:10]')" >> notes.md
+            title=$(gh api "repos/$FROM/releases/tags/$tag" --jq '.name // .tag_name')
+            gh release create "$tag" "$tag"/* --target "$commit" --title "$title" --notes-file notes.md \
+              --latest="$([ "$tag" = "$newest" ] && echo true || echo false)"
+          done
+
+      - name: Check them where people will download them
+        env:
+          FROM: ${{ inputs.from }}
+          RELEASES: ${{ inputs.releases }}
+        run: |
+          set -euo pipefail
+          here=https://github.com/$GITHUB_REPOSITORY/releases
+          there=https://github.com/$FROM/releases
+          sum() { curl -fsSL --retry 5 --retry-all-errors "$1" | sha256sum; }
+          for release in $RELEASES; do
+            for file in latest.yml BackRow-Setup.exe BackRow-Setup.exe.blockmap; do
+              place=download/v${release%%=*}/$file
+              [ "$(sum "$here/$place")" = "$(sum "$there/$place")" ] || { echo "$place isn't the same"; exit 1; }
+              echo "same: $place"
+            done
+          done
+          for file in latest.yml BackRow-Setup.exe; do
+            place=latest/download/$file
+            [ "$(sum "$here/$place")" = "$(sum "$there/$place")" ] || { echo "$place isn't the same"; exit 1; }
+            echo "same: $place"
+          done

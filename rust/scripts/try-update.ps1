@@ -25,6 +25,21 @@ $helper = "$PSScriptRoot\old-app.mjs"
 $version = (Select-String -Path "$Setup\latest.yml" -Pattern '^version: (.+)$').Matches[0].Groups[1].Value
 if (Test-Path $old) { throw "BackRow is on this PC already" }
 
+# If BackRow closed by itself, Windows wrote down why.
+$began = Get-Date
+$dumps = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\BackRow.exe"
+New-Item $dumps -Force | Out-Null
+Set-ItemProperty $dumps DumpFolder "$Pictures\dumps"
+trap {
+  $said = @{ LogName = "Application"; ProviderName = "Application Error", "Windows Error Reporting", "Application Hang"; StartTime = $began }
+  Get-WinEvent -FilterHashtable $said -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "Windows says: $($_.Message)" }
+  $debugger = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+  Get-ChildItem "$Pictures\dumps" -Filter *.dmp -ErrorAction SilentlyContinue | ForEach-Object {
+    if (Test-Path $debugger) { & $debugger -z $_.FullName -c ".ecxr; kn 40; ~*kn 12; q" | ForEach-Object { Write-Host "dump: $_" } }
+  }
+  break
+}
+
 function Check($what, $is) {
   if (-not $is) { throw "Not so: $what" }
   Write-Host "OK: $what"
@@ -147,9 +162,10 @@ Wait-For "it's the newest version" 30 { -not (Test-Path "$new\updates") }
 
 Click $app 757 33
 Picture "parties"
-Click $app 365 443
+Click $app 365 517
 Start-Sleep 12
 Picture "film"
+Check "it's still running" (-not $app.HasExited)
 
 # ---- an invite link, while it's open ----
 
@@ -181,7 +197,7 @@ Wait-For "it opens again" 60 { Get-Process BackRow -ErrorAction SilentlyContinue
 Start-Sleep 5
 $app = Window
 "left over" | Set-Content "$folder\marker.txt"
-Click $app 663 606
+Click $app 560 606
 Picture "restart"
 Wait-For "the button puts it in" 90 { -not (Test-Path "$folder\marker.txt") -and (Test-Path $program) }
 Wait-For "and opens BackRow again" 60 { Get-Process BackRow -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $app.Id -and $_.MainWindowHandle -ne 0 } }

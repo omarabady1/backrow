@@ -1,0 +1,46 @@
+# Publishes the installer a "Rust player" run made, as it is, where the website's Download button and
+# the app's updates find it. Started by hand once that version has been tried and approved.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The "Rust player" run that made the installer (the number in its address)
+        required: true
+      version:
+        description: Its version, such as 0.4.0
+        required: true
+      notes:
+        description: What's new
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ inputs.run }}
+      VERSION: ${{ inputs.version }}
+      NOTES: ${{ inputs.notes }}
+    steps:
+      - name: Publish it
+        run: |
+          set -euo pipefail
+          built=$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq '[.name, .conclusion, .head_sha] | @tsv')
+          IFS=$'\t' read -r name conclusion commit <<< "$built"
+          [ "$name $conclusion" = "Rust player success" ] || { echo "That run is: $built"; exit 1; }
+          gh run download "$RUN" --name backrow-setup --dir setup
+          cd setup
+          grep -qx "version: $VERSION" latest.yml || { echo "It made another version:"; cat latest.yml; exit 1; }
+          is=$(openssl dgst -sha512 -binary BackRow-Setup.exe | base64 -w0)
+          grep -qxF "sha512: $is" latest.yml || { echo "The installer isn't the one latest.yml names"; exit 1; }
+          # Nobody sees it until all of it is there.
+          gh release create "v$VERSION" BackRow-Setup.exe BackRow-Setup.exe.blockmap latest.yml \
+            --draft --target "$commit" --title "$VERSION" --notes "$NOTES"
+          gh release edit "v$VERSION" --draft=false --latest
