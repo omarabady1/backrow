@@ -1,8 +1,12 @@
 package app.backrow.compose
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -129,8 +133,12 @@ private fun Top(home: Home) = BoxWithConstraints(Modifier.fillMaxWidth()) {
         wide -> 380.dp
         else -> 460.dp
     }
-    if (featured != null) {
-        Backdrop(featured.background, Modifier.height(tall))
+    // Each of the four lists has its own, and they go over into each other.
+    val turns: AnimatedContentTransitionScope<*>.() -> ContentTransform = {
+        appears(TRAVELS) togetherWith fadesAway(TRAVELS) using null
+    }
+    AnimatedContent(featured, transitionSpec = turns, contentKey = { it?.card?.id }) {
+        if (it != null) Backdrop(it.background, Modifier.height(tall))
     }
     Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
         Row(
@@ -143,22 +151,24 @@ private fun Top(home: Home) = BoxWithConstraints(Modifier.fillMaxWidth()) {
             if (short) Categories(home, PaddingValues(start = 10.dp))
         }
         if (!short) Categories(home, PaddingValues(horizontal = Edge))
-        if (featured == null) return@Column
         val clear = when {
             short -> 0.dp
             wide -> 70.dp
             else -> 150.dp
         }
-        Spacer(Modifier.height(clear))
-        Column(
-            Modifier
-                .padding(Edge, 12.dp)
-                .widthIn(max = 520.dp),
-            Arrangement.spacedBy(12.dp),
-        ) {
-            Named(featured.card.name, if (featured.card.name.length > 22) 34 else 46, most = 3)
-            featured.description?.let { Words(it, 15, most = 2) }
-            Pill("Watch it", Paint.Pink) { flight.open(featured.card) }
+        AnimatedContent(featured, transitionSpec = turns, contentKey = { it?.card?.id }) {
+            if (it == null) return@AnimatedContent
+            Column(
+                Modifier
+                    .padding(top = clear)
+                    .padding(Edge, 12.dp)
+                    .widthIn(max = 520.dp),
+                Arrangement.spacedBy(12.dp),
+            ) {
+                Named(it.card.name, if (it.card.name.length > 22) 34 else 46, most = 3)
+                it.description?.let { Words(it, 15, most = 2) }
+                Pill("Watch it", Paint.Pink) { flight.open(it.card) }
+            }
         }
     }
 }

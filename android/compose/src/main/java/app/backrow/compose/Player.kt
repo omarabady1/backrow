@@ -198,19 +198,23 @@ private fun BoxScope.TopBar(s: Movie, room: Room?, panels: Panels) = BoxWithCons
 
 @Composable
 private fun BoxScope.Middle(s: Movie, room: Room?, panels: Panels, touched: () -> Unit) {
-    if (!s.loaded) {
-        val line = when {
-            s.failed -> "This can't be played."
-            else -> s.finding ?: "Opening…"
-        }
-        return Words(line, 17, Ink.text, 500, Modifier.align(Alignment.Center))
+    val line = if (s.failed) "This can't be played." else s.finding ?: "Opening…"
+    Comes(line.takeIf { !s.loaded }, Modifier.align(Alignment.Center), appears(), fadesAway()) {
+        Words(it, 17, Ink.text, 500)
     }
+    AnimatedVisibility(s.loaded, Modifier.align(Alignment.Center), appears(), fadesAway()) {
+        Buttons(s, room, panels, touched)
+    }
+}
+
+/** Playing, and the ways through the movie and between episodes. */
+@Composable
+private fun Buttons(s: Movie, room: Room?, panels: Panels, touched: () -> Unit) {
     val asks = room?.takeIf { it.asksEveryone }
     val ready = asks?.me?.ready == true
     Column(
-        Modifier.align(Alignment.Center),
-        Arrangement.spacedBy(14.dp),
-        Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         BoxWithConstraints {
             val around = 2 + listOf(s.hasBefore, s.hasAfter).count { it }

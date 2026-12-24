@@ -1,6 +1,7 @@
 package app.backrow.compose
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -48,6 +50,8 @@ fun TitleScreen(title: Title, stage: Stage) = BoxWithConstraints(
     val wide = maxWidth > 600.dp
     // A phone on its side: what it's about, and the way to play it, are there without scrolling.
     val short = maxHeight < SHORT
+    // What's there from the start waits for the cover, and what comes later has waited enough.
+    val after = if (remember { title.ready }) 200L else 0L
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 40.dp),
@@ -77,7 +81,7 @@ fun TitleScreen(title: Title, stage: Stage) = BoxWithConstraints(
             }
         }
         // Most of it comes a moment after the page.
-        item("about") { key(title.description != null || title.ready) { About(title) } }
+        item("about") { key(title.description != null || title.ready) { About(title, after) } }
         title.episodes?.let { all ->
             item("seasons") {
                 Column(softly().page().padding(top = 22.dp, bottom = 6.dp), Arrangement.spacedBy(12.dp)) {
@@ -96,6 +100,7 @@ fun TitleScreen(title: Title, stage: Stage) = BoxWithConstraints(
                     13,
                     Ink.faint,
                     modifier = Modifier
+                        .rising(64.dp, after)
                         .page()
                         .padding(top = 20.dp),
                 )
@@ -134,7 +139,14 @@ private fun Head(title: Title, stage: Stage, cover: Dp) = Column(
                 else -> 42
             }
             Named(title.name, size, Modifier.rising(48.dp, 60), most = 4)
-            Column(Modifier.rising(48.dp, 110), Arrangement.spacedBy(8.dp)) {
+            Column(
+                // The name moves up for what's added to it.
+                Modifier
+                    .rising(48.dp, 110)
+                    .fillMaxWidth()
+                    .animateContentSize(settles(COMES)),
+                Arrangement.spacedBy(8.dp),
+            ) {
                 if (title.facts.isNotEmpty()) Words(title.facts, 14, weight = 500)
                 title.rating?.let { Words("IMDb $it", 14, Ink.text, 600) }
             }
@@ -160,9 +172,9 @@ private fun Head(title: Title, stage: Stage, cover: Dp) = Column(
 }
 
 @Composable
-private fun About(title: Title) = Column(
+private fun About(title: Title, after: Long) = Column(
     Modifier
-        .rising(64.dp, 200)
+        .rising(64.dp, after)
         .page()
         .padding(top = 18.dp),
     Arrangement.spacedBy(12.dp),
