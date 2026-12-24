@@ -7,12 +7,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -23,63 +27,172 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.backrow.phone.MovieView
 import app.backrow.phone.Stage
 
+private enum class Tab(val label: String, val icon: String) {
+    Home("Home", Icon.HOME),
+    Search("Search", Icon.SEARCH),
+    Join("Join a party", Icon.PEOPLE),
+    Addons("Addons", Icon.ADDONS),
+    Settings("Settings", Icon.SETTINGS),
+}
+
 @Composable
 fun BackRow(stage: Stage, problem: String) {
     val movie by Movies.now.collectAsState()
     val party by Party.now.collectAsState()
+    val sources by Sources.now.collectAsState()
     val assets = LocalContext.current.assets
+    // Where every list was scrolled to outlives the movie.
+    val places = rememberSaveableStateHolder()
     CompositionLocalProvider(LocalLetters provides remember { Letters(assets) }) {
         LaunchedEffect(movie.isOpen) { stage.watch(movie.isOpen) }
         BackHandler(movie.isOpen || party.room != null) { Movies.leave() }
         Box(Modifier.fillMaxSize()) {
             // Always there, so mpv keeps its screen from one movie to the next.
             AndroidView(::MovieView, Modifier.fillMaxSize())
-            if (movie.isOpen) Player(movie, party.room) else Page(movie, party, problem, stage)
+            val room = party.room
+            when {
+                movie.isOpen -> Player(movie, room)
+                room != null -> WaitingRoom(movie, room, stage)
+                else -> places.SaveableStateProvider("browsing") { Browsing(problem, stage) }
+            }
+            val panel by Browse.panel.collectAsState()
+            panel?.let { EpisodePanel(it) }
+            sources?.let { SourcesOver(it, stage, Addons::open) }
+            Questions(movie)
         }
     }
 }
 
-/** Before the movie: joining or starting a party, and picking what to play. */
+/** Everything there is while no movie or party is open. */
 @Composable
-private fun Page(s: Movie, party: PartyNow, problem: String, stage: Stage) = Box(
-    Modifier
-        .fillMaxSize()
-        .background(Ink.page)
-        .safeDrawingPadding(),
-    contentAlignment = Alignment.TopCenter,
-) {
+private fun Browsing(problem: String, stage: Stage) {
+    var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    var deleting by remember { mutableStateOf<Kept?>(null) }
+    val title by Browse.title.collectAsState()
+    val addons by Addons.now.collectAsState()
+    val tabs = rememberSaveableStateHolder()
+    BackHandler(tab != Tab.Home) { tab = Tab.Home }
     Column(
         Modifier
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp, 28.dp)
-            .widthIn(max = 480.dp)
-            .fillMaxWidth(),
-        Arrangement.spacedBy(18.dp),
+            .fillMaxSize()
+            .background(Ink.page),
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            Arrangement.spacedBy(12.dp),
-            Alignment.CenterVertically,
-        ) {
-            Mark()
-            Loud("Back Row", 30, Modifier.weight(1f))
-            Words("Test version", 14)
+        Box(Modifier.weight(1f)) {
+            tabs.SaveableStateProvider(tab) {
+                when (tab) {
+                    Tab.Home, Tab.Addons -> HomeScreen(stage, Addons::open)
+                    Tab.Search -> SearchScreen()
+                    Tab.Join -> JoinParty { tab = Tab.Home }
+                    Tab.Settings -> SettingsScreen { deleting = it }
+                }
+            }
+            title?.let { TitleScreen(it, stage) }
         }
-        if (problem.isNotEmpty()) Words("The player couldn't start: $problem", 15, Ink.warning)
-        NoticeLine(s)
-        val room = party.room
-        if (room == null) Beginning(party, stage) else WaitingRoom(s, room, stage)
+        if (problem.isNotEmpty()) Note("The player couldn't start: $problem")
+        if (title == null) Tabs(tab) { if (it == Tab.Addons) Addons.open() else tab = it }
+    }
+    addons?.let { AddonsScreen(it) }
+    deleting?.let {
+        Ask(
+            "Delete this movie?",
+            "${it.name} is taken off this phone. To watch it again, it's downloaded again.",
+            "Delete it",
+            "Keep it here",
+            { deleting = null },
+        ) {
+            Settings.delete(it.id)
+            deleting = null
+        }
+    }
+}
+
+@Composable
+private fun Tabs(now: Tab, pick: (Tab) -> Unit) = Row(
+    Modifier
+        .fillMaxWidth()
+        .background(Ink.waiting)
+        .navigationBarsPadding()
+        .height(62.dp),
+) {
+    for (tab in Tab.entries) {
+        val color = if (tab == now) Ink.text else Ink.faint
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .selectable(tab == now, role = Role.Tab) { pick(tab) },
+            Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+            Alignment.CenterHorizontally,
+        ) {
+            Drawing(tab.icon, 24.dp, color)
+            Words(tab.label, 11, color, 600, oneLine = true)
+        }
+    }
+}
+
+/** What the app has to know before it goes on, over whatever is open. */
+@Composable
+private fun Questions(movie: Movie) {
+    val home by Browse.home.collectAsState()
+    val settings by Settings.now.collectAsState()
+    val download by Movies.download.collectAsState()
+    var waits by remember(movie.title) { mutableStateOf(false) }
+    val data = download?.waitsForWifi
+    val torrent = movie.torrent
+    val ended = settings.ended
+    when {
+        data != null && !waits -> Ask(
+            "Use mobile data?",
+            "You're not on Wi-Fi, and $data of this movie still has to be downloaded.",
+            "Download it now",
+            "Wait for Wi-Fi",
+            { waits = true },
+            Movies::allowDownload,
+        )
+        torrent != null -> Over(Movies::forgetTorrent) {
+            Loud(torrent.name, 24, most = 3)
+            val videos = torrent.videos
+            when {
+                videos == null -> Words("Finding people sharing it…", 16)
+                videos.isEmpty() -> Words("There's no movie in it that BackRow can play.", 16)
+                else -> for (video in videos) {
+                    WideButton("${video.name} · ${video.size}", Paint.Dark) {
+                        Movies.playTorrent(video.index)
+                    }
+                }
+            }
+            WideButton("Cancel", Paint.Dark, press = Movies::forgetTorrent)
+        }
+        home.startAgain != null -> Ask(
+            "Start it again?",
+            "The party for ${home.startAgain} has ended. Only start it again if you have the rights " +
+                "to share and watch it.",
+            "I have the rights. Start it",
+            "Not now",
+            { Browse.answer(false) },
+        ) { Browse.answer(true) }
+        ended != null && !movie.isOpen -> Ask(
+            "Keep this movie?",
+            "${ended.name} · ${ended.line}. You can also decide later, in Settings.",
+            "Keep it",
+            "Decide later",
+            Settings::forgetEnded,
+        ) {
+            Settings.keep(ended.id)
+        }
     }
 }
 
@@ -106,31 +219,17 @@ private fun OwnMovie(label: String, stage: Stage) =
     WideButton(label, Paint.Red) { stage.pick(Movies::open) }
 
 @Composable
-private fun Beginning(s: PartyNow, stage: Stage) {
-    var name by rememberSaveable { mutableStateOf("") }
-    var invite by rememberSaveable { mutableStateOf("") }
-    val join = { Party.join(name, invite) }
-    Block {
-        Loud("Watch together", 30)
-        Field("Your name", name, "What friends call you") { name = it }
-        Field(
-            "Your friend's 8-digit code",
-            invite,
-            "0000 0000",
-            KeyboardOptions(keyboardType = KeyboardType.Number),
-            join,
-        ) { invite = it }
-        WideButton(if (s.entering) "One moment…" else "Join them", Paint.Pink, press = join)
-        WideButton("Start a party", Paint.Dark) { Party.start(name) }
-    }
-    Block {
-        Loud("Try it alone", 30)
-        OwnMovie("Choose a movie on this phone", stage)
-    }
-}
-
-@Composable
-private fun WaitingRoom(s: Movie, room: Room, stage: Stage) {
+private fun WaitingRoom(s: Movie, room: Room, stage: Stage) = Column(
+    Modifier
+        .fillMaxSize()
+        .background(Ink.page)
+        .safeDrawingPadding()
+        .verticalScroll(rememberScrollState())
+        .padding(Side, 28.dp)
+        .widthIn(max = 480.dp),
+    Arrangement.spacedBy(14.dp),
+) {
+    NoticeLine(s)
     Block {
         Words("Friends join with this code, on a PC too", 15)
         Loud(room.code ?: "•••• ••••", 52)

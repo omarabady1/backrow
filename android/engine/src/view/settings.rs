@@ -83,7 +83,6 @@ pub enum Command {
     AlwaysKeep {
         on: bool,
     },
-    /// 0 is no limit.
     DownloadLimit {
         kilobytes: u32,
     },

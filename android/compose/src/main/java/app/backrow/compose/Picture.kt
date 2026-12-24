@@ -1,0 +1,83 @@
+package app.backrow.compose
+
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import app.backrow.phone.Native
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.withContext
+
+/** Pictures of addons, decoded no larger than they're shown. The Rust part keeps the files. */
+private object Pictures {
+    private const val KEEP_KB = 64 * 1024
+
+    private val kept = object : LruCache<String, ImageBitmap>(KEEP_KB) {
+        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4 / 1024
+    }
+
+    /** Each waits for its server, but a phone's connection isn't for dozens at a time. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val few = Dispatchers.IO.limitedParallelism(8)
+
+    fun known(address: String, wide: Int): ImageBitmap? = kept.get("$wide $address")
+
+    suspend fun get(address: String, wide: Int): ImageBitmap? = known(address, wide)
+        ?: withContext(few) {
+            Native.picture(address)?.let { decode(it, wide) }?.also { kept.put("$wide $address", it) }
+        }
+
+    private fun decode(file: ByteArray, wide: Int): ImageBitmap? {
+        val about = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(file, 0, file.size, about)
+        var smaller = 1
+        while (about.outWidth / (smaller * 2) >= wide) smaller *= 2
+        val how = BitmapFactory.Options().apply { inSampleSize = smaller }
+        return BitmapFactory.decodeByteArray(file, 0, file.size, how)?.asImageBitmap()
+    }
+}
+
+/** An addon's picture filling its place, and what's [behind] until it's there, or if it never is. */
+@Composable
+fun Picture(
+    address: String?,
+    modifier: Modifier = Modifier,
+    align: Alignment = Alignment.Center,
+    fill: Color = Ink.waiting,
+    scale: ContentScale = ContentScale.Crop,
+    /** For when there's no picture at the first address. */
+    or: String? = null,
+    behind: @Composable () -> Unit = {},
+) = BoxWithConstraints(modifier.background(fill), contentAlignment = Alignment.Center) {
+    val wide = constraints.maxWidth
+    val known = address?.let { Pictures.known(it, wide) }
+    val picture by produceState(known, address, or, wide) {
+        value = listOfNotNull(address, or).firstNotNullOfOrNull { Pictures.get(it, wide) }
+    }
+    val shown = picture
+    if (shown == null) return@BoxWithConstraints Box(contentAlignment = Alignment.Center) { behind() }
+    // One that was waited for comes in softly.
+    val strength by animateFloatAsState(1f, label = "picture")
+    Image(
+        shown,
+        contentDescription = null,
+        Modifier.fillMaxSize(),
+        alignment = align,
+        contentScale = scale,
+        alpha = if (known != null) 1f else strength,
+    )
+}
