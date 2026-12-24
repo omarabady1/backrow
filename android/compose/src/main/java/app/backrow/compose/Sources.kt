@@ -2,6 +2,7 @@ package app.backrow.compose
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,12 +20,15 @@ import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -112,10 +116,35 @@ fun SourcesOver(sheet: SourceSheet, stage: Stage, openAddons: () -> Unit) = Side
         modifier = Modifier.padding(horizontal = Edge),
     )
     val addons = sheet.addons
+    // The list, and what's in its place, each fade in.
+    key(addons?.isEmpty()) { SourceList(addons, sheet, stage, openAddons) }
+    if (addons?.isEmpty() != true) Foot(sheet)
+}
+
+/** What a source in the list is called, unlike the headings and notes between them. */
+private fun place(addon: Int, stream: Int) = "source $addon $stream"
+
+@Composable
+private fun ColumnScope.SourceList(
+    addons: List<SourceAddon>?,
+    sheet: SourceSheet,
+    stage: Stage,
+    openAddons: () -> Unit,
+) {
+    val list = rememberLazyListState()
+    val chosen = addons.orEmpty().withIndex().firstNotNullOfOrNull { (at, addon) ->
+        addon.streams.indexOfFirst { it.on }.takeIf { it >= 0 }?.let { place(at, it) }
+    }
     LazyColumn(
         Modifier
             .weight(1f)
-            .fillMaxWidth(),
+            .fillMaxWidth()
+            .rising(0.dp)
+            .clipToBounds()
+            .marks(list, chosen, Ink.waiting, Ink.accent, Orientation.Vertical, Edge) {
+                it.toString().startsWith("source")
+            },
+        list,
         contentPadding = PaddingValues(Edge, 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -124,14 +153,13 @@ fun SourcesOver(sheet: SourceSheet, stage: Stage, openAddons: () -> Unit) = Side
             addons.isEmpty() -> item { NoSources(sheet.isPlaying, stage, openAddons) }
             else -> addons.forEachIndexed { at, addon ->
                 item { Words(addon.name, 16, Ink.text, 700, Modifier.padding(top = 8.dp)) }
-                itemsIndexed(addon.streams) { i, source ->
+                itemsIndexed(addon.streams, { i, _ -> place(at, i) }) { i, source ->
                     SourceLine(source) { Sources.choose(at, i) }
                 }
                 addon.note?.let { item { Words(it, 14, Ink.faint) } }
             }
         }
     }
-    if (addons?.isEmpty() != true) Foot(sheet)
 }
 
 @Composable
@@ -160,7 +188,6 @@ private fun SourceLine(source: Source, press: () -> Unit) = Column(
     Modifier
         .fillMaxWidth()
         .clip(Corner)
-        .background(if (source.on) Ink.accent else Ink.waiting)
         .selectable(source.on, role = Role.RadioButton, onClick = press)
         .padding(16.dp, 12.dp),
     Arrangement.spacedBy(6.dp),
@@ -171,7 +198,7 @@ private fun SourceLine(source: Source, press: () -> Unit) = Column(
         Tag(if (source.isTorrent) "Torrent" else "Direct")
     }
     Words(source.name, 15, Ink.text, 600, most = 3)
-    source.about?.let { Words(it, 13, if (source.on) Ink.text else Ink.muted, most = 4) }
+    source.about?.let { Words(it, 13, changing(if (source.on) Ink.text else Ink.muted), most = 4) }
 }
 
 @Composable
@@ -219,7 +246,7 @@ fun Head(title: String, label: String, close: () -> Unit) = Row(
     RoundButton(Icon.CLOSE, label, 48.dp, 22.dp, Ink.raised, press = close)
 }
 
-/** Fills an upright phone, and stands at the side of a movie. */
+/** Fills an upright phone, and stands at the side of a movie. In [Comes] it slides in and out. */
 @Composable
 fun SidePanel(
     close: () -> Unit,
@@ -231,6 +258,7 @@ fun SidePanel(
         Box(
             Modifier
                 .fillMaxSize()
+                .comes(appears(GENTLY), fadesAway(GOES_GENTLY))
                 .background(Color.Black.copy(alpha = 0.5f))
                 .solid(close),
         )
@@ -240,6 +268,7 @@ fun SidePanel(
             .align(Alignment.CenterEnd)
             .let { if (beside) it.width(400.dp) else it.fillMaxWidth() }
             .fillMaxHeight()
+            .comes(FromTheSide, ToTheSide)
             .background(Ink.page)
             .solid()
             .displayCutoutPadding()

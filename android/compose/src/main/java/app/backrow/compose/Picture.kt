@@ -53,6 +53,8 @@ private object Pictures {
     }
 }
 
+private val Sizes = listOf(128, 256, 512, 1024, 2048)
+
 /** An addon's picture filling its place, and what's [behind] until it's there, or if it never is. */
 @Composable
 fun Picture(
@@ -65,7 +67,8 @@ fun Picture(
     or: String? = null,
     behind: @Composable () -> Unit = {},
 ) = BoxWithConstraints(modifier.background(fill), contentAlignment = Alignment.Center) {
-    val wide = constraints.maxWidth
+    // One of a few sizes, so that a picture that's growing isn't decoded again and again.
+    val wide = Sizes.find { it >= constraints.maxWidth } ?: Sizes.last()
     val known = address?.let { Pictures.known(it, wide) }
     val picture by produceState(known, address, or, wide) {
         value = listOfNotNull(address, or).firstNotNullOfOrNull { Pictures.get(it, wide) }
@@ -74,7 +77,7 @@ fun Picture(
     if (shown == null) return@BoxWithConstraints Box(contentAlignment = Alignment.Center) { behind() }
     // One that was waited for comes in softly.
     val strength = remember { Animatable(if (known != null) 1f else 0f) }
-    LaunchedEffect(Unit) { strength.animateTo(1f) }
+    LaunchedEffect(Unit) { strength.animateTo(1f, settles(TRAVELS)) }
     Image(
         shown,
         contentDescription = null,

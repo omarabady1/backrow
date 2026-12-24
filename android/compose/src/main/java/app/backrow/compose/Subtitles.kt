@@ -1,8 +1,10 @@
 package app.backrow.compose
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,7 +23,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -36,7 +42,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -174,7 +184,7 @@ fun BoxScope.SubtitleMenu(addFile: () -> Unit, close: () -> Unit) {
             Settings(menu)
         } else {
             Segments(menu.tabs.map { it.id to tabName(it) }, tab) { tab = it }
-            menu.tabs.find { it.id == tab }?.let { Rows(it, addFile) }
+            menu.tabs.find { it.id == tab }?.let { key(it.id) { Rows(it, addFile) } }
         }
     }
 }
@@ -183,11 +193,22 @@ private fun tabName(tab: SubtitleTab) =
     if (tab.count == null) tab.name else "${tab.name}  ${tab.count}"
 
 @Composable
-private fun Rows(tab: SubtitleTab, addFile: () -> Unit) = LazyColumn(
-    Modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(4.dp),
-) {
-    items(tab.rows) { ChoiceRow(it) }
+private fun Rows(tab: SubtitleTab, addFile: () -> Unit) {
+    val list = rememberLazyListState()
+    val chosen = tab.rows.indexOfFirst { it.on }
+    LazyColumn(
+        Modifier
+            .fillMaxWidth()
+            .rising(0.dp)
+            .clipToBounds()
+            .marks(list, chosen, Ink.waiting, Ink.pink, Orientation.Vertical) { it is Int },
+        list,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) { listed(tab, addFile) }
+}
+
+private fun LazyListScope.listed(tab: SubtitleTab, addFile: () -> Unit) {
+    itemsIndexed(tab.rows, { i, _ -> i }) { _, row -> ChoiceRow(row) }
     tab.note?.let {
         item {
             Words(
@@ -209,13 +230,13 @@ private fun ChoiceRow(row: SubtitleRow) = Row(
         .fillMaxWidth()
         .heightIn(min = 48.dp)
         .clip(Corner)
-        .background(if (row.on) Ink.pink else Ink.waiting)
         .selectable(row.on, role = Role.RadioButton) { Subtitles.pick(row) }
         .padding(14.dp, 8.dp),
     Arrangement.spacedBy(10.dp),
     Alignment.CenterVertically,
 ) {
-    val (strong, soft) = if (row.on) Ink.page to Ink.accent else Ink.text to Ink.muted
+    val strong = changing(if (row.on) Ink.page else Ink.text)
+    val soft = changing(if (row.on) Ink.accent else Ink.muted)
     Column(Modifier.weight(1f)) {
         // The end of a file's name tells one from another, so it may take two lines.
         Words(row.name, 14, strong, if (row.on) 700 else 500)
@@ -223,7 +244,7 @@ private fun ChoiceRow(row: SubtitleRow) = Row(
     }
     when {
         row.loading -> Words("Loading…", 12, soft)
-        row.on -> Drawing(Icon.CHECK, 18.dp, strong)
+        else -> Ticked(row.on) { Drawing(Icon.CHECK, 18.dp, Ink.page) }
     }
 }
 
@@ -299,13 +320,26 @@ private fun Segments(
     now: String,
     modifier: Modifier = Modifier.fillMaxWidth(),
     pick: (String) -> Unit,
-) = Row(
-    modifier
-        .height(40.dp)
-        .clip(Corner)
-        .background(Ink.raised)
-        .padding(2.dp),
 ) {
+    val at = all.indexOfFirst { it.first == now }.coerceAtLeast(0)
+    val mark by animateFloatAsState(at.toFloat(), settles(COMES), label = "mark")
+    Row(
+        modifier
+            .height(40.dp)
+            .clip(Corner)
+            .background(Ink.raised)
+            .padding(2.dp)
+            // The mark slides over to the one that's chosen.
+            .drawBehind {
+                val wide = size.width / all.size
+                val round = CornerRadius(6.dp.toPx())
+                drawRoundRect(Ink.accent, Offset(mark * wide, 0f), Size(wide, size.height), round)
+            },
+    ) { Parts(all, now, pick) }
+}
+
+@Composable
+private fun RowScope.Parts(all: List<Pair<String, String>>, now: String, pick: (String) -> Unit) {
     for ((id, name) in all) {
         val on = id == now
         Box(
@@ -313,10 +347,9 @@ private fun Segments(
                 .weight(1f)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(6.dp))
-                .background(if (on) Ink.accent else Color.Transparent)
                 .selectable(on, role = Role.RadioButton) { pick(id) },
             contentAlignment = Alignment.Center,
-        ) { Words(name, 13, if (on) Ink.text else Ink.muted, 500, oneLine = true) }
+        ) { Words(name, 13, changing(if (on) Ink.text else Ink.muted), 500, oneLine = true) }
     }
 }
 

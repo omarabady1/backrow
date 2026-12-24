@@ -1,0 +1,283 @@
+package app.backrow.compose
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.BoundsTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/*
+ * How things move, as in the Windows app: springs that arrive and stop, without a bounce. They take
+ * about as many seconds as they're named with, and leaving is a little quicker than coming.
+ */
+
+const val COMES = 0.3f
+const val GOES = 0.24f
+
+/** For what the eye follows further: the panels at the side, and messages. */
+const val GENTLY = 0.45f
+const val GOES_GENTLY = 0.4f
+
+/** For a poster on its way between its row and the title's page. */
+const val TRAVELS = 0.4f
+
+fun <T> settles(seconds: Float, closeEnough: T? = null): FiniteAnimationSpec<T> {
+    val pace = 2 * PI.toFloat() / seconds
+    return spring(dampingRatio = 1f, stiffness = pace * pace, visibilityThreshold = closeEnough)
+}
+
+private fun moves(seconds: Float) = settles(seconds, IntOffset.VisibilityThreshold)
+
+private fun fades(seconds: Float) = settles(seconds, 0.01f)
+
+fun appears(seconds: Float = COMES): EnterTransition = fadeIn(fades(seconds))
+
+fun fadesAway(seconds: Float = GOES): ExitTransition = fadeOut(fades(seconds))
+
+/** Comes up from this far below as it fades in. */
+@Composable
+fun rises(far: Dp, seconds: Float = COMES): EnterTransition {
+    val px = with(LocalDensity.current) { far.roundToPx() }
+    return slideInVertically(moves(seconds)) { px } + appears(seconds)
+}
+
+/** Leaves the way [rises] came. */
+@Composable
+fun sinks(far: Dp, seconds: Float = GOES): ExitTransition {
+    val px = with(LocalDensity.current) { far.roundToPx() }
+    return slideOutVertically(moves(seconds)) { px } + fadesAway(seconds)
+}
+
+/** Slides in from the side of the screen, and is solid all the way. */
+val FromTheSide = slideInHorizontally(moves(GENTLY)) { it }
+val ToTheSide = slideOutHorizontally(moves(GOES_GENTLY)) { it }
+
+/** Makes room for itself as it fades in, and gives it back. */
+fun opens(): EnterTransition = expandVertically(settles(TRAVELS, IntSize.VisibilityThreshold)) + appears()
+
+fun closes(): ExitTransition = shrinkVertically(settles(GOES, IntSize.VisibilityThreshold)) + fadesAway()
+
+/** What's coming or going around here, so that its parts can each do that their own way. */
+private val LocalComing = compositionLocalOf<AnimatedVisibilityScope?> { null }
+
+private class Last<T>(var what: T?)
+
+/**
+ * Shows [content] while there's something to show. On its way out it still has what was there last.
+ * Without an [enter] and [exit] its parts move by themselves, with [comes].
+ */
+@Composable
+fun <T : Any> Comes(
+    what: T?,
+    modifier: Modifier = Modifier,
+    enter: EnterTransition = EnterTransition.None,
+    exit: ExitTransition = ExitTransition.None,
+    content: @Composable AnimatedVisibilityScope.(T) -> Unit,
+) {
+    val last = remember { Last(what) }
+    if (what != null) last.what = what
+    AnimatedVisibility(what != null, modifier, enter, exit) {
+        CompositionLocalProvider(LocalComing provides this) {
+            last.what?.let { content(it) }
+        }
+    }
+}
+
+/** A part of what [Comes] shows, with a way of its own. */
+@Composable
+fun Modifier.comes(enter: EnterTransition, exit: ExitTransition): Modifier =
+    LocalComing.current?.run { this@comes.animateEnterExit(enter, exit) } ?: this
+
+/** Comes up from this far below as it fades in, once, [after] so many milliseconds. */
+@Composable
+fun Modifier.rising(far: Dp, after: Long = 0): Modifier {
+    // In a list it can be scrolled away and back.
+    var came by rememberSaveable { mutableStateOf(false) }
+    val there = remember { Animatable(if (came) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (came) return@LaunchedEffect
+        delay(after)
+        came = true
+        there.animateTo(1f, settles(COMES))
+    }
+    return graphicsLayer {
+        alpha = there.value
+        translationY = (1 - there.value) * far.toPx()
+    }
+}
+
+/** A list's item that fades in and out, while the others make room. */
+fun LazyItemScope.softly(): Modifier =
+    Modifier.animateItem(settles(COMES), settles(TRAVELS), settles(GOES))
+
+@Composable
+fun changing(color: Color): Color {
+    val now by animateColorAsState(color, settles(COMES), label = "color")
+    return now
+}
+
+/**
+ * How a poster goes up into its title's page, and back into its row. Only the one that was pressed
+ * is matched with the page's cover, so another one can't be left in front of a page.
+ */
+@Stable
+class Flight(private val scope: SharedTransitionScope, private val later: CoroutineScope) {
+    /** Which poster was pressed. Nothing when the page was opened another way. */
+    private var from by mutableStateOf<String?>(null)
+    var isOpen by mutableStateOf(false)
+
+    /** Counts the pages, so that each begins at its top. */
+    var number by mutableIntStateOf(0)
+        private set
+
+    private val way = BoundsTransform { _, _ -> settles(TRAVELS, Rect.VisibilityThreshold) }
+
+    fun open(card: Card, place: String? = null) {
+        from = place
+        number += 1
+        later.launch {
+            // The poster has to be measured as the one that goes, before the page is there.
+            repeat(2) { withFrameNanos {} }
+            Browse.open(card)
+        }
+    }
+
+    /** The poster in its row. */
+    @Composable
+    fun leaves(modifier: Modifier, place: String): Modifier = if (from != place) modifier else with(scope) {
+        modifier.sharedElementWithCallerManagedVisibility(
+            rememberSharedContentState(place),
+            !isOpen,
+            way,
+            clipInOverlayDuringTransition = OverlayClip(Corner),
+        )
+    }
+
+    /** The cover on the page. */
+    @Composable
+    fun arrives(modifier: Modifier): Modifier {
+        val place = from
+        val page = LocalComing.current
+        if (number == 0) return modifier
+        if (place == null || page == null) return modifier.rising(120.dp)
+        return with(scope) {
+            modifier.sharedElement(
+                rememberSharedContentState(place),
+                page,
+                way,
+                clipInOverlayDuringTransition = OverlayClip(Corner),
+            )
+        }
+    }
+}
+
+val LocalFlight = staticCompositionLocalOf<Flight> { error("Not on a browsing screen") }
+
+/** The mark's way from the place it had, as a part of that way that goes to nothing. */
+private class Slide(val from: Float, val longer: Float) {
+    val left = Animatable(1f)
+    val place get() = from * left.value
+    val length get() = longer * left.value
+}
+
+private class Marked(var key: Any?, var slide: Slide)
+
+/**
+ * The fill of a list's items, and the mark of the chosen one, which slides over when another is
+ * chosen. [isOne]: whether the item with this key is one to choose. The items have no fill of their
+ * own then, and their keys tell them apart.
+ */
+@Composable
+fun Modifier.marks(
+    list: LazyListState,
+    chosen: Any?,
+    fill: Color,
+    mark: Color,
+    way: Orientation,
+    beside: Dp = 0.dp,
+    isOne: (Any) -> Boolean = { true },
+): Modifier {
+    fun find(key: Any?): LazyListItemInfo? =
+        list.layoutInfo.visibleItemsInfo.find { it.key == key }
+    val marked = remember { Marked(chosen, Slide(0f, 0f)) }
+    if (marked.key != chosen) {
+        // Where the list is scrolled to now is enough: it's drawn again when that changes.
+        Snapshot.withoutReadObservation {
+            val (old, new) = find(marked.key) to find(chosen)
+            val before = marked.slide
+            marked.key = chosen
+            marked.slide = if (old == null || new == null) {
+                Slide(0f, 0f)
+            } else {
+                Slide(old.offset + before.place - new.offset, old.size + before.length - new.size)
+            }
+        }
+    }
+    val slide = marked.slide
+    LaunchedEffect(slide) { slide.left.animateTo(0f, settles(COMES)) }
+    return drawBehind {
+        val round = CornerRadius(CORNER.toPx())
+        val aside = beside.toPx()
+        fun block(from: Float, long: Float, color: Color) {
+            val at = from - list.layoutInfo.viewportStartOffset
+            if (way == Orientation.Horizontal) {
+                drawRoundRect(color, Offset(at, aside), Size(long, size.height - 2 * aside), round)
+            } else {
+                drawRoundRect(color, Offset(aside, at), Size(size.width - 2 * aside, long), round)
+            }
+        }
+        for (item in list.layoutInfo.visibleItemsInfo) {
+            if (isOne(item.key)) block(item.offset.toFloat(), item.size.toFloat(), fill)
+        }
+        find(chosen)?.let { block(it.offset + slide.place, it.size + slide.length, mark) }
+    }
+}

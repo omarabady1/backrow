@@ -35,6 +35,7 @@ else:
 phone = Phone(Path(pictures))
 print(shell(f"am start -W -n {ACTIVITY} --es server http://127.0.0.1:8787"))
 
+phone.tap("Search", 60)
 phone.tap("Open a file", 60)
 time.sleep(3)
 phone.picture("1-choosing")

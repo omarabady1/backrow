@@ -126,10 +126,8 @@ tap("Your name, for friends in a party")
 shell("input text Omar")
 time.sleep(1)
 tap("Save")
-tap("Home")
-shell("input swipe 500 1700 500 900 400")
-time.sleep(1)
-picture("1-home")
+tap("Search")
+picture("1-search")
 
 
 def choose(name):

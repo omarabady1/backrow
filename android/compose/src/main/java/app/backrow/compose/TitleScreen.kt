@@ -1,6 +1,7 @@
 package app.backrow.compose
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,8 +22,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -56,16 +60,17 @@ fun TitleScreen(title: Title, stage: Stage) = BoxWithConstraints(
                 }
             }
         }
-        item("about") { About(title) }
+        // Most of it comes a moment after the page.
+        item("about") { key(title.description != null || title.ready) { About(title) } }
         title.episodes?.let { all ->
             item("seasons") {
-                Column(Modifier.page().padding(top = 22.dp, bottom = 6.dp), Arrangement.spacedBy(12.dp)) {
+                Column(softly().page().padding(top = 22.dp, bottom = 6.dp), Arrangement.spacedBy(12.dp)) {
                     Loud("Episodes", 30)
                     if (all.seasons.size > 1) Seasons(all, Browse::season)
                 }
             }
             items(all.episodes, { it.id }) {
-                EpisodeLine(it, Modifier.page()) { Browse.play(it.id) }
+                EpisodeLine(it, softly().page()) { Browse.play(it.id) }
             }
         }
         title.from?.let {
@@ -98,9 +103,10 @@ private fun Head(title: Title, stage: Stage, wide: Boolean) = Column(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
+        // The cover comes up from the poster that was pressed, and the rest rises after it.
         Picture(
             title.poster,
-            Modifier
+            LocalFlight.current.arrives(Modifier)
                 .width(if (wide) 150.dp else 112.dp)
                 .aspectRatio(2f / 3)
                 .clip(Corner),
@@ -111,24 +117,36 @@ private fun Head(title: Title, stage: Stage, wide: Boolean) = Column(
                 title.name.length > 16 -> 32
                 else -> 42
             }
-            Loud(title.name, size, most = 4)
-            if (title.facts.isNotEmpty()) Words(title.facts, 14, weight = 500)
-            title.rating?.let { Words("IMDb $it", 14, Ink.text, 600) }
+            Loud(title.name, size, Modifier.rising(48.dp, 60), most = 4)
+            Column(Modifier.rising(48.dp, 110), Arrangement.spacedBy(8.dp)) {
+                if (title.facts.isNotEmpty()) Words(title.facts, 14, weight = 500)
+                title.rating?.let { Words("IMDb $it", 14, Ink.text, 600) }
+            }
         }
     }
-    if (title.problem != null) {
-        Words(title.problem, 15, Ink.warning, 500)
-    } else {
-        WideButton(title.play, Paint.Red) { if (title.ready) Browse.play() }
-    }
-    WideButton("Use a file on your phone", Paint.Dark) {
-        stage.pick { Movies.open(it, forTitle = true) }
+    Column(Modifier.rising(48.dp, 160), Arrangement.spacedBy(16.dp)) {
+        if (title.problem != null) {
+            Words(title.problem, 15, Ink.warning, 500)
+        } else {
+            val strength by animateFloatAsState(
+                if (title.ready) 1f else 0.5f,
+                settles(COMES),
+                label = "ready",
+            )
+            WideButton(title.play, Paint.Red, Modifier.fillMaxWidth().alpha(strength)) {
+                if (title.ready) Browse.play()
+            }
+        }
+        WideButton("Use a file on your phone", Paint.Dark) {
+            stage.pick { Movies.open(it, forTitle = true) }
+        }
     }
 }
 
 @Composable
 private fun About(title: Title) = Column(
     Modifier
+        .rising(64.dp, 200)
         .page()
         .padding(top = 18.dp),
     Arrangement.spacedBy(12.dp),
@@ -159,7 +177,7 @@ fun EpisodeLine(
     modifier
         .padding(vertical = 5.dp)
         .clip(Corner)
-        .background(if (playing) Ink.accent else Ink.waiting)
+        .background(changing(if (playing) Ink.accent else Ink.waiting))
         .clickable(role = Role.Button, onClickLabel = "Play", onClick = press)
         .padding(10.dp),
     Arrangement.spacedBy(14.dp),

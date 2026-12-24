@@ -122,7 +122,14 @@ private fun Messages(chat: List<Said>, modifier: Modifier) {
             val at = chat.lastIndex - it
             // The next ones by the same person go without their name.
             val named = at == 0 || chat[at - 1].who != chat[at].who
-            Message(chat[at], named, Modifier.padding(top = if (named) 9.dp else 5.dp))
+            Message(
+                chat[at],
+                named,
+                // A new one fades in while the others make room for it.
+                Modifier
+                    .animateItem(settles(COMES), settles(COMES), settles(GOES))
+                    .padding(top = if (named) 9.dp else 5.dp),
+            )
         }
     }
 }

@@ -1,6 +1,7 @@
 package app.backrow.compose
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -37,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
@@ -74,8 +76,15 @@ class Panels {
     /** What was just done to the movie. */
     var news by mutableStateOf<Deed?>(null)
 
-    /** How much of the screen the panel at the side takes. */
-    val sideWidth get() = if (side == null) 0.dp else SIDE_WIDTH
+    /** How much of the screen the panel at the side takes, while it comes and goes too. */
+    @Composable
+    fun takes(): Dp {
+        val seconds = if (side == null) GOES_GENTLY else GENTLY
+        val now by animateDpAsState(if (side == null) 0.dp else SIDE_WIDTH, settles(seconds), label = "side")
+        // A spring may end a hair under it.
+        return now.coerceAtLeast(0.dp)
+    }
+
     private var readTo by mutableLongStateOf(-1)
     private var heardTo = -1L
     private var toldOf: Long? = null
@@ -128,9 +137,9 @@ fun rememberPanels(room: Room?): Panels = remember(room?.id) { Panels() }
 fun PartyLayer(party: PartyNow, panels: Panels, pickFile: () -> Unit) {
     val room = party.room
     BackHandler(panels.side != null) { panels.side = null }
-    if (room != null && panels.hostTools) HostTools(panels, pickFile)
-    panels.question?.let { QuestionCard(it, room) { panels.question = null } }
-    party.closed?.let { Goodbye(it) }
+    Comes(Unit.takeIf { room != null && panels.hostTools }) { HostTools(panels, pickFile) }
+    Comes(panels.question) { QuestionCard(it, room) { panels.question = null } }
+    Comes(party.closed) { Goodbye(it) }
 }
 
 /** The party's own buttons over the movie. */
@@ -147,11 +156,9 @@ fun PartyButtons(room: Room, panels: Panels) {
         RoundButton(Icon.CHAT, if (unread) "Chat, new messages" else "Chat", 48.dp, 24.dp) {
             panels.side = Side.Chat
         }
-        if (unread) {
+        Ticked(unread, Modifier.align(Alignment.TopEnd).padding(8.dp)) {
             Box(
                 Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
                     .size(10.dp)
                     .clip(CircleShape)
                     .background(Ink.accent),
@@ -164,31 +171,35 @@ fun PartyButtons(room: Room, panels: Panels) {
 @Composable
 fun News(room: Room, panels: Panels) {
     val stays = room.deed.takeIf { room.hasCompany && it?.lasts == true }
-    (panels.news ?: stays)?.let { Loud(it.line, 26) }
+    Comes(panels.news ?: stays, enter = appears(), exit = fadesAway()) { Loud(it.line, 26) }
 }
 
 /** What the party has over the movie, besides the controls. */
 @Composable
 fun BoxScope.PartyOver(room: Room, panels: Panels, controls: Boolean) {
     // With the controls, it's under the movie's title.
-    panels.news?.takeIf { !controls }?.let {
+    Comes(panels.news?.takeIf { !controls }, enter = appears(), exit = fadesAway()) {
         Loud(it.line, 26, Modifier.safeDrawingPadding().padding(24.dp, 16.dp))
     }
-    panels.heard?.let {
-        Box(
-            Modifier
-                .align(Alignment.TopEnd)
-                .safeDrawingPadding()
-                .padding(end = 24.dp + panels.sideWidth, top = 72.dp),
-        ) { Heard(it) { panels.side = Side.Chat } }
+    Comes(
+        panels.heard,
+        Modifier
+            .align(Alignment.TopEnd)
+            .safeDrawingPadding()
+            .padding(end = 24.dp + panels.takes(), top = 72.dp),
+        rises(24.dp, GENTLY),
+        sinks(24.dp, GOES_GENTLY),
+    ) { said ->
+        Heard(said) { panels.side = Side.Chat }
     }
-    Box(Modifier.align(Alignment.TopEnd)) { SidePanel(room, panels) }
+    Comes(panels.side, Modifier.align(Alignment.TopEnd), FromTheSide, ToTheSide) {
+        SidePanel(it, room, panels)
+    }
 }
 
 /** The people or the chat, at the side of the movie. The rest of the screen is still the movie's. */
 @Composable
-private fun SidePanel(room: Room, panels: Panels) {
-    val side = panels.side ?: return
+private fun SidePanel(side: Side, room: Room, panels: Panels) {
     val typing = isTyping()
     Column(
         Modifier
@@ -240,12 +251,12 @@ private fun SideHead(room: Room, side: Side, panels: Panels) = Row(
         Modifier
             .height(44.dp)
             .clip(Corner)
-            .background(if (side == to) Ink.raised else Color.Transparent)
+            .background(changing(if (side == to) Ink.raised else Ink.raised.copy(alpha = 0f)))
             .clickable(role = Role.Tab) { panels.side = to }
             .semantics { selected = side == to }
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
-    ) { Words(label, 15, if (side == to) Ink.text else Ink.muted, 700) }
+    ) { Words(label, 15, changing(if (side == to) Ink.text else Ink.muted), 700) }
     Tab("Chat", Side.Chat)
     Tab("${room.here} here", Side.People)
     Spacer(Modifier.weight(1f))

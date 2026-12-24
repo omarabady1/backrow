@@ -1,6 +1,7 @@
 package app.backrow.compose
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -20,9 +22,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -88,9 +90,11 @@ object Addons {
 fun AddonsScreen(page: AddonPage) = FullPage("Addons", Addons::close) {
     BackHandler(onBack = Addons::close)
     NewAddon(page)
-    when (val all = page.addons) {
-        null -> Words("Loading…", 15)
-        else -> for (addon in all) AddonBlock(addon)
+    Column(Modifier.animateContentSize(settles(TRAVELS)), Arrangement.spacedBy(12.dp)) {
+        when (val all = page.addons) {
+            null -> Words("Loading…", 15)
+            else -> for (addon in all) key(addon.id) { AddonBlock(addon) }
+        }
     }
     Block {
         Words(
