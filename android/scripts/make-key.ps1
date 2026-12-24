@@ -7,6 +7,8 @@ param(
     [string]$Repo = "omarabady1/backrow"
 )
 $ErrorActionPreference = "Stop"
+# Otherwise Windows PowerShell may put three bytes of its own before what gh is given.
+[Console]::InputEncoding = New-Object Text.UTF8Encoding $false
 $key = "$Folder\BackRow.p12"
 $passwordFile = "$Folder\password.txt"
 $git = Split-Path (Split-Path (Get-Command git).Source)
