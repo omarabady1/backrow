@@ -1,0 +1,15 @@
+[package]
+name = "backrow-rune"
+version = "0.1.0"
+edition = "2024"
+description = "The Android test app with its screens in Rust, drawn by Rune"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+backrow-phone = { path = "../engine" }
+# The same commit as the Windows app's.
+rune = { git = "https://github.com/anomalyco/rune", rev = "be20cf71678a4cc1f1707ab4b9d2d27d3c920249" }

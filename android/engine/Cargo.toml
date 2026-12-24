@@ -1,0 +1,28 @@
+[package]
+name = "backrow-phone"
+version = "0.1.0"
+edition = "2024"
+description = "What both Android test apps share: mpv, the room, and staying in step"
+license = "MIT"
+publish = false
+
+[lib]
+# The cdylib is for the Kotlin app; the Rune one links the rlib.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+getrandom = "0.3"
+libloading = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tungstenite = { version = "0.28", features = ["native-tls"] }
+ureq = { version = "3", default-features = false, features = ["gzip", "native-tls"] }
+url = "2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = { version = "0.15", default-features = false }
+jni = "0.21"
+libc = "0.2"
+log = "0.4"
+# Android has no OpenSSL of its own for apps, so it's built in.
+native-tls = { version = "0.2", features = ["vendored"] }

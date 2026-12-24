@@ -1,0 +1,149 @@
+# Builds the two Android test apps, one with its screens in Rust and one in Kotlin, and goes through
+# each on an emulator with a friend in the party.
+name: Android test apps
+
+on:
+  push:
+    branches: [android-test-apps]
+    paths:
+      - android/**
+      - "!android/*.md"
+      - .github/workflows/android-test-apps.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: android
+
+jobs:
+  rust:
+    strategy:
+      matrix:
+        abi: [x86_64, arm64-v8a]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            android/target
+          key: android-${{ matrix.abi }}-${{ hashFiles('android/Cargo.lock', 'android/rust-toolchain.toml') }}
+      - run: ./build-rust.sh ${{ matrix.abi }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-${{ matrix.abi }}
+          path: |
+            android/compose/build/rust
+            android/rune/app/build/rust
+            android/rune/app/build/rune-host
+
+  friend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            android/target
+          key: android-friend-${{ hashFiles('android/Cargo.lock', 'android/rust-toolchain.toml') }}
+      - run: cargo test --locked -p backrow-phone
+      - run: cargo build --locked -p backrow-phone --example friend
+      - uses: actions/upload-artifact@v4
+        with:
+          name: friend
+          path: android/target/debug/examples/friend
+
+  apps:
+    needs: rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rust-*
+          merge-multiple: true
+          path: android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.4
+      - run: gradle --console=plain --continue assembleRelease
+      - name: Gather them
+        run: |
+          mkdir -p apps
+          cp rune/app/build/outputs/apk/release/rune-release.apk apps/
+          cp compose/build/outputs/apk/release/compose-release.apk apps/
+          ls -l apps
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apps
+          path: android/apps
+
+  try:
+    name: try (${{ matrix.name }})
+    needs: [apps, friend]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: rune, app: rune, env: RUNE_GPU_LOG=1 }
+          - { name: rune-gl, app: rune, env: RUNE_GPU_LOG=1;RUNE_GPU_BACKEND=gl }
+          - { name: compose, app: compose, env: "" }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: apps
+          path: android/apps
+      - uses: actions/download-artifact@v4
+        with:
+          name: friend
+          path: android/apps
+      - name: Let the emulator use the processor
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          chmod +x apps/friend
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libmpv2 python3-pil
+      - name: Open a room server
+        working-directory: .
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          (cd server && nohup npx wrangler dev --port 8787 > /tmp/server.log 2>&1 &)
+          timeout 60 sh -c 'until curl -sf -X POST http://127.0.0.1:8787/api/rooms > /dev/null; do sleep 1; done'
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 android/scripts/check.py ${{ matrix.app }} android/apps/${{ matrix.app }}-release.apk android/apps/friend android/pictures "${{ matrix.env }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures-${{ matrix.name }}
+          path: android/pictures

@@ -1,0 +1,242 @@
+package app.backrow.compose
+
+import android.content.res.AssetManager
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** The Windows app's colours, from `ink` in its `widgets.rs`. */
+object Ink {
+    val text = Color(0xFFFFFFFF)
+    val muted = Color(0xFFFFD3CD)
+    val faint = Color(0xFFD9A09B)
+    val page = Color(0xFF2A070B)
+    val accent = Color(0xFFC81E27)
+    val pink = Color(0xFFFFD3CD)
+    val warning = Color(0xFFF2B84B)
+    val raised = Color(0xFF4A1117)
+    val waiting = Color(0xFF3B0C12)
+    val night = Color(0xFF180306)
+}
+
+/** The drawings on buttons, from `icon` there. */
+object Icon {
+    const val PLAY = "M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z"
+    const val PAUSE = "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"
+    const val BACK = "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"
+    const val FORWARD = "M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"
+    const val LEFT = "M14.5 5.5L8 12l6.5 6.5"
+    const val CHECK = "M5 12.5l4.5 4.5L19 7"
+    const val TRACKS =
+        "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM7 12.5h4M13.5 12.5H17M7 15.5h7"
+}
+
+val Corner = RoundedCornerShape(8.dp)
+
+class Letters(assets: AssetManager) {
+    @OptIn(ExperimentalTextApi::class)
+    val plain = FontFamily(
+        listOf(400, 500, 600, 700).map {
+            Font(
+                "SchibstedGrotesk.ttf",
+                assets,
+                FontWeight(it),
+                variationSettings = FontVariation.Settings(FontVariation.weight(it)),
+            )
+        },
+    )
+    val loud = FontFamily(Font("Anton.ttf", assets))
+}
+
+val LocalLetters = staticCompositionLocalOf<Letters> { error("No letters yet") }
+
+@Composable
+fun Words(
+    line: String,
+    size: Int,
+    color: Color = Ink.muted,
+    weight: Int = 400,
+    modifier: Modifier = Modifier,
+    oneLine: Boolean = false,
+    clock: Boolean = false,
+) = Text(
+    line,
+    modifier,
+    color = color,
+    style = TextStyle(
+        fontFamily = LocalLetters.current.plain,
+        fontWeight = FontWeight(weight),
+        fontSize = size.sp,
+        lineHeight = (size * 1.43f).sp,
+        textDirection = TextDirection.Content,
+        // Digits of one width, so that a running time doesn't shake.
+        fontFeatureSettings = if (clock) "tnum" else null,
+    ),
+    maxLines = if (oneLine) 1 else Int.MAX_VALUE,
+    overflow = TextOverflow.Ellipsis,
+)
+
+/** A heading in the website's tall poster letters. */
+@Composable
+fun Loud(line: String, size: Int, modifier: Modifier = Modifier) = Text(
+    line.uppercase(),
+    modifier,
+    color = Ink.text,
+    style = TextStyle(
+        fontFamily = LocalLetters.current.loud,
+        fontSize = size.sp,
+        lineHeight = (size * 1.08f).sp,
+    ),
+)
+
+@Composable
+fun Drawing(path: String, size: Dp, color: Color, filled: Boolean = false) {
+    val shape = remember(path) { PathParser().parsePathString(path).toPath() }
+    Canvas(Modifier.size(size)) {
+        scale(this.size.width / 24f, pivot = Offset.Zero) {
+            if (filled) {
+                drawPath(shape, color)
+            } else {
+                drawPath(shape, color, style = Stroke(1.6f, cap = StrokeCap.Round))
+            }
+        }
+    }
+}
+
+/** The two rows of seats before a screen. */
+@Composable
+fun Mark() {
+    val drawings = remember {
+        fun seats(y: Int) = listOf("3", "9.5", "16").joinToString("") { "M$it ${y}h5v4h-5z" }
+        listOf(
+            "M4 2h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" to Ink.pink,
+            seats(12) + seats(18) to Ink.accent,
+        ).map { (path, color) -> PathParser().parsePathString(path).toPath() to color }
+    }
+    Canvas(Modifier.size(30.dp)) {
+        scale(size.width / 24f, pivot = Offset.Zero) {
+            for ((shape, color) in drawings) drawPath(shape, color)
+        }
+    }
+}
+
+enum class Paint(val fill: Color, val words: Color) {
+    Red(Ink.accent, Ink.text),
+    Pink(Ink.pink, Ink.page),
+    Dark(Ink.raised, Ink.text),
+}
+
+@Composable
+fun WideButton(
+    label: String,
+    paint: Paint,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    press: () -> Unit,
+) = Box(
+    modifier
+        .height(52.dp)
+        .clip(Corner)
+        .background(paint.fill)
+        .clickable(role = Role.Button, onClick = press)
+        .padding(horizontal = 16.dp),
+    contentAlignment = Alignment.Center,
+) { Words(label, 15, paint.words, 700) }
+
+/** A flat dark block, as the website's pages are laid out in. */
+@Composable
+fun Block(content: @Composable ColumnScope.() -> Unit) = Column(
+    Modifier
+        .fillMaxWidth()
+        .clip(Corner)
+        .background(Ink.waiting)
+        .padding(24.dp),
+    Arrangement.spacedBy(14.dp),
+    content = content,
+)
+
+@Composable
+fun Field(
+    name: String,
+    value: String,
+    hint: String,
+    keyboard: KeyboardOptions = KeyboardOptions.Default,
+    done: () -> Unit = {},
+    button: (@Composable () -> Unit)? = null,
+    change: (String) -> Unit,
+) = Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Words(name, 13, weight = 500)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(Corner)
+            .background(Ink.raised),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicTextField(
+            value,
+            change,
+            Modifier
+                .weight(1f)
+                .padding(16.dp, 12.dp)
+                .semantics { contentDescription = name },
+            singleLine = true,
+            textStyle = TextStyle(
+                color = Ink.text,
+                fontFamily = LocalLetters.current.plain,
+                fontSize = 16.sp,
+                textDirection = TextDirection.Content,
+            ),
+            cursorBrush = SolidColor(Ink.pink),
+            keyboardOptions = keyboard,
+            keyboardActions = KeyboardActions { done() },
+            decorationBox = { field ->
+                if (value.isEmpty()) Words(hint, 16, Ink.faint)
+                field()
+            },
+        )
+        button?.invoke()
+    }
+}

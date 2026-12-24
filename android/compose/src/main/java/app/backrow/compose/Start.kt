@@ -1,0 +1,181 @@
+package app.backrow.compose
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import app.backrow.phone.MovieView
+import app.backrow.phone.Stage
+
+@Composable
+fun BackRow(stage: Stage, problem: String) {
+    val s by Party.snapshot.collectAsState()
+    val assets = LocalContext.current.assets
+    CompositionLocalProvider(LocalLetters provides remember { Letters(assets) }) {
+        LaunchedEffect(s.hasMovie) { stage.watch(s.hasMovie) }
+        BackHandler(s.hasMovie || s.room != null) { Party.leave() }
+        Box(Modifier.fillMaxSize()) {
+            // Always there, so mpv keeps its screen from one movie to the next.
+            AndroidView(::MovieView, Modifier.fillMaxSize())
+            if (s.hasMovie) Player(s) else Page(s, problem, stage)
+        }
+    }
+}
+
+/** Before the movie: joining or starting a party, and picking what to play. */
+@Composable
+private fun Page(s: Snapshot, problem: String, stage: Stage) = Box(
+    Modifier
+        .fillMaxSize()
+        .background(Ink.page)
+        .safeDrawingPadding(),
+    contentAlignment = Alignment.TopCenter,
+) {
+    Column(
+        Modifier
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp, 28.dp)
+            .widthIn(max = 480.dp)
+            .fillMaxWidth(),
+        Arrangement.spacedBy(18.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            Arrangement.spacedBy(12.dp),
+            Alignment.CenterVertically,
+        ) {
+            Mark()
+            Loud("Back Row", 30, Modifier.weight(1f))
+            Words("Kotlin + Compose", 14)
+        }
+        if (problem.isNotEmpty()) Words("The player couldn't start: $problem", 15, Ink.warning)
+        NoticeLine(s)
+        val room = s.room
+        if (room == null) Beginning(s, stage) else WaitingRoom(s, room, stage)
+    }
+}
+
+/** What went wrong or changed, until it's pressed away. */
+@Composable
+fun NoticeLine(s: Snapshot) {
+    val notice = s.notice ?: return
+    Words(
+        notice,
+        15,
+        Ink.warning,
+        500,
+        Modifier
+            .clip(Corner)
+            .background(Ink.raised)
+            .clickable { Party.forgetNotice() }
+            .padding(14.dp, 10.dp),
+    )
+}
+
+/** The two ways to a movie that's on the phone. */
+@Composable
+private fun Movies(own: String, stage: Stage) {
+    WideButton(own, Paint.Red) { stage.pickMovie() }
+    WideButton("Play the sample movie", Paint.Dark) { stage.playSample() }
+}
+
+@Composable
+private fun Beginning(s: Snapshot, stage: Stage) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var invite by rememberSaveable { mutableStateOf("") }
+    val join = { Party.join(name, invite) }
+    Block {
+        Loud("Watch together", 30)
+        Field("Your name", name, "What friends call you") { name = it }
+        Field(
+            "Your friend's 8-digit code",
+            invite,
+            "0000 0000",
+            KeyboardOptions(keyboardType = KeyboardType.Number),
+            join,
+        ) { invite = it }
+        WideButton(if (s.entering) "One moment…" else "Join them", Paint.Pink, press = join)
+        WideButton("Start a party", Paint.Dark) { Party.start(name) }
+    }
+    Block {
+        Loud("Try it alone", 30)
+        Movies("Choose a movie on this phone", stage)
+    }
+}
+
+@Composable
+private fun WaitingRoom(s: Snapshot, room: Room, stage: Stage) {
+    Block {
+        Words("Friends join with this code, on a PC too", 15)
+        Loud(room.code ?: "•••• ••••", 52)
+    }
+    Block {
+        Words(if (room.online) "Who's here" else "Connecting…", 15)
+        for (person in room.people) {
+            val about = listOfNotNull(
+                "you".takeIf { person.me },
+                "host".takeIf { person.host },
+                person.trouble,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Words(person.name, 16, Ink.text, 600)
+                Words(about.joinToString(" · "), 16)
+            }
+        }
+    }
+    Block {
+        if (s.needsFile != null) {
+            Loud("Open your copy", 30)
+            Words(s.needsFile, 16)
+            Words(
+                "A movie file isn't sent to anyone, and this test version can't download. " +
+                    "Everyone opens a copy of their own.",
+                15,
+            )
+            Movies("Choose it on this phone", stage)
+        } else if (room.host) {
+            var link by rememberSaveable { mutableStateOf("") }
+            Loud("Pick the movie", 30)
+            Movies("Choose a movie on this phone", stage)
+            Field(
+                "Or paste a link to the file",
+                link,
+                "https://…",
+                KeyboardOptions(keyboardType = KeyboardType.Uri),
+                button = {
+                    WideButton("Open", Paint.Pink, Modifier) { Party.link(link) }
+                },
+            ) { link = it }
+        } else {
+            Words("Waiting for the host to pick a movie.", 16)
+        }
+    }
+    WideButton("Leave", Paint.Dark) { Party.leave() }
+}
