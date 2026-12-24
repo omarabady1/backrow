@@ -1,4 +1,4 @@
-//! What only an Android phone has: Kotlin asking for things, the surface mpv draws on, and where the
+//! What only an Android phone has: Kotlin calling, the surface mpv draws on, and where the
 //! system keeps its fonts and certificates.
 
 use crate::engine::{Command, Engine, Waker};
@@ -29,13 +29,8 @@ static PHONE: OnceLock<Phone> = OnceLock::new();
 static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
 static SCREEN: Mutex<Option<Screen>> = Mutex::new(None);
 
-/// Whether Kotlin said what's needed to start.
-pub fn prepared() -> bool {
-    PHONE.get().is_some()
-}
-
 /// Starts the engine, or gives the one that runs: it outlives the window.
-pub fn engine_with(waker: Waker) -> Result<Engine, String> {
+fn engine_with(waker: Waker) -> Result<Engine, String> {
     ENGINE.get_or_init(|| start(waker)).clone()
 }
 
@@ -148,30 +143,17 @@ fn send(command: Command) {
     }
 }
 
-/// Asks Kotlin for something, by the name of its function.
-pub(crate) fn ask(what: &str) {
+/// Tells Kotlin that there's something new to show.
+fn changed() {
     let Some(phone) = PHONE.get() else { return };
     if let Ok(mut env) = phone.vm.attach_current_thread_as_daemon()
-        && env.call_method(&phone.native, what, "()V", &[]).is_err()
+        && env
+            .call_method(&phone.native, "changed", "()V", &[])
+            .is_err()
     {
         env.exception_clear().ok();
-        log::error!("Kotlin didn't take {what}");
+        log::error!("Kotlin didn't take the news");
     }
-}
-
-/// Has the person choose a movie on the phone.
-pub fn pick_movie() {
-    ask("pickMovie");
-}
-
-/// Opens the movie that comes with the app.
-pub fn play_sample() {
-    ask("playSample");
-}
-
-/// Fills the screen sideways and keeps it on while there's a movie.
-pub fn watch(on: bool) {
-    ask(if on { "watch" } else { "unwatch" });
 }
 
 // ---- called by Kotlin's `Native` ----
@@ -219,13 +201,13 @@ pub extern "system" fn Java_app_backrow_phone_Native_prepare(
         .ok();
 }
 
-/// The Kotlin app starts the engine itself. Gives what went wrong, or nothing.
+/// Starts the engine. Gives what went wrong, or nothing.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_backrow_phone_Native_start<'a>(
     env: JNIEnv<'a>,
     _: JObject<'a>,
 ) -> JString<'a> {
-    let problem = match engine_with(Box::new(|| ask("changed"))) {
+    let problem = match engine_with(Box::new(changed)) {
         Ok(_) => String::new(),
         Err(problem) => problem,
     };

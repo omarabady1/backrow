@@ -1,14 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["engine", "rune"]
+members = ["engine"]
 
 [profile.dev]
 opt-level = 1
 debug = 0
-
-# As in rust/Cargo.toml: a check of Rune's that stops debug builds now and then.
-[profile.dev.package.rune-runtime-paint]
-debug-assertions = false
 
 [profile.release]
 strip = true

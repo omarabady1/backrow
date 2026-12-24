@@ -26,7 +26,7 @@ subprojects {
                 versionName = "0.1"
                 ndk { abiFilters += abis }
             }
-            // Made for these test apps and open to anyone: it only lets a new build replace an
+            // Made for this test app and open to anyone: it only lets a new build replace an
             // older one on the phone.
             signingConfigs.create("test") {
                 storeFile = rootProject.file("test-apps.keystore")

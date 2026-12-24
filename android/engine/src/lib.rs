@@ -1,4 +1,4 @@
-//! What both Android test apps share: mpv playing the movie, the room, and staying in step with it.
+//! The Rust part of the Android app: mpv playing the movie, the room, and staying in step with it.
 //! The room, its messages, the clock and mpv are the Windows app's own files.
 
 #[path = "../../../rust/src/mpv.rs"]
@@ -22,8 +22,6 @@ mod engine;
 mod phone;
 
 pub use engine::{Command, Engine, Person, RoomView, Snapshot, Track};
-#[cfg(target_os = "android")]
-pub use phone::{engine_with, pick_movie, play_sample, prepared, watch};
 
 /// The parts of the Windows app's modules that the shared files name.
 mod subtitles {

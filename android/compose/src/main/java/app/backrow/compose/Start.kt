@@ -73,7 +73,7 @@ private fun Page(s: Snapshot, problem: String, stage: Stage) = Box(
         ) {
             Mark()
             Loud("Back Row", 30, Modifier.weight(1f))
-            Words("Kotlin + Compose", 14)
+            Words("Test version", 14)
         }
         if (problem.isNotEmpty()) Words("The player couldn't start: $problem", 15, Ink.warning)
         NoticeLine(s)

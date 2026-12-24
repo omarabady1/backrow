@@ -1,6 +1,5 @@
-# Builds the two Android test apps, one with its screens in Rust and one in Kotlin, and goes through
-# each on an emulator with a friend in the party.
-name: Android test apps
+# Builds the Android test app, and goes through it on an emulator with a friend in the party.
+name: Android test app
 
 on:
   push:
@@ -41,10 +40,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: rust-${{ matrix.abi }}
-          path: |
-            android/compose/build/rust
-            android/rune/app/build/rust
-            android/rune/app/build/rune-host
+          path: android/compose/build/rust
 
   friend:
     runs-on: ubuntu-24.04
@@ -65,7 +61,7 @@ jobs:
           name: friend
           path: android/target/debug/examples/friend
 
-  apps:
+  app:
     needs: rust
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -75,7 +71,7 @@ jobs:
         with:
           pattern: rust-*
           merge-multiple: true
-          path: android
+          path: android/compose/build/rust
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -83,35 +79,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 9.9.4
-      - run: gradle --console=plain --continue assembleRelease
-      - name: Gather them
-        run: |
-          mkdir -p apps
-          cp rune/app/build/outputs/apk/release/rune-release.apk apps/
-          cp compose/build/outputs/apk/release/compose-release.apk apps/
-          ls -l apps
+      - run: gradle --console=plain assembleRelease
+      - run: ls -l compose/build/outputs/apk/release
       - uses: actions/upload-artifact@v4
         with:
-          name: apps
-          path: android/apps
+          name: app
+          path: android/compose/build/outputs/apk/release/compose-release.apk
 
   try:
-    name: try (${{ matrix.name }})
-    needs: [apps, friend]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: rune, app: rune, env: RUNE_GPU_LOG=1 }
-          - { name: rune-gl, app: rune, env: RUNE_GPU_LOG=1;RUNE_GPU_BACKEND=gl }
-          - { name: compose, app: compose, env: "" }
+    needs: [app, friend]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
-          name: apps
+          name: app
           path: android/apps
       - uses: actions/download-artifact@v4
         with:
@@ -141,9 +124,9 @@ jobs:
           ram-size: 4096M
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 android/scripts/check.py ${{ matrix.app }} android/apps/${{ matrix.app }}-release.apk android/apps/friend android/pictures "${{ matrix.env }}"
+          script: python3 android/scripts/check.py android/apps/compose-release.apk android/apps/friend android/pictures
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pictures-${{ matrix.name }}
+          name: pictures
           path: android/pictures

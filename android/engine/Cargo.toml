@@ -2,12 +2,12 @@
 name = "backrow-phone"
 version = "0.1.0"
 edition = "2024"
-description = "What both Android test apps share: mpv, the room, and staying in step"
+description = "The Rust part of the Android app: mpv, the room, and staying in step"
 license = "MIT"
 publish = false
 
 [lib]
-# The cdylib is for the Kotlin app; the Rune one links the rlib.
+# The cdylib is for Kotlin; the rlib is for examples/friend.rs.
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

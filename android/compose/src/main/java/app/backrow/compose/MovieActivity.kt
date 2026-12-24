@@ -13,7 +13,7 @@ class MovieActivity : ComponentActivity() {
     private val stage = Stage(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        stage.prepare("backrow_phone")
+        stage.prepare()
         super.onCreate(savedInstanceState)
         // Light words in the phone's own bars, whatever its theme: the app is always dark.
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)

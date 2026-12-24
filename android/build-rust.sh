@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Rust part of both test apps, and puts it where Gradle takes it from.
+# Builds the Rust part of the app, and puts it where Gradle takes it from.
 # Usage: build-rust.sh [arm64-v8a] [x86_64]     (needs ANDROID_NDK_LATEST_HOME)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -16,13 +16,7 @@ for abi in "$@"; do
   export "CC_$under=$bin/${target}26-clang" "CXX_$under=$bin/${target}26-clang++"
   export "AR_$under=$bin/llvm-ar" "RANLIB_$under=$bin/llvm-ranlib"
   export "CARGO_TARGET_${under^^}_LINKER=$bin/${target}26-clang"
-  cargo build --release --locked --lib --target "$target" -p backrow-phone -p backrow-rune
-  mkdir -p "compose/build/rust/$abi" "rune/app/build/rust/$abi"
+  cargo build --release --locked --lib --target "$target" -p backrow-phone
+  mkdir -p "compose/build/rust/$abi"
   cp "target/$target/release/libbackrow_phone.so" "compose/build/rust/$abi/"
-  cp "target/$target/release/libbackrow_rune.so" "rune/app/build/rust/$abi/"
 done
-
-rune=$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "rune") | .manifest_path')
-rm -rf rune/app/build/rune-host
-mkdir -p rune/app/build/rune-host
-cp -r "$(dirname "$rune")/android/src/main/java/." rune/app/build/rune-host/

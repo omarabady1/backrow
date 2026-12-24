@@ -7,7 +7,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.provider.Settings
-import android.system.Os
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -15,17 +14,13 @@ import java.io.File
 import java.io.IOException
 import kotlin.concurrent.thread
 
-/** What both test apps need of their activity: choosing a movie, and the screen while watching. */
+/** What the app needs of its activity: choosing a movie, and the screen while watching. */
 class Stage(private val activity: Activity) {
     private var watching = false
 
     /** Before anything else of the app. */
-    fun prepare(library: String) {
-        testing("env")?.split(';')?.forEach {
-            Os.setenv(it.substringBefore('='), it.substringAfter('='), true)
-        }
-        Native.load(library)
-        Native.stage = this
+    fun prepare() {
+        Native.load()
         Native.prepare(activity.applicationContext, activity.filesDir.path, testing("server") ?: SERVER)
     }
 

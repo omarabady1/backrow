@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Goes through one of the test apps on an emulator, as a person would, with a friend in the party.
+"""Goes through the app on an emulator, as a person would, with a friend in the party.
 
-check.py rune|compose APK FRIEND PICTURES [NAME=VALUE;...]      (a room server has to be on port 8787)
+check.py APK FRIEND PICTURES      (a room server has to be on port 8787)
 
 Pictures go to the folder and, small, into the log, where they can be read without downloading.
 """
@@ -16,9 +16,9 @@ from pathlib import Path
 
 from PIL import Image
 
-which, apk, friend, pictures, *env = sys.argv[1:]
-package = f"app.backrow.test.{which}"
-activity = f"{package}/app.backrow.{which}.MovieActivity"
+apk, friend, pictures = sys.argv[1:]
+package = "app.backrow.test"
+activity = f"{package}/app.backrow.compose.MovieActivity"
 sample = str(Path(__file__).parent.parent / "sample/sample.mkv")
 pictures = Path(pictures)
 pictures.mkdir(parents=True, exist_ok=True)
@@ -36,12 +36,12 @@ def shell(line):
 
 def picture(name):
     image = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p"))).convert("RGB")
-    image.save(pictures / f"{which}-{name}.png")
+    image.save(pictures / f"{name}.png")
     small = image.copy()
     small.thumbnail((760, 760))
     out = io.BytesIO()
     small.save(out, "JPEG", quality=62)
-    print(f"PICTURE {which}-{name} {base64.b64encode(out.getvalue()).decode()}", flush=True)
+    print(f"PICTURE {name} {base64.b64encode(out.getvalue()).decode()}", flush=True)
     return image
 
 
@@ -106,7 +106,7 @@ shell("settings put secure immersive_mode_confirmations confirmed")
 shell("settings put global hide_error_dialogs 1")
 adb("logcat", "-c")
 # Written as it comes: the emulator's own chatter soon pushes the app's out of its memory.
-log_file = pictures / f"{which}-log.txt"
+log_file = pictures / "log.txt"
 logging = subprocess.Popen(["adb", "logcat", "-v", "brief"], stdout=log_file.open("wb"))
 
 
@@ -128,14 +128,12 @@ def finish():
     sys.exit(bool(problems))
 
 
-print(shell(f"am start -W -n {activity} --es server http://127.0.0.1:8787"
-            + (f" --es env '{env[0]}'" if env and env[0] else "")))
+print(shell(f"am start -W -n {activity} --es server http://127.0.0.1:8787"))
 time.sleep(6)
 picture("1-start")
 if not shell(f"pidof {package}").strip():
     problems.append("the app closed by itself at the start")
     finish()
-print("LAYERS", *[line for line in shell("dumpsys SurfaceFlinger").splitlines() if package in line][:40], sep="\n")
 
 if tap("Play the sample movie"):
     time.sleep(12)
