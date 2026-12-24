@@ -700,8 +700,37 @@ impl Worker {
         }
         match text {
             Ok(text) => self.show_text(&text),
+            Err(_) if self.pick_another() => self.show_subtitles(),
             Err(problem) => self.view.subtitles.showing = Showing::Failed(problem),
         }
+    }
+
+    /// Goes on with the next best when BackRow picked these for the episode and they can't be
+    /// had. False when there are no more, or the person picked them.
+    fn pick_another(&mut self) -> bool {
+        let subtitles = &mut self.view.subtitles;
+        let (true, Choice::Online { id, .. }) = (subtitles.movie.carried, &subtitles.movie.choice)
+        else {
+            return false;
+        };
+        let id = id.clone();
+        // Without internet, the others wouldn't come either.
+        let Search::Done(found) = &mut subtitles.search else {
+            return false;
+        };
+        if !self.captions.search.is_unusable(&id) {
+            return false;
+        }
+        let before = found.len();
+        found.retain(|found| found.id != id);
+        if found.len() == before {
+            return false;
+        }
+        let like = self
+            .picks_for_show()
+            .and_then(|picks| picks.subtitles.clone());
+        self.captions.wanted = like;
+        self.pick_found()
     }
 
     /// The room's answer to `GetSubtitle`.

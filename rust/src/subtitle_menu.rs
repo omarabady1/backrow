@@ -95,12 +95,13 @@ pub fn online(s: &Snapshot, wanted: Language) -> Vec<Line> {
         |shared: &SharedSubtitle| subtitles.given.contains(&shared.id) && !is_chosen(shared);
     let shared = subtitles.shared.iter();
     for shared in shared.filter(|shared| !listed(shared) && !retimed(shared)) {
-        let from = if me.as_ref() == Some(&shared.shared_by) {
-            "You added it".into()
-        } else if shared.id.starts_with('u') {
-            format!("Added by {}", shared.shared_by)
-        } else {
-            format!("{} has it", shared.shared_by)
+        let is_mine = me.as_ref() == Some(&shared.shared_by);
+        let from = match (is_mine, shared.id.starts_with('u')) {
+            (true, true) => Some("You added it".into()),
+            // Found online in an episode that was open before.
+            (true, false) => None,
+            (false, true) => Some(format!("Added by {}", shared.shared_by)),
+            (false, false) => Some(format!("{} has it", shared.shared_by)),
         };
         add(Line {
             choice: Choice::Online {
@@ -109,7 +110,7 @@ pub fn online(s: &Snapshot, wanted: Language) -> Vec<Line> {
                 release: shared.release.clone(),
             },
             name: shared.release.clone(),
-            meta: [vec![from], about(&shared.id)].concat(),
+            meta: from.into_iter().chain(about(&shared.id)).collect(),
         });
     }
     for found in found {
