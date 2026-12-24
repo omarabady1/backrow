@@ -97,6 +97,14 @@ fun BackRow(stage: Stage, problem: String) {
     }
     CompositionLocalProvider(LocalLetters provides remember { Letters(assets) }) {
         LaunchedEffect(movie.isOpen) { stage.watch(movie.isOpen) }
+        LaunchedEffect(movie.isOpen, movie.title, movie.playing) {
+            stage.hear(movie.title?.takeIf { movie.isOpen }, movie.playing)
+        }
+        // Paused alone with nothing left to download, the phone may turn its screen off as usual.
+        val download by Movies.download.collectAsState()
+        val goesOn = movie.playing || !movie.loaded || download?.run { !done && !paused } == true
+        val awake = movie.isOpen && (goesOn || party.room?.hasCompany == true)
+        LaunchedEffect(awake) { stage.awake(awake) }
         val panels = rememberPanels(party.room)
         BackHandler(movie.isOpen || party.room != null) { panels.leave() }
         Box(Modifier.fillMaxSize()) {

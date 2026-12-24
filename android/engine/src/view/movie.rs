@@ -219,6 +219,9 @@ pub enum Command {
     },
     ForgetTorrent,
     TogglePlay,
+    /// From the phone itself: a call that comes in, or a button on the headphones.
+    Play,
+    Pause,
     Seek {
         to: f64,
     },
@@ -254,6 +257,8 @@ pub fn take(app: &mut Glue, command: Command) {
         Command::PlayTorrent { index } => app.play_torrent(index),
         Command::ForgetTorrent => app.send(Do::CancelTorrent),
         Command::TogglePlay => app.send(Do::TogglePlay),
+        Command::Play => app.play(true),
+        Command::Pause => app.play(false),
         Command::Seek { to } => app.send(Do::Seek(to)),
         Command::Jump { by } => app.send(Do::Jump(by)),
         Command::Leave => app.leave(),

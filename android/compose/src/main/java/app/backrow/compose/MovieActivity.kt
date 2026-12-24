@@ -61,4 +61,9 @@ class MovieActivity : ComponentActivity() {
         stage.shown(false)
         super.onStop()
     }
+
+    override fun onDestroy() {
+        stage.end()
+        super.onDestroy()
+    }
 }

@@ -9,6 +9,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
+import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -24,6 +25,7 @@ class Stage(private val activity: Activity) {
     // The activity has no context yet while it's being made.
     private val files by lazy { PickedFiles(activity.applicationContext) }
     private var watching = false
+    private val sound = Sound(activity)
     val folder = MovieFolder(activity)
 
     private var picked: ((String) -> Unit)? = null
@@ -70,7 +72,19 @@ class Stage(private val activity: Activity) {
         return true
     }
 
-    /** Fills the screen sideways and keeps it on while there's a movie. */
+    /** The movie that's open, or nothing, for the phone's own sound and buttons. */
+    fun hear(title: String?, playing: Boolean) = sound.follow(title, playing)
+
+    /** The activity is over. */
+    fun end() = sound.end()
+
+    /** Keeps the screen on while something goes on that the person waits for. */
+    fun awake(on: Boolean) {
+        val awake = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (on) activity.window.addFlags(awake) else activity.window.clearFlags(awake)
+    }
+
+    /** Fills the screen sideways while there's a movie. */
     fun watch(on: Boolean) = activity.runOnUiThread {
         if (on == watching) return@runOnUiThread
         watching = on
@@ -80,13 +94,22 @@ class Stage(private val activity: Activity) {
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
         val window = activity.window
-        val awake = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-        if (on) window.addFlags(awake) else window.clearFlags(awake)
         if (Build.VERSION.SDK_INT >= 30) {
             window.insetsController?.run {
                 systemBarsBehavior =
                     WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 if (on) hide(WindowInsets.Type.systemBars()) else show(WindowInsets.Type.systemBars())
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.run {
+                val hidden = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                systemUiVisibility = if (on) {
+                    systemUiVisibility or hidden
+                } else {
+                    systemUiVisibility and hidden.inv()
+                }
             }
         }
     }

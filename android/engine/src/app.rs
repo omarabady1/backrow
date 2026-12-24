@@ -403,9 +403,14 @@ impl Glue {
         self.connection.hidden = hidden;
         if hidden {
             self.note_watching();
-            if self.s.playing {
-                self.send(Command::TogglePlay);
-            }
+            self.play(false);
+        }
+    }
+
+    /// Plays or pauses it, if it doesn't already.
+    pub fn play(&mut self, on: bool) {
+        if self.s.playing != on {
+            self.send(Command::TogglePlay);
         }
     }
 

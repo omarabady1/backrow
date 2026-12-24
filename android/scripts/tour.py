@@ -295,6 +295,15 @@ def away():
     time.sleep(4)
     phone.picture("5-goes-on")
 
+    # The buttons on headphones.
+    shell("input keyevent MEDIA_PAUSE")
+    phone.expect("headphones can pause it", "Play")
+    shell("input keyevent MEDIA_PLAY")
+    time.sleep(6)
+    if phone.there("Play"):
+        phone.problems.append("headphones can't start it again")
+    phone.picture("5-headphones")
+
     # The phone's lock.
     shell("input keyevent POWER")
     time.sleep(4)
