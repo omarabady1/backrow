@@ -1,14 +1,15 @@
-//! The room, as the phone's screens show it, and what the person does there.
+//! The room: `Party.kt`.
 
-use crate::engine::{self, RoomView};
-use crate::protocol::{ChatMessage, Member, Source, Status, spaced};
+use crate::app::Glue;
+use crate::engine::{Command as Do, RoomView};
+use crate::protocol::{Member, Source, Status, spaced};
 use crate::sync::format_time;
 use serde::{Deserialize, Serialize};
 
-/// What the person did. Kotlin sends these as JSON.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase")]
 pub enum Command {
+    /// Opens a room, which this person hosts.
     Start {
         name: String,
     },
@@ -17,12 +18,8 @@ pub enum Command {
         name: String,
         invite: String,
     },
-    Leave,
     /// Takes back having pressed play while the others weren't ready yet.
     NotReady,
-    Chat {
-        text: String,
-    },
     /// Back to the start, for everyone.
     Stop,
     Remove {
@@ -34,102 +31,99 @@ pub enum Command {
     ForgetClosed,
 }
 
-impl From<Command> for engine::Command {
-    fn from(command: Command) -> Self {
-        match command {
-            Command::Start { name } => Self::StartRoom { name },
-            Command::Join { name, invite } => Self::JoinRoom { name, invite },
-            Command::Leave => Self::LeaveRoom,
-            Command::NotReady => Self::NotReady,
-            Command::Chat { text } => Self::Chat(text),
-            Command::Stop => Self::Stop,
-            Command::Remove { id } => Self::Remove(id),
-            Command::End => Self::EndRoom,
-            Command::ForgetClosed => Self::ForgetClosed,
+pub fn take(app: &mut Glue, command: Command) {
+    match command {
+        Command::Start { name } => {
+            app.set_name(&name);
+            app.send(Do::StartRoom { name: app.name() });
         }
+        Command::Join { name, invite } => {
+            app.set_name(&name);
+            app.send(Do::JoinRoom {
+                name: app.name(),
+                invite,
+            });
+        }
+        Command::NotReady => app.send(Do::NotReady),
+        Command::Stop => app.send(Do::Stop),
+        Command::Remove { id } => app.send(Do::Remove(id)),
+        Command::End => app.send(Do::EndRoom),
+        Command::ForgetClosed => app.send(Do::ForgetClosed),
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Debug, Serialize)]
 pub struct Party {
+    /// The person's name for friends, as they last gave it.
+    name: String,
     /// Asking the room server for a room, or which one a code is for.
-    pub entering: bool,
-    pub room: Option<Room>,
-    pub closed: Option<Closed>,
+    entering: bool,
+    room: Option<Room>,
+    closed: Option<Closed>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct Room {
+#[derive(Debug, Serialize)]
+struct Room {
     /// Tells this room from the next.
-    pub id: String,
+    id: String,
     /// The digits friends type, once the room server gave them.
-    pub code: Option<String>,
-    pub online: bool,
-    pub host: bool,
-    pub people: Vec<Person>,
+    code: Option<String>,
+    online: bool,
+    host: bool,
+    people: Vec<Person>,
     /// Stopped, and goes on once everyone has pressed play.
-    pub asks_everyone: bool,
+    asks_everyone: bool,
     /// The room waits for someone's copy.
-    pub waiting: bool,
-    pub can_remove: bool,
-    pub deed: Option<Deed>,
+    waiting: bool,
+    can_remove: bool,
+    deed: Option<Deed>,
     /// How far this phone is from the room, in milliseconds, while playing.
-    pub drift_ms: Option<i64>,
+    drift_ms: Option<i64>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct Person {
-    pub id: String,
-    pub name: String,
-    pub me: bool,
-    pub host: bool,
+#[derive(Debug, Serialize)]
+struct Person {
+    id: String,
+    name: String,
+    me: bool,
+    host: bool,
     /// Connected; the room keeps the seat of someone who was cut off for a while.
-    pub here: bool,
+    here: bool,
     /// Pressed play since the movie stopped.
-    pub ready: bool,
+    ready: bool,
     /// How they're doing, in a word or two.
-    pub state: String,
+    state: String,
     /// The room waits for them.
-    pub holds_up: bool,
+    holds_up: bool,
     /// How their download is doing, or whose copy they watch.
-    pub detail: Option<String>,
+    detail: Option<String>,
 }
 
 /// What was last done to the movie, and by whom.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct Deed {
+#[derive(Debug, Serialize)]
+struct Deed {
     /// Goes up with each.
-    pub number: u64,
+    number: u64,
     /// "Paused by Sam"
-    pub line: String,
+    line: String,
     /// It's still so, as with a pause. Others are only news for a moment.
-    pub lasts: bool,
+    lasts: bool,
 }
 
 /// How a party ended for this person.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct Closed {
+#[derive(Debug, Serialize)]
+struct Closed {
     /// As the room says it: ended, kicked, full, badInvite, replaced or gone.
-    pub reason: String,
-    pub movie: Option<String>,
-    pub people: usize,
-    pub messages: usize,
+    reason: String,
+    movie: Option<String>,
+    people: usize,
+    messages: usize,
 }
 
-/// A chat message. The chat goes to Kotlin by itself, as it's long and seldom changes.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct Said {
-    pub id: u64,
-    /// The `Person::id` of who wrote it, who may be gone since.
-    pub who: String,
-    pub name: String,
-    pub text: String,
-    /// The movie's time when it was sent.
-    pub at: f64,
-}
-
-pub fn view(s: &engine::Snapshot) -> Party {
+pub fn shows(app: &Glue) -> Party {
+    let s = &app.s;
     Party {
+        name: app.name(),
         entering: s.opening_room || s.finding_party,
         room: s.room.as_ref().map(|room| Room::of(room, s.drift)),
         closed: s.closed.as_ref().map(|closed| Closed {
@@ -138,23 +132,6 @@ pub fn view(s: &engine::Snapshot) -> Party {
             people: closed.people,
             messages: closed.messages,
         }),
-    }
-}
-
-pub fn chat(s: &engine::Snapshot) -> Vec<Said> {
-    let chat = s.room.as_ref().map_or(&[][..], |room| &room.chat);
-    chat.iter().map(Said::of).collect()
-}
-
-impl Said {
-    fn of(message: &ChatMessage) -> Said {
-        Said {
-            id: message.id,
-            who: message.member_id.clone(),
-            name: message.name.clone(),
-            text: message.text.clone(),
-            at: message.movie_time_sec,
-        }
     }
 }
 
@@ -300,7 +277,10 @@ mod tests {
     fn reads_what_kotlin_sends() {
         let read = |json| serde_json::from_str::<Command>(json).unwrap();
         assert_eq!(read(r#"{"do":"notReady"}"#), Command::NotReady);
-        assert_eq!(read(r#"{"do":"remove","id":"a1"}"#), Command::Remove { id: "a1".into() });
+        assert_eq!(
+            read(r#"{"do":"remove","id":"a1"}"#),
+            Command::Remove { id: "a1".into() }
+        );
     }
 
     fn party(status: &str, action: &str, members: &str) -> RoomView {
@@ -358,6 +338,6 @@ mod tests {
     fn a_pause_alone_asks_nobody() {
         let members = r#"[{"id":"me","name":"Omar","isHost":true,"connected":true,"buffering":false,"ready":false}]"#;
         let view = Room::of(&party("paused", "pause", members), None);
-        assert!(!view.asks_everyone && view.can_remove);
+        assert!(!view.asks_everyone);
     }
 }

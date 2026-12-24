@@ -126,7 +126,7 @@ fun PeopleList(room: Room, panels: Panels, modifier: Modifier = Modifier) = Colu
             }
             if (room.canRemove && !person.me) {
                 RoundButton(Icon.CLOSE, "Remove ${person.name}", 48.dp, 16.dp, color = Ink.faint) {
-                    panels.question = Question.Remove(person)
+                    panels.question = PartyQuestion.Remove(person)
                 }
             }
         }
@@ -197,7 +197,7 @@ fun WhoIsReady(room: Room, panels: Panels) = Row(
     // Someone who can't come back holds everyone up, so the way out is right here.
     if (gone.isNotEmpty() && room.canRemove) {
         WideButton("Remove ${gone[0].name}", Paint.Dark, Modifier) {
-            panels.question = Question.Remove(gone[0])
+            panels.question = PartyQuestion.Remove(gone[0])
         }
     }
 }

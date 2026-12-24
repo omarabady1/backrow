@@ -17,6 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,6 +27,36 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+
+/** A chat message. */
+data class Said(
+    val id: Long,
+    /** The id of who wrote it, who may be gone since. */
+    val who: String,
+    val name: String,
+    val text: String,
+    /** The movie's time when it was sent. */
+    val at: Double,
+)
+
+object Chat {
+    private val area = Area("chat") { json ->
+        json?.list("said") {
+            Said(
+                id = it.getLong("id"),
+                who = it.getString("who"),
+                name = it.getString("name"),
+                text = it.getString("text"),
+                at = it.getDouble("at"),
+            )
+        } ?: emptyList()
+    }
+
+    /** What was said, the oldest first. */
+    val now = area.now
+
+    fun send(text: String) = area.send("send", "text" to text)
+}
 
 /** `MAX_CHAT_LENGTH` in `protocol.rs`. */
 private const val MOST_LETTERS = 500
@@ -35,11 +67,14 @@ private val Stamp = Color(0xFFFFB3A8)
 @Composable
 fun isTyping(): Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
-/** What was said, and a field for more. `time` is the movie's, which the next message gets. */
+/** What was said, and a field for more. */
 @Composable
-fun Chat(chat: List<Said>, panels: Panels, time: Double, modifier: Modifier) {
+fun ChatPart(panels: Panels, modifier: Modifier) {
+    val chat by Chat.now.collectAsState()
+    // The next message gets the movie's time.
+    val clock by Movies.clock.collectAsState()
     val send = {
-        Party.chat(panels.draft)
+        Chat.send(panels.draft)
         panels.draft = ""
     }
     Column(modifier, Arrangement.spacedBy(8.dp)) {
@@ -56,7 +91,7 @@ fun Chat(chat: List<Said>, panels: Panels, time: Double, modifier: Modifier) {
         Entry(
             "Message",
             panels.draft,
-            "Message at ${clock(time)}",
+            "Message at ${clockFace(clock.time)}",
             KeyboardOptions(
                 capitalization = KeyboardCapitalization.Sentences,
                 imeAction = ImeAction.Send,
@@ -107,9 +142,9 @@ private fun Message(said: Said, named: Boolean, modifier: Modifier = Modifier) =
         Box(
             Modifier
                 .clip(Bubble)
-                .clickable(onClickLabel = "Take everyone to this moment") { Movie.seek(said.at) }
+                .clickable(onClickLabel = "Take everyone to this moment") { Movies.seek(said.at) }
                 .padding(start = 13.dp, top = 10.dp, end = 7.dp, bottom = 10.dp),
-        ) { Words(clock(said.at), 14, Stamp, 700, clock = true) }
+        ) { Words(clockFace(said.at), 14, Stamp, 700, clock = true) }
         Words(
             said.text,
             15,

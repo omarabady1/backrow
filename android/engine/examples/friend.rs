@@ -1,9 +1,10 @@
-//! Someone else in the party, for trying the apps with: plays a movie without showing it, presses
-//! play when the room asks, and prints how far apart the two are.
+//! Someone else in the party, for trying the app with: plays a movie without showing it, presses
+//! play when the room asks, answers in the chat, and prints how far apart the two are.
 //!
 //! `friend SERVER start|CODE MOVIE SECONDS`
 
-use backrow_phone::{Command, Engine};
+use backrow_phone::{App, Start};
+use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 fn main() {
@@ -11,59 +12,92 @@ fn main() {
     let [server, invite, movie, seconds] = args.as_slice() else {
         panic!("friend SERVER start|CODE MOVIE SECONDS");
     };
-    let options = [("vo", "null"), ("ao", "null")].map(|(k, v)| (k.to_string(), v.to_string()));
-    let engine = Engine::start(server, &options, Box::new(|| ())).expect("mpv starts");
-    let open = || {
-        engine.send(Command::Open {
-            address: movie.clone(),
-            name: movie.rsplit('/').next().unwrap().into(),
-            size: std::fs::metadata(movie).map_or(0, |file| file.len()),
-        });
+    let folder = std::env::temp_dir().join(format!("backrow-friend-{}", std::process::id()));
+    let start = Start {
+        data: folder.join("data"),
+        movies: folder.join("movies"),
+        server: Some(server.clone()),
+        picked: None,
+        player: vec![("vo".into(), "null".into()), ("ao".into(), "null".into())],
     };
-    let name = "Friend".to_string();
+    let app = App::start(start, |_, _| ()).expect("mpv starts");
+    let send = |area: &str, command: Value| app.send(area, &command.to_string());
     let starts = invite == "start";
-    engine.send(if starts {
-        Command::Start { name }
-    } else {
-        Command::Join {
-            name,
-            invite: invite.clone(),
-        }
-    });
+    send(
+        "party",
+        if starts {
+            json!({"do": "start", "name": "Friend"})
+        } else {
+            json!({"do": "join", "name": "Friend", "invite": invite})
+        },
+    );
     let end = Instant::now() + Duration::from_secs(seconds.parse().expect("seconds"));
     let (mut opened, mut said, mut pressed) = (false, String::new(), Instant::now());
+    let (mut heard, mut answers) = (0, Vec::<(Instant, String)>::new());
     while Instant::now() < end {
         std::thread::sleep(Duration::from_millis(250));
-        let now = engine.snapshot();
-        let Some(room) = &now.room else {
-            if let Some(notice) = &now.notice {
+        let all = app.all();
+        let shows = |area: &str| -> Value {
+            let found = all.iter().find(|(name, _)| name == area);
+            found.map_or(Value::Null, |(_, json)| serde_json::from_str(json).unwrap())
+        };
+        let (movie_now, clock, party) = (shows("movie"), shows("clock"), shows("party"));
+        let notice = movie_now["notice"].as_str().unwrap_or("");
+        let room = &party["room"];
+        if let Some(closed) = party["closed"].as_object() {
+            println!("closed={}", closed["reason"]);
+            break;
+        }
+        if room.is_null() {
+            if !notice.is_empty() {
                 println!("{notice}");
             }
             continue;
-        };
-        if !opened && room.online && (starts || now.needs_file.is_some()) {
+        }
+        let needs_file = !movie_now["needs_file"].is_null();
+        if !opened && room["online"] == true && (starts || needs_file) {
             opened = true;
-            open();
+            send("movie", json!({"do": "open", "address": movie}));
         }
-        let ready = room.people.iter().any(|person| person.me && person.ready);
-        if room.asks_everyone && !ready && pressed.elapsed() > Duration::from_secs(4) {
+        let people = room["people"].as_array().unwrap();
+        let ready = people.iter().any(|p| p["me"] == true && p["ready"] == true);
+        let asks = room["asks_everyone"] == true;
+        if asks && !ready && pressed.elapsed() > Duration::from_secs(4) {
             pressed = Instant::now();
-            engine.send(Command::TogglePlay);
+            send("movie", json!({"do": "togglePlay"}));
         }
+        for message in shows("chat")["said"].as_array().unwrap().iter().skip(heard) {
+            heard += 1;
+            let (name, text) = (&message["name"], message["text"].as_str().unwrap());
+            println!("{name} at {:.0}: {text}", message["at"].as_f64().unwrap());
+            if name != "Friend" {
+                // Late enough for the other's chat to be closed by then.
+                let at = Instant::now() + Duration::from_secs(8);
+                answers.push((at, format!("You said {text}")));
+            }
+        }
+        answers.retain(|(at, text)| {
+            let waits = *at > Instant::now();
+            if !waits {
+                send("chat", json!({"do": "send", "text": text}));
+            }
+            waits
+        });
         let line = format!(
-            "code={} here={} playing={} at={:.0} drift={:?} {}",
-            room.code.as_deref().unwrap_or("-").replace(' ', ""),
-            room.people.len(),
-            now.playing,
-            now.time,
-            room.drift_ms,
-            now.notice.as_deref().unwrap_or("")
+            "code={} here={} playing={} at={:.0} drift={:?} {}{notice}",
+            room["code"].as_str().unwrap_or("-").replace(' ', ""),
+            people.len(),
+            movie_now["playing"],
+            clock["time"].as_f64().unwrap_or(0.0),
+            room["drift_ms"].as_i64(),
+            shows("download")["line"].as_str().unwrap_or(""),
         );
         if line != said {
             println!("{line}");
             said = line;
         }
     }
-    engine.send(Command::Leave);
+    send("movie", json!({"do": "leave"}));
     std::thread::sleep(Duration::from_millis(500));
+    std::fs::remove_dir_all(folder).ok();
 }

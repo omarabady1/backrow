@@ -18,7 +18,8 @@ class MovieActivity : ComponentActivity() {
         // Light words in the phone's own bars, whatever its theme: the app is always dark.
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(bars, bars)
-        val problem = Party.start()
+        Areas.listen()
+        val problem = stage.start()
         setContent { BackRow(stage, problem) }
     }
 
@@ -30,8 +31,13 @@ class MovieActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        stage.shown(true)
+    }
+
     override fun onStop() {
-        stage.hidden()
+        stage.shown(false)
         super.onStop()
     }
 }

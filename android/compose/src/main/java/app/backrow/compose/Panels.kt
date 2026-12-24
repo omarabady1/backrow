@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,10 +50,10 @@ val SIDE_WIDTH = 330.dp
 enum class Side { People, Chat }
 
 /** What's asked before something that can't be taken back. */
-sealed interface Question {
-    data object Leave : Question
-    data object End : Question
-    data class Remove(val person: Person) : Question
+sealed interface PartyQuestion {
+    data object Leave : PartyQuestion
+    data object End : PartyQuestion
+    data class Remove(val person: Person) : PartyQuestion
 }
 
 /** What's open of the party, over the movie or before it. */
@@ -59,7 +61,7 @@ sealed interface Question {
 class Panels {
     var side by mutableStateOf<Side?>(null)
     var hostTools by mutableStateOf(false)
-    var question by mutableStateOf<Question?>(null)
+    var question by mutableStateOf<PartyQuestion?>(null)
 
     /** What's being written. It stays when the chat closes. */
     var draft by mutableStateOf("")
@@ -69,13 +71,16 @@ class Panels {
 
     /** What was just done to the movie. */
     var news by mutableStateOf<Deed?>(null)
+
+    /** How much of the screen the panel at the side takes. */
+    val sideWidth get() = if (side == null) 0.dp else SIDE_WIDTH
     private var readTo by mutableLongStateOf(-1)
     private var heardTo = -1L
     private var toldOf: Long? = null
 
     /** Leaves, or asks first when friends are here. */
     fun leave() {
-        if (Party.state.value.room?.hasCompany == true) question = Question.Leave else Party.leave()
+        if (Party.now.value.room?.hasCompany == true) question = PartyQuestion.Leave else Movies.leave()
     }
 
     /** Whether someone wrote something that hasn't been on screen. */
@@ -84,7 +89,8 @@ class Panels {
 
     /** Shows what comes in for a moment. */
     @Composable
-    fun Follow(room: Room, chat: List<Said>) {
+    fun Follow(room: Room) {
+        val chat by Chat.now.collectAsState()
         val newest = chat.lastOrNull()
         val reads = side == Side.Chat
         LaunchedEffect(newest?.id, reads, room.online) {
@@ -117,7 +123,7 @@ fun rememberPanels(room: Room?): Panels = remember(room?.id) { Panels() }
 
 /** The questions, tools and goodbyes, over everything else. */
 @Composable
-fun PartyLayer(party: PartyState, panels: Panels, pickFile: () -> Unit) {
+fun PartyLayer(party: PartyNow, panels: Panels, pickFile: () -> Unit) {
     val room = party.room
     BackHandler(panels.side != null) { panels.side = null }
     if (room != null && panels.hostTools) HostTools(panels, pickFile)
@@ -127,7 +133,8 @@ fun PartyLayer(party: PartyState, panels: Panels, pickFile: () -> Unit) {
 
 /** The party's own buttons over the movie. */
 @Composable
-fun PartyButtons(room: Room, chat: List<Said>, panels: Panels) {
+fun PartyButtons(room: Room, panels: Panels) {
+    val chat by Chat.now.collectAsState()
     if (!room.hasCompany) CodeButton(room.code)
     Faces(room) { panels.side = Side.People }
     if (room.host) {
@@ -151,13 +158,34 @@ fun PartyButtons(room: Room, chat: List<Said>, panels: Panels) {
     }
 }
 
-/** What was done to the movie, in poster letters. */
+/** Who did what to the movie, in poster letters: for a moment, or as long as a pause lasts. */
 @Composable
-fun News(deed: Deed, modifier: Modifier = Modifier) = Loud(deed.line, 26, modifier)
+fun News(room: Room, panels: Panels) {
+    val stays = room.deed.takeIf { room.hasCompany && it?.lasts == true }
+    (panels.news ?: stays)?.let { Loud(it.line, 26) }
+}
+
+/** What the party has over the movie, besides the controls. */
+@Composable
+fun BoxScope.PartyOver(room: Room, panels: Panels, controls: Boolean) {
+    // With the controls, it's under the movie's title.
+    panels.news?.takeIf { !controls }?.let {
+        Loud(it.line, 26, Modifier.safeDrawingPadding().padding(24.dp, 16.dp))
+    }
+    panels.heard?.let {
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                .safeDrawingPadding()
+                .padding(end = 24.dp + panels.sideWidth, top = 72.dp),
+        ) { Heard(it) { panels.side = Side.Chat } }
+    }
+    Box(Modifier.align(Alignment.TopEnd)) { SidePanel(room, panels) }
+}
 
 /** The people or the chat, at the side of the movie. The rest of the screen is still the movie's. */
 @Composable
-fun SidePanel(room: Room, chat: List<Said>, panels: Panels, time: Double) {
+private fun SidePanel(room: Room, panels: Panels) {
     val side = panels.side ?: return
     val typing = isTyping()
     Column(
@@ -176,7 +204,7 @@ fun SidePanel(room: Room, chat: List<Said>, panels: Panels, time: Double) {
         if (!typing) SideHead(room, side, panels)
         when (side) {
             Side.People -> PeopleList(room, panels, Modifier.weight(1f))
-            Side.Chat -> Chat(chat, panels, time, Modifier.weight(1f))
+            Side.Chat -> ChatPart(panels, Modifier.weight(1f))
         }
     }
 }

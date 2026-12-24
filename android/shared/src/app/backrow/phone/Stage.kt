@@ -1,27 +1,39 @@
 package app.backrow.phone
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
-import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
-import java.io.File
-import java.io.IOException
-import kotlin.concurrent.thread
 
-/** What the app needs of its activity: choosing a movie, and the screen while watching. */
+/** What the app needs of its activity: choosing a file, and the screen while watching. */
 class Stage(private val activity: Activity) {
+    private val files = PickedFiles(activity.applicationContext)
     private var watching = false
+
+    private var picked: ((String) -> Unit)? = null
 
     /** Before anything else of the app. */
     fun prepare() {
+        val app = activity.applicationContext
         Native.load()
-        Native.prepare(activity.applicationContext, activity.filesDir.path, testing("server") ?: SERVER)
+        Native.files = files
+        val movies = app.getExternalFilesDir(null) ?: app.filesDir
+        Native.prepare(app, app.filesDir.path, movies.path, testing("server").orEmpty())
+    }
+
+    /** Starts the Rust part, or finds it running. Gives what went wrong, or nothing. */
+    fun start(): String {
+        val problem = Native.start()
+        if (problem.isEmpty()) followConnection(activity.applicationContext)
+        return problem
     }
 
     /** What a computer asked for with `am start --es`, if the phone is set up for that. */
@@ -30,7 +42,9 @@ class Stage(private val activity: Activity) {
             Settings.Global.getInt(activity.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
         }
 
-    fun pickMovie() = activity.runOnUiThread {
+    /** Has the person choose a file, and gives its address. */
+    fun pick(then: (String) -> Unit) {
+        picked = then
         val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             // Android doesn't know every movie file for one, MKV among them.
@@ -43,43 +57,12 @@ class Stage(private val activity: Activity) {
     fun onResult(request: Int, result: Int, data: Intent?): Boolean {
         if (request != PICK) return false
         val uri = data?.data
-        if (result == Activity.RESULT_OK && uri != null) open(uri)
+        if (result == Activity.RESULT_OK && uri != null) {
+            files.keep(uri)
+            picked?.invoke(uri.toString())
+        }
+        picked = null
         return true
-    }
-
-    private fun open(uri: Uri) = thread {
-        var name = "Movie"
-        var size = 0L
-        val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
-        activity.contentResolver.query(uri, columns, null, null, null)?.use {
-            if (it.moveToFirst()) {
-                name = it.getString(0) ?: name
-                size = it.getLong(1)
-            }
-        }
-        try {
-            // mpv reads the open file, and closes it.
-            val file = activity.contentResolver.openFileDescriptor(uri, "r") ?: return@thread
-            Native.open("fdclose://${file.detachFd()}", name, size)
-        } catch (e: IOException) {
-            Native.open(uri.toString(), name, size)
-        } catch (e: SecurityException) {
-            Native.open(uri.toString(), name, size)
-        }
-    }
-
-    /** The movie that comes with the app: 1080p HEVC with AC-3 sound and Arabic subtitles. */
-    fun playSample() {
-        thread {
-            val sample = File(activity.cacheDir, "Sample.mkv")
-            val packed = activity.assets.openFd("sample.mkv").use { it.length }
-            if (sample.length() != packed) {
-                activity.assets.open("sample.mkv").use { from ->
-                    sample.outputStream().use { from.copyTo(it) }
-                }
-            }
-            Native.open(sample.path, sample.name, sample.length())
-        }
     }
 
     /** Fills the screen sideways and keeps it on while there's a movie. */
@@ -103,11 +86,30 @@ class Stage(private val activity: Activity) {
         }
     }
 
-    /** The app left the screen: nobody watches without the others, so the movie stops for all. */
-    fun hidden() = Native.send("""{"do":"hidden"}""")
+    /**
+     * Nobody watches without the others, so the movie stops for all when the app leaves the
+     * screen. A download waits until it's back.
+     */
+    fun shown(on: Boolean) {
+        // Choosing a file covers the app as well, for a moment.
+        if (on || picked == null) Native.send("movie", """{"do":"screen","shown":$on}""")
+    }
+
+    /** Says whether the internet is one that's paid by how much is used. */
+    private fun followConnection(app: Context) {
+        if (following) return
+        following = true
+        val network = app.getSystemService(ConnectivityManager::class.java)
+        network.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(which: Network, can: NetworkCapabilities) {
+                val metered = !can.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                Native.send("movie", """{"do":"connection","metered":$metered}""")
+            }
+        })
+    }
 
     private companion object {
-        const val SERVER = "https://backrow.abadyapps.workers.dev"
         const val PICK = 71
+        var following = false
     }
 }

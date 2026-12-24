@@ -1,5 +1,6 @@
 //! The pieces every screen is built from.
 
+pub use crate::library::size;
 use crate::ui::Ui;
 use rune::tok::TextStyle;
 use rune::{
@@ -600,15 +601,6 @@ pub fn slider(
                 .fill(color)
                 .a11y_hidden(),
         )
-}
-
-pub fn size(bytes: u64) -> String {
-    let megabytes = bytes as f64 / 1_000_000.0;
-    if megabytes >= 1000.0 {
-        format!("{:.1} GB", megabytes / 1000.0)
-    } else {
-        format!("{megabytes:.0} MB")
-    }
 }
 
 /// A field in a rounded box under its name, with a button beside it when there's one.

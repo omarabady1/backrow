@@ -10,8 +10,8 @@ use crate::catalog::{
 use crate::pictures::Pictures;
 use crate::playing::{PickedFrom, PlayingTitle, Show, Titles, Used, Watch, info_hash, similar};
 use crate::protocol::Source;
+use crate::shell::{TextEdit, Waker};
 use crate::watching::{Offer, Watched, Watching};
-use rune::{TextEdit, Waker};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};

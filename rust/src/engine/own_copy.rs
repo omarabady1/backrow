@@ -3,6 +3,7 @@
 
 use super::{Input, Media, Worker};
 use crate::copies::{Copy, DELAY_STEP_SEC, MAX_DELAY_SEC, Match};
+use crate::own_files;
 use crate::protocol::Source;
 use std::path::{Path, PathBuf};
 
@@ -28,9 +29,8 @@ pub enum Sharing {
 
 /// A file as the room would describe it.
 pub fn file_source(path: &Path, size: u64, like: Option<&Source>) -> Source {
-    let name = path.file_name().unwrap_or_default();
     Source::File {
-        file_name: name.to_string_lossy().into_owned(),
+        file_name: own_files::name(path),
         file_size: size,
         duration_sec: None,
         about: like.and_then(Source::about).cloned(),
@@ -103,9 +103,9 @@ impl Worker {
             .playback()
             .and_then(|p| p.source.as_ref())
             .is_some_and(|room| room.same(&movie));
-        let size = std::fs::metadata(&copy.path).map_or(0, |file| file.len());
+        let size = own_files::about(&copy.path).map_or(0, |file| file.len());
         self.load(
-            &copy.path.to_string_lossy(),
+            &own_files::address(&copy.path),
             Media {
                 source: Some(file_source(&copy.path, size, Some(&movie))),
                 stands_for: in_room.then(|| movie.clone()),
@@ -192,7 +192,7 @@ impl Worker {
         if hosts {
             return;
         }
-        let name = path.file_name().unwrap_or_default();
+        let name = own_files::name(path);
         let length = self.media.length;
         let compared = self
             .measured_against()
@@ -200,7 +200,7 @@ impl Worker {
             .map(|(who, theirs)| Match::new(length, who, theirs));
         let scale = compared.as_ref().map_or(1.0, |compared| compared.scale);
         self.view.copy = Some(CopyView {
-            name: name.to_string_lossy().into_owned(),
+            name,
             size: *file_size,
             delay_sec: self.media.timing.delay_sec,
             compared,

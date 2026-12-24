@@ -324,7 +324,7 @@ impl Download {
 
     /// "1.4 GB, 45% downloaded"
     pub fn how_much(&self) -> String {
-        let size = crate::widgets::size(self.size_bytes);
+        let size = size(self.size_bytes);
         match self.progress {
             Some(part) if part >= 1.0 => format!("{size}, fully downloaded"),
             Some(part) => format!("{size}, {:.0}% downloaded", (part * 100.0).floor()),
@@ -332,6 +332,15 @@ impl Download {
             None if self.size_bytes == 0 => "Unfinished".into(),
             None => size,
         }
+    }
+}
+
+pub fn size(bytes: u64) -> String {
+    let megabytes = bytes as f64 / 1_000_000.0;
+    if megabytes >= 1000.0 {
+        format!("{:.1} GB", megabytes / 1000.0)
+    } else {
+        format!("{megabytes:.0} MB")
     }
 }
 

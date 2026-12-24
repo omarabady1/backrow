@@ -1,8 +1,15 @@
 package app.backrow.compose
 
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import org.json.JSONArray
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import org.json.JSONObject
 
 data class Person(
@@ -20,17 +27,6 @@ data class Person(
     val holdsUp: Boolean,
     /** How their download is doing, or whose copy they watch. */
     val detail: String?,
-)
-
-/** A chat message. */
-data class Said(
-    val id: Long,
-    /** The id of who wrote it, who may be gone since. */
-    val who: String,
-    val name: String,
-    val text: String,
-    /** The movie's time when it was sent. */
-    val at: Double,
 )
 
 /** What was last done to the movie, and by whom. */
@@ -63,61 +59,45 @@ data class Room(
     val hasCompany get() = people.size > 1
 }
 
-data class PartyState(
+/** The room, as `view/party.rs` has it. */
+data class PartyNow(
+    /** The person's name for friends, as they last gave it. */
+    val name: String = "",
     /** Asking the room server for a room, or which one a code is for. */
     val entering: Boolean = false,
     val room: Room? = null,
     val closed: Closed? = null,
 )
 
-/** The room, as `view/party.rs` has it. */
 object Party {
-    private val partyFlow = MutableStateFlow(PartyState())
-    private val chatFlow = MutableStateFlow(emptyList<Said>())
-    val state: StateFlow<PartyState> = partyFlow
-    val chat: StateFlow<List<Said>> = chatFlow
-
-    fun start(name: String) = send("start", "name" to name)
-    fun join(name: String, invite: String) = send("join", "name" to name, "invite" to invite)
-    fun leave() = send("leave")
-    fun notReady() = send("notReady")
-    fun chat(text: String) = send("chat", "text" to text)
-    fun stop() = send("stop")
-    fun remove(id: String) = send("remove", "id" to id)
-    fun end() = send("end")
-    fun forgetClosed() = send("forgetClosed")
-
-    /** Takes in what the Rust part says of the room. */
-    fun read(json: String) {
-        partyFlow.value = JSONObject(json).run {
-            PartyState(
-                entering = getBoolean("entering"),
-                room = optJSONObject("room")?.let(::readRoom),
-                closed = optJSONObject("closed")?.run {
-                    Closed(getString("reason"), text("movie"), getInt("people"), getInt("messages"))
-                },
-            )
-        }
+    private val area = Area("party") { json ->
+        PartyNow(
+            name = json?.getString("name").orEmpty(),
+            entering = json?.getBoolean("entering") == true,
+            room = json?.optJSONObject("room")?.let(::readRoom),
+            closed = json?.optJSONObject("closed")?.run {
+                Closed(getString("reason"), text("movie"), getInt("people"), getInt("messages"))
+            },
+        )
     }
+    val now = area.now
 
-    fun readChat(json: String) {
-        chatFlow.value = JSONArray(json).map {
-            Said(
-                id = it.getLong("id"),
-                who = it.getString("who"),
-                name = it.getString("name"),
-                text = it.getString("text"),
-                at = it.getDouble("at"),
-            )
-        }
-    }
+    fun start(name: String) = area.send("start", "name" to name)
+    fun join(name: String, invite: String) = area.send("join", "name" to name, "invite" to invite)
+    fun notReady() = area.send("notReady")
+
+    /** Back to the start, for everyone. */
+    fun stop() = area.send("stop")
+    fun remove(id: String) = area.send("remove", "id" to id)
+    fun end() = area.send("end")
+    fun forgetClosed() = area.send("forgetClosed")
 
     private fun readRoom(room: JSONObject) = Room(
         id = room.getString("id"),
         code = room.text("code"),
         online = room.getBoolean("online"),
         host = room.getBoolean("host"),
-        people = room.getJSONArray("people").map {
+        people = room.list("people") {
             Person(
                 id = it.getString("id"),
                 name = it.getString("name"),
@@ -136,6 +116,29 @@ object Party {
         deed = room.optJSONObject("deed")?.run {
             Deed(getLong("number"), getString("line"), getBoolean("lasts"))
         },
-        driftMs = if (room.isNull("drift_ms")) null else room.getInt("drift_ms"),
+        driftMs = room.int("drift_ms"),
     )
+}
+
+/** Where a friend's code is typed. It closes once the party is there. */
+@Composable
+fun JoinParty(close: () -> Unit) {
+    val party by Party.now.collectAsState()
+    val movie by Movies.now.collectAsState()
+    var name by rememberSaveable { mutableStateOf(party.name) }
+    var code by rememberSaveable { mutableStateOf("") }
+    val join = { if (code.isNotBlank() && !party.entering) Party.join(name, code) }
+    LaunchedEffect(party.room?.id) { if (party.room != null) close() }
+    Sheet("Join a party", close) {
+        NoticeLine(movie)
+        Field("Your name", name, "What friends call you") { name = it }
+        Field(
+            "Your friend's 8-digit code",
+            code,
+            "0000 0000",
+            KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+            join,
+        ) { code = it }
+        WideButton(if (party.entering) "One moment…" else "Join them", Paint.Pink, press = join)
+    }
 }

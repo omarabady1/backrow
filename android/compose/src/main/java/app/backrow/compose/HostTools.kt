@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 
 /** Something to read or answer, over everything else. */
 @Composable
-private fun Sheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun Sheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = close)
     Box(
         Modifier
@@ -88,7 +88,7 @@ fun HostTools(panels: Panels, pickFile: () -> Unit) {
             button = {
                 WideButton("Load", Paint.Pink, Modifier) {
                     if (link.isNotBlank()) {
-                        Movie.link(link)
+                        Movies.find(link)
                         close()
                     }
                 }
@@ -104,16 +104,16 @@ fun HostTools(panels: Panels, pickFile: () -> Unit) {
         }
         Tool("End the party", "Everyone leaves the room, and nobody can come back.", "End party") {
             close()
-            panels.question = Question.End
+            panels.question = PartyQuestion.End
         }
     }
 }
 
 @Composable
-fun QuestionCard(question: Question, room: Room?, close: () -> Unit) {
+fun QuestionCard(question: PartyQuestion, room: Room?, close: () -> Unit) {
     class Asked(val title: String, val what: String, val yes: String, val no: String, val act: () -> Unit)
     val asked = when (question) {
-        Question.Leave -> Asked(
+        PartyQuestion.Leave -> Asked(
             "Leave the party?",
             if (room?.host == true) {
                 "The party stays open for the others. To close it for everyone, end it in Host tools."
@@ -122,16 +122,16 @@ fun QuestionCard(question: Question, room: Room?, close: () -> Unit) {
             },
             "Leave",
             "Stay",
-            Party::leave,
+            Movies::leave,
         )
-        Question.End -> Asked(
+        PartyQuestion.End -> Asked(
             "End the party for everyone?",
             "Nobody can come back to this room. You can start the movie again in a new one.",
             "End party",
             "Cancel",
             Party::end,
         )
-        is Question.Remove -> Asked(
+        is PartyQuestion.Remove -> Asked(
             "Remove ${question.person.name} from the party?",
             "They leave the room now.",
             "Remove",
