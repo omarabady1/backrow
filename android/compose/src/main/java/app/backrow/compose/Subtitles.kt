@@ -91,7 +91,7 @@ object Subtitles {
 
     /** The menu has opened. */
     fun find() = area.send("find")
-    fun pick(row: SubtitleRow) = area.send(row.pick)
+    fun pick(row: SubtitleRow) = area.sendBack(row.pick)
     fun turnOff() = area.send("pick", "choice" to JSONObject().put("kind", "off"))
     fun add(path: String) = area.send("add", "path" to path)
     fun shift(steps: Int) = area.send("shift", "steps" to steps)
