@@ -266,38 +266,41 @@ private fun Shelf(row: Row) {
 
 /** A title in a list, or a place for one that's on its way. [place] is its own among all lists. */
 @Composable
-fun Poster(card: Card?, modifier: Modifier, place: String = "") = Column(
-    modifier,
-    Arrangement.spacedBy(6.dp),
-) {
+fun Poster(card: Card?, modifier: Modifier, place: String = "") {
     val flight = LocalFlight.current
     val touches = remember { MutableInteractionSource() }
     val held by touches.collectIsPressedAsState()
     val grown by animateFloatAsState(if (held) 1.04f else 1f, settles(COMES), label = "held")
-    Box(
-        flight.leaves(Modifier, place)
-            .fillMaxWidth()
-            .aspectRatio(2f / 3)
+    Column(
+        modifier
             .clip(Corner)
             .clickable(touches, LocalIndication.current, card != null, role = Role.Button) {
                 card?.let { flight.open(it, place) }
             },
+        Arrangement.spacedBy(6.dp),
     ) {
-        Picture(
-            card?.poster,
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = grown
-                    scaleY = grown
-                },
+        Box(
+            flight.leaves(Modifier, place)
+                .fillMaxWidth()
+                .aspectRatio(2f / 3)
+                .clip(Corner),
         ) {
-            // Its name in place of the poster it doesn't have.
-            card?.let {
-                Words(it.name, 14, Ink.text, 600, Modifier.padding(10.dp), align = TextAlign.Center)
+            Picture(
+                card?.poster,
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = grown
+                        scaleY = grown
+                    },
+            ) {
+                // Its name in place of the poster it doesn't have.
+                card?.let {
+                    Words(it.name, 14, Ink.text, 600, Modifier.padding(10.dp), align = TextAlign.Center)
+                }
             }
         }
+        Words(card?.name.orEmpty(), 13, Ink.text, 500, oneLine = true)
+        Words(card?.year.orEmpty(), 12, Ink.faint, oneLine = true)
     }
-    Words(card?.name.orEmpty(), 13, Ink.text, 500, oneLine = true)
-    Words(card?.year.orEmpty(), 12, Ink.faint, oneLine = true)
 }
