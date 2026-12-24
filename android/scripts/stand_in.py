@@ -9,6 +9,7 @@ import re
 import socket
 import struct
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -90,6 +91,14 @@ def answer(path):
         more = {"runtime": "1 h 34 min", "genres": ["Drama"], "imdbRating": "7.4",
                 "director": ["Sam Check"], "cast": ["Ada Check", "Noor Check"]}
         return {"meta": {**movie_card(int(parts[2].split(":")[1])), **more}}
+    if parts[0] == "stream" and parts[2] == f"check:{NAMES.index('Blue Door')}":
+        return {"streams": [
+            {"name": "Check", "description": "Gone", "url": f"{HERE}/gone.mkv"},
+            {"name": "Check", "description": "Not a video", "url": f"{HERE}/words.mkv"},
+            {"name": "Check", "description": "Silent", "url": f"{HERE}/silent.mkv"},
+            {"name": "Check", "description": "Nobody has it", "infoHash": "ab" * 20,
+             "sources": [f"tracker:{HERE}/nobody"]},
+        ]}
     if parts[0] == "stream":
         return {"streams": [
             {"name": "Check\n1080p", "description": "A link", "url": f"{HERE}/video/{parts[2]}.mkv",
@@ -107,6 +116,13 @@ class Answers(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path.startswith("/video/"):
             return self.video()
+        if path == "/words.mkv":
+            return self.give(b"This is not a video. " * 5000, "video/x-matroska")
+        if path == "/silent.mkv":
+            time.sleep(90)
+            return self.give(b"", "video/x-matroska", 503)
+        if path == "/nobody":
+            return self.give(b"d8:intervali60e5:peers0:e", "text/plain")
         if path == "/announce":
             peer = socket.inet_aton("127.0.0.1") + struct.pack(">H", seeder)
             return self.give(b"d8:intervali60e5:peers6:" + peer + b"e", "text/plain")

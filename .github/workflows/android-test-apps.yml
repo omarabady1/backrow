@@ -121,10 +121,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Finding and playing something, and everything about a party.
-        check: [check, check_party]
+        # Finding and playing something, everything about a party, and pictures of everything else.
+        check: [check.py, check_party.py, tour.py pages, tour.py away, tour.py trouble, tour.py motion]
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
@@ -141,7 +141,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           chmod +x apps/friend apps/seed
-      - run: sudo apt-get update -q && sudo apt-get install -y -q libmpv2 python3-pil
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libmpv2 ffmpeg python3-pil
       - name: Open a room server
         working-directory: .
         run: |
@@ -159,7 +159,7 @@ jobs:
           ram-size: 4096M
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 android/scripts/${{ matrix.check }}.py android/apps/compose-release.apk android/apps android/pictures
+          script: python3 android/scripts/${{ matrix.check }} android/apps/compose-release.apk android/apps android/pictures
       - uses: actions/upload-artifact@v4
         if: always()
         with:

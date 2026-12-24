@@ -41,7 +41,11 @@ class Phone:
         image = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p"))).convert("RGB")
         image.save(self.pictures / f"{name}.png")
         self.size = image.size
-        image.thumbnail((900, 900))
+        self.show(image, name, 900)
+
+    def show(self, image, name, most):
+        """Puts a picture into the log, no larger than this."""
+        image.thumbnail((most, most))
         out = io.BytesIO()
         image.save(out, "JPEG", quality=62)
         print(f"PICTURE {name} {base64.b64encode(out.getvalue()).decode()}", flush=True)
