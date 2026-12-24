@@ -2,6 +2,7 @@
 //! and what this PC remembers of them: how they look, and which ones each movie had.
 
 use crate::addons::write_whole;
+use crate::align::Alignment;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -392,6 +393,20 @@ pub struct ForMovie {
     pub last: Option<Choice>,
     /// Positive shows each line later, negative earlier.
     pub offset_sec: f64,
+    /// How the last ones that BackRow timed go with the movie.
+    #[serde(default)]
+    pub timed: Option<Timed>,
+}
+
+/// How some subtitles go with one file of a movie.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Timed {
+    pub id: String,
+    /// The file's, to tell it from another copy of the movie.
+    pub size: u64,
+    pub alignment: Alignment,
+    /// Enough of the movie was compared. Else it may still turn out differently further on.
+    pub is_final: bool,
 }
 
 impl ForMovie {
@@ -410,6 +425,8 @@ impl ForMovie {
 #[serde(default)]
 pub struct Remembered {
     pub look: Look,
+    /// Subtitles are shown as they come, instead of timed to the movie.
+    pub as_they_are: bool,
     movies: Vec<(String, ForMovie)>,
 }
 

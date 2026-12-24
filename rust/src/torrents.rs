@@ -7,12 +7,14 @@
 use crate::library::{Download, Here, LOWEST_UPLOAD, Library, State};
 use crate::movie_files::MovieFiles;
 use crate::mpv::{ByteStream, OpenStream};
+use crate::timekeeper::Parts;
 use librqbit::dht::DhtPersistenceConfig;
 use librqbit::limits::LimitsConfig;
 use librqbit::storage::{BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage};
 use librqbit::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, Magnet, ManagedTorrent,
-    ManagedTorrentShared, Session, SessionOptions, TorrentMetadata, api::TorrentIdOrHash,
+    ManagedTorrentShared, Session, SessionOptions, TorrentMetadata,
+    api::{Api, TorrentIdOrHash},
 };
 use std::io::{Read, Seek, SeekFrom};
 use std::num::NonZeroU32;
@@ -75,8 +77,15 @@ struct Current {
     file: usize,
     size: u64,
     stop: CancellationToken,
-    /// The person's own file is being shared: nothing downloads.
-    own: bool,
+    /// Where it's downloaded to. None when the person's own file is being shared: nothing
+    /// downloads.
+    files: Option<MovieFiles>,
+}
+
+impl Current {
+    fn is_own(&self) -> bool {
+        self.files.is_none()
+    }
 }
 
 struct Shared {
@@ -272,7 +281,7 @@ impl Torrents {
 
     pub fn progress(&self) -> Option<Progress> {
         let current = self.shared.current.lock().unwrap();
-        let current = current.as_ref().filter(|current| !current.own)?;
+        let current = current.as_ref().filter(|current| !current.is_own())?;
         let stats = current.handle.stats();
         let here = stats.file_progress.get(current.file).copied().unwrap_or(0);
         let live = stats.live.as_ref();
@@ -296,7 +305,7 @@ impl Torrents {
         self.runtime().spawn_blocking(move || {
             let handle = {
                 let current = shared.current.lock().unwrap();
-                let current = current.as_ref().filter(|current| !current.own);
+                let current = current.as_ref().filter(|current| !current.is_own());
                 current.map(|current| current.handle.clone())
             };
             let Some(handle) = handle else { return };
@@ -343,6 +352,45 @@ impl Torrents {
                 Box::new(move || cancel.cancel()) as Box<dyn Fn() + Send + Sync>,
             ))
         })
+    }
+}
+
+impl Torrents {
+    /// Tells which parts of the current torrent's movie are here, whenever it's called. Reading
+    /// only those leaves the order the rest arrives in to mpv.
+    pub fn parts(&self) -> impl Fn() -> Option<Parts> + Send + Sync + use<> {
+        let (shared, runtime) = (self.shared.clone(), self.runtime().handle().clone());
+        move || {
+            let (handle, file, size, files) = {
+                let current = shared.current.lock().unwrap();
+                let current = current.as_ref()?;
+                let files = current.files.clone()?;
+                (current.handle.clone(), current.file, current.size, files)
+            };
+            let session = runtime.block_on(async { shared.session.lock().await.clone() })?;
+            let id = TorrentIdOrHash::Hash(handle.info_hash());
+            let (here, _) = Api::new(session, None).api_dump_haves(id).ok()?;
+            let (path, begins, piece) = handle
+                .with_metadata(|torrent| {
+                    let begins = torrent.file_infos.get(file)?.offset_in_torrent;
+                    let piece = u64::from(torrent.lengths().default_piece_length());
+                    Some((files.path(torrent, file)?, begins, piece))
+                })
+                .ok()??;
+            let from = move |at: u64| {
+                let first = (begins + at) / piece;
+                let pieces = here.iter().by_vals().skip(first as usize);
+                let count = pieces.take_while(|here| *here).count() as u64;
+                ((first + count) * piece)
+                    .saturating_sub(begins + at)
+                    .min(size.saturating_sub(at))
+            };
+            Some(Parts {
+                path,
+                size,
+                from: Box::new(from),
+            })
+        }
     }
 }
 
@@ -515,18 +563,16 @@ impl Shared {
             .size;
         self.paused.store(false, Ordering::Relaxed);
         let folder = self.library.start(&found.info_hash, &found.name, file);
+        let files = MovieFiles {
+            folder: folder.clone(),
+        };
         let trackers = Magnet::parse(&found.magnet).map_or(Vec::new(), |magnet| magnet.trackers);
         let options = AddTorrentOptions {
             only_files: Some(vec![file]),
             output_folder: Some(folder.to_string_lossy().into_owned()),
             // Carries on with what an earlier time downloaded.
             overwrite: true,
-            storage_factory: Some(
-                MovieFiles {
-                    folder: folder.clone(),
-                }
-                .boxed(),
-            ),
+            storage_factory: Some(files.clone().boxed()),
             trackers: Some(trackers),
             initial_peers: Some(found.peers),
             ..Default::default()
@@ -549,7 +595,7 @@ impl Shared {
             file,
             size,
             stop: stop.clone(),
-            own: false,
+            files: Some(files),
         });
         tokio::select! {
             () = stop.cancelled() => Ok(()),
@@ -603,7 +649,7 @@ impl Shared {
             file,
             size,
             stop: stop.clone(),
-            own: true,
+            files: None,
         });
         drop(turn);
         tokio::select! {
@@ -659,7 +705,7 @@ impl Shared {
         ended.stop.cancel();
         let info_hash = ended.handle.info_hash().as_string();
         let here = self.how_much(&info_hash, &ended.handle);
-        let own = ended.own;
+        let own = ended.is_own();
         if let Some(session) = &*self.session.lock().await {
             let id = TorrentIdOrHash::Hash(ended.handle.info_hash());
             session.delete(id, false).await.ok();

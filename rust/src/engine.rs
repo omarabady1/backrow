@@ -5,7 +5,7 @@
 mod captions;
 mod own_copy;
 
-pub use captions::{Flash, Search, Showing, SubtitleView, is_same};
+pub use captions::{Flash, Search, Showing, SubtitleView, TimedState, is_same};
 pub use own_copy::{CopyView, Sharing};
 
 use crate::addon_parse::StreamSource;
@@ -27,6 +27,7 @@ use crate::subtitles::{self, Choice, Look};
 use crate::sync::{
     Aim, ClockSync, Correction, DRIFT_IGNORE_SEC, drift_correction, expected_position, now_ms,
 };
+use crate::timekeeper::Outcome;
 use crate::torrents::{ADDRESS, Found, PROTOCOL, Progress, TorrentFile, Torrents, read_torrent};
 use crate::web::Fetch;
 use captions::Captions;
@@ -123,6 +124,8 @@ pub enum Command {
     /// Moves them by this much, from the keyboard.
     ShiftSubtitles(f64),
     SubtitleLook(Look),
+    /// Whether subtitles are timed to the movie, or shown as they come.
+    TimeSubtitles(bool),
     /// Looks for the movie's subtitles online, if that hasn't been done.
     FindSubtitles,
     /// A file on this PC to watch instead of what the room plays.
@@ -350,6 +353,8 @@ enum Input {
     LinkOpened(u32, Result<Link, String>),
     SubtitleText(u32, Result<String, String>),
     SubtitlesFound(u32, Result<Vec<subtitle_search::Found>, String>),
+    /// How timing them to the movie goes, by the same number as `SubtitleText`.
+    SubtitlesTimed(u32, Outcome),
 }
 
 #[derive(Clone)]
@@ -632,6 +637,7 @@ impl Worker {
                 Ok(Input::LinkOpened(..)) => {}
                 Ok(Input::SubtitleText(number, text)) => self.subtitle_text(number, text),
                 Ok(Input::SubtitlesFound(number, found)) => self.subtitles_found(number, found),
+                Ok(Input::SubtitlesTimed(number, outcome)) => self.subtitles_timed(number, outcome),
                 Err(RecvTimeoutError::Timeout) => {
                     next_tick = Instant::now() + TICK;
                     if self.media.source.is_none()
@@ -835,6 +841,7 @@ impl Worker {
                 self.shift_subtitles(now + by, true);
             }
             Command::SubtitleLook(look) => self.set_look(look),
+            Command::TimeSubtitles(times) => self.set_times(times),
             Command::FindSubtitles => self.find_subtitles(),
             Command::UseCopy(path) => self.use_copy(&path),
             Command::UseRoomCopy => self.use_room_copy(),
@@ -1444,6 +1451,8 @@ impl Worker {
                 self.notice(format!("Couldn't play {title}: {reason}{hint}"));
             }
             MpvEvent::Property(name, value) => self.property(&name, value),
+            // It stays open at its end, and says so in a property.
+            MpvEvent::Ended => {}
             MpvEvent::Log(line) => eprintln!("mpv {line}"),
         }
     }

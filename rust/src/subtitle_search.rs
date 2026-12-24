@@ -165,7 +165,7 @@ impl SubtitleSearch {
     /// Takes in a file from this PC: its id, language and name.
     pub fn add(&self, path: &Path) -> Result<(String, Language, String), String> {
         let (text, language) = subtitles::read_file(path)?;
-        let id = format!("u{}", short_hash(&text));
+        let id = id_of(&text);
         self.keep(&id, &text)?;
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let name = cut(name.trim());
@@ -180,6 +180,11 @@ impl SubtitleSearch {
     /// Where the lines as mpv should draw them go.
     pub fn file_for_player(&self) -> PathBuf {
         self.folder.join("showing.srt")
+    }
+
+    /// Where the sound goes while a movie is listened to.
+    pub fn scratch(&self) -> PathBuf {
+        self.folder.join("listening.pcm")
     }
 
     fn file(&self, id: &str) -> Option<PathBuf> {
@@ -282,6 +287,11 @@ pub fn is_id(id: &str) -> bool {
         }
         digits => (1..=12).contains(&digits.len()) && digits.iter().all(u8::is_ascii_digit),
     }
+}
+
+/// The id of subtitles that aren't online as they are.
+pub fn id_of(text: &str) -> String {
+    format!("u{}", short_hash(text))
 }
 
 fn short_hash(text: &str) -> String {

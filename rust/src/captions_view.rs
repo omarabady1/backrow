@@ -2,7 +2,7 @@
 //! are here too.
 
 use crate::browse_view::{PAD, words};
-use crate::engine::{Command, Search, Showing, Track, is_same};
+use crate::engine::{Command, Search, Showing, TimedState, Track, is_same};
 use crate::protocol::SharedSubtitle;
 use crate::release;
 use crate::subtitle_search::Found;
@@ -17,7 +17,7 @@ const WIDE: f32 = 400.0;
 const INSIDE: f32 = WIDE - 2.0 * AROUND;
 const AROUND: f32 = 14.0;
 /// Everything in the menu but the list.
-const FIXED: f32 = 336.0;
+const FIXED: f32 = 396.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -87,7 +87,14 @@ fn online(ui: &Ui, wanted: Language) -> Vec<Line> {
     let listed = |shared: &SharedSubtitle| {
         me.as_ref() == Some(&shared.shared_by) && found.iter().any(|found| found.id == shared.id)
     };
-    for shared in subtitles.shared.iter().filter(|shared| !listed(shared)) {
+    let chosen = &subtitles.movie.choice;
+    let is_chosen =
+        |shared: &SharedSubtitle| matches!(chosen, Choice::Online { id, .. } if *id == shared.id);
+    // The room's own copies with this PC's timing, already on the list as the ones they came from.
+    let retimed =
+        |shared: &SharedSubtitle| subtitles.given.contains(&shared.id) && !is_chosen(shared);
+    let shared = subtitles.shared.iter();
+    for shared in shared.filter(|shared| !listed(shared) && !retimed(shared)) {
         let from = if me.as_ref() == Some(&shared.shared_by) {
             "You added it".into()
         } else if shared.id.starts_with('u') {
@@ -117,7 +124,6 @@ fn online(ui: &Ui, wanted: Language) -> Vec<Line> {
         });
     }
     // One chosen before stays on the list, whatever the search says now.
-    let chosen = &subtitles.movie.choice;
     if let Choice::Online { release, .. } = chosen {
         add(Line {
             choice: chosen.clone(),
@@ -216,6 +222,8 @@ pub fn track_menu(ui: &Ui, height: f32) -> El {
             .radius(ROUND)
             .fill(ink::waiting())
             .child(timing(ui))
+            .child(by_itself(ui))
+            .children(how_timed(ui))
             .child(look_fields(ui)),
     )
     .transition(rises(24.0))
@@ -443,6 +451,32 @@ fn timing(ui: &Ui) -> El {
             )
             .child(step(icon::PLUS, "Show subtitles later", OFFSET_STEP_SEC)),
     )
+}
+
+/// Whether subtitles are timed to the movie by themselves.
+fn by_itself(ui: &Ui) -> El {
+    let times = ui.s.subtitles.times;
+    let labels = vec![("On".to_string(), times), ("Off".to_string(), !times)];
+    setting(
+        "Match the movie",
+        segmented("subtitle-times", labels, |ui, i| {
+            ui.s.subtitles.times = i == 0;
+            ui.send(Command::TimeSubtitles(i == 0));
+        })
+        .w(110.0),
+    )
+}
+
+fn how_timed(ui: &Ui) -> Option<El> {
+    let line = match ui.s.subtitles.timed {
+        TimedState::No => return None,
+        TimedState::Working => "Timing these to the movie…",
+        TimedState::Waiting => "These get timed once more of the movie is here.",
+        TimedState::Timed => "Timed to this movie.",
+        TimedState::Fits => "These already fit this movie.",
+        TimedState::NotFound => "BackRow couldn't time these. Try others, or use the buttons.",
+    };
+    Some(note(line, ink::muted()).key("how-timed").pb(6.0))
 }
 
 /// How this person's subtitles look: here and in settings.

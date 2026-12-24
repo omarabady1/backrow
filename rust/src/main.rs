@@ -5,6 +5,7 @@
 
 mod addon_parse;
 mod addons;
+mod align;
 mod browse;
 mod browse_view;
 mod captions_view;
@@ -19,8 +20,10 @@ mod identity;
 mod join_view;
 mod library;
 mod links;
+mod listen;
 mod local_storage;
 mod movie_files;
+mod movie_index;
 mod mpv;
 mod parties;
 mod people_view;
@@ -39,6 +42,7 @@ mod subtitle_search;
 mod subtitles;
 mod sync;
 mod ticket;
+mod timekeeper;
 mod torrents;
 mod ui;
 mod updates;

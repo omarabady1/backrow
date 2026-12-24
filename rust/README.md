@@ -37,7 +37,9 @@ party on one PC.
 - **Subtitles:** the button in the player, with what's in the file and what OpenSubtitles has in
   Arabic and English, closest to your file first. Files beside the movie are found too, and you can
   add one. What's picked is shared with the room, and the host's pick and timing go for everyone.
-  Size, position and background are your own, and remembered.
+  Size, position and background are your own, and remembered. Subtitles that were made for another
+  copy of the movie are timed to this one by themselves: by the movie's own subtitles, or by when
+  people speak in it. That's all worked out on this PC, and "Match the movie" turns it off.
 - **Your own movies and torrents:** drop a movie, a subtitle file or a `.torrent` file on the window,
   or open one, a magnet link or a direct link under Join a party. Host tools does the same for
   everyone in the room, who download a torrent by themselves. Pressing how much is here opens the
@@ -74,6 +76,9 @@ many people.
 - `subtitles.rs` reads and writes subtitle files and keeps what was chosen, `subtitle_search.rs`
   finds them online, and `release.rs` reads file names. `links.rs` checks and reads direct links,
   through another stream of its own. `copies.rs` remembers people's own copies.
+- `timekeeper.rs` times subtitles to the movie. `movie_index.rs` reads from the file when its own
+  subtitles are said, `listen.rs` finds speech in the sound with a second mpv, and `align.rs` finds
+  what goes with either best: a late start, another frame rate, a scene that's missing.
 - `library.rs` keeps the list of downloads and the settings, and `parties.rs` the parties this PC was
   in, both in the released app's formats. `playing.rs` knows which title a source was picked for.
 - `engine.rs` runs all of that on a thread of its own and hands the window a snapshot to draw, with

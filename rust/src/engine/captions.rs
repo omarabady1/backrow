@@ -2,15 +2,18 @@
 //! in mpv, and keeping up with the host's.
 
 use super::{Input, Track, Worker};
+use crate::align::Alignment;
+use crate::copies::Timing;
 use crate::mpv::ByteStream;
 use crate::protocol::{
     ClientMessage, HostPick, HostShift, MAX_SUBTITLE_CHARS, SharedSubtitle, Source, SubtitlePick,
 };
-use crate::subtitle_search::{Fingerprint, Found, SubtitleSearch, fingerprint};
+use crate::subtitle_search::{Fingerprint, Found, SubtitleSearch, fingerprint, id_of};
 use crate::subtitles::{
-    self, Background, Choice, ForMovie, Language, Look, Position, Remembered, Size, offset_name,
-    tidy_offset,
+    self, Background, Choice, ForMovie, Language, Look, Position, Remembered, Size, Timed,
+    offset_name, tidy_offset,
 };
+use crate::timekeeper::{Movie, Outcome, Parts, Timekeeper};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::channel;
@@ -21,6 +24,8 @@ const ROOM_ANSWERS: Duration = Duration::from_secs(10);
 /// Fingerprinting a movie that's still arriving may wait for its last part. The search does
 /// without it after this long.
 const FINGERPRINT_TAKES: Duration = Duration::from_secs(15);
+/// The room waits this long for subtitles to be timed before it gets them as they are.
+const TIMING_TAKES: Duration = Duration::from_secs(6);
 /// Files next to a movie to read at most.
 const MOST_BESIDE: usize = 8;
 
@@ -37,6 +42,26 @@ pub struct SubtitleView {
     pub here: Vec<Choice>,
     /// Why the file the person added can't be used.
     pub not_added: Option<String>,
+    /// Whether BackRow times subtitles to the movie, and how that went for these.
+    pub times: bool,
+    pub timed: TimedState,
+    /// What the room got of this PC's timed subtitles, which are on the list as they came.
+    pub given: Vec<String>,
+}
+
+/// How timing the chosen ones to the movie is going.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TimedState {
+    /// Nothing to time: they're the movie's own, or the host's.
+    #[default]
+    No,
+    Working,
+    /// More of the movie has to arrive first.
+    Waiting,
+    Timed,
+    /// They were right already.
+    Fits,
+    NotFound,
 }
 
 /// How showing the chosen ones is going.
@@ -87,8 +112,18 @@ pub struct Captions {
     searches: u32,
     /// mpv's number of the track made from a file here.
     track: Option<String>,
-    /// The text that's showing, to share.
-    text: Option<String>,
+    /// The chosen ones as they came.
+    original: Option<String>,
+    /// The text that's showing and its id, to share.
+    text: Option<(String, String)>,
+    /// Times subtitles to the open movie. Made when the first ones need it.
+    timekeeper: Option<Timekeeper>,
+    /// When the last choice was made.
+    chosen: Instant,
+    /// The room hasn't heard the host's choice yet.
+    untold: bool,
+    /// They're the host's pick, which has the host's timing.
+    is_hosts: bool,
     /// The room was asked for these, then.
     asked: Option<(String, Instant)>,
     /// What this PC gave the room for this movie already.
@@ -112,7 +147,12 @@ impl Captions {
             choices: 0,
             searches: 0,
             track: None,
+            original: None,
             text: None,
+            timekeeper: None,
+            chosen: Instant::now(),
+            untold: false,
+            is_hosts: false,
             asked: None,
             given: None,
             host_pick: None,
@@ -150,6 +190,25 @@ pub fn is_same(a: &Choice, b: &Choice) -> bool {
     match (a, b) {
         (Choice::Online { id: a, .. }, Choice::Online { id: b, .. }) => a == b,
         _ => a == b,
+    }
+}
+
+/// Whether they're the same subtitles with other times.
+fn is_retimed(a: &Choice, b: &Choice) -> bool {
+    let name = |choice: &Choice| match choice {
+        Choice::Online {
+            language, release, ..
+        } => Some((*language, release.clone())),
+        _ => None,
+    };
+    name(a).is_some() && name(a) == name(b)
+}
+
+fn timed_state(alignment: &Alignment) -> TimedState {
+    if alignment.changes_nothing() {
+        TimedState::Fits
+    } else {
+        TimedState::Timed
     }
 }
 
@@ -193,17 +252,21 @@ impl Worker {
         captions.choices += 1;
         // mpv drops a movie's extra tracks with the movie.
         (captions.track, captions.text, captions.asked) = (None, None, None);
+        (captions.original, captions.timekeeper) = (None, None);
         self.view.subtitles.showing = Showing::Off;
+        self.view.subtitles.timed = TimedState::No;
         if captions.movie == movie {
             return;
         }
         captions.searches += 1;
         captions.given = None;
+        (captions.untold, captions.is_hosts) = (false, false);
         let known = movie.as_ref().and_then(|m| captions.remembered.of(m));
         captions.automatic = known.is_none();
         self.view.subtitles = SubtitleView {
             movie: known.cloned().unwrap_or_default(),
             look: captions.look(),
+            times: !captions.remembered.as_they_are,
             shared: std::mem::take(&mut self.view.subtitles.shared),
             ..SubtitleView::default()
         };
@@ -280,10 +343,12 @@ impl Worker {
     /// The person's own choice. The host's goes to everyone.
     pub(super) fn choose_subtitles(&mut self, choice: Choice) {
         self.view.subtitles.not_added = None;
+        self.captions.is_hosts = false;
         self.take_choice(choice);
         self.remember_subtitles();
-        self.tell_host_pick();
+        self.captions.untold = true;
         self.show_subtitles();
+        self.tell_host_pick();
     }
 
     fn take_choice(&mut self, choice: Choice) {
@@ -304,11 +369,28 @@ impl Worker {
         self.view.room.as_ref().is_some_and(|room| room.is_host) && self.follows_room()
     }
 
-    fn tell_host_pick(&self) {
+    /// Tells the room what the host shows, once that's settled.
+    fn tell_host_pick(&mut self) {
+        if !self.captions.untold || self.may_change_soon() {
+            return;
+        }
+        self.captions.untold = false;
         if self.is_hosting() {
-            let pick = SubtitlePick::of(&self.view.subtitles.movie.choice);
+            let pick = match &self.captions.text {
+                Some((id, _)) => SubtitlePick::Shared { id: id.clone() },
+                None => SubtitlePick::of(&self.view.subtitles.movie.choice),
+            };
             self.send(ClientMessage::PickSubtitle { pick });
         }
+    }
+
+    /// Whether the chosen subtitles are likely to be timed in a moment, so the room is better off
+    /// getting those.
+    fn may_change_soon(&self) -> bool {
+        let subtitles = &self.view.subtitles;
+        let is_coming = subtitles.showing == Showing::Loading && self.is_to_be_timed();
+        (is_coming || subtitles.timed == TimedState::Working)
+            && self.captions.chosen.elapsed() < TIMING_TAKES
     }
 
     /// Off, or back to the last ones.
@@ -353,7 +435,9 @@ impl Worker {
     fn show_subtitles(&mut self) {
         let captions = &mut self.captions;
         captions.choices += 1;
-        (captions.text, captions.asked) = (None, None);
+        captions.chosen = Instant::now();
+        (captions.original, captions.text, captions.asked) = (None, None, None);
+        self.view.subtitles.timed = TimedState::No;
         if !self.media.loaded {
             return;
         }
@@ -434,7 +518,51 @@ impl Worker {
     }
 
     fn show_text(&mut self, text: &str) {
-        let lines = subtitles::write_for_player(&subtitles::parse(text));
+        self.captions.original = Some(text.into());
+        self.view.subtitles.timed = match self.alignment() {
+            _ if !self.is_to_be_timed() => TimedState::No,
+            Some(known) => timed_state(known),
+            None => TimedState::Working,
+        };
+        let timed = self.view.subtitles.movie.timed.as_ref();
+        let is_final = self.alignment().is_some() && timed.is_some_and(|timed| timed.is_final);
+        if self.is_to_be_timed() && !is_final {
+            self.time_subtitles(text);
+        }
+        self.draw_subtitles();
+    }
+
+    /// Has mpv draw the chosen ones, at the times that go with the movie if those are known.
+    fn draw_subtitles(&mut self) {
+        let (Some(original), Choice::Online { id, .. }) =
+            (&self.captions.original, &self.view.subtitles.movie.choice)
+        else {
+            return;
+        };
+        let mut cues = subtitles::parse(original);
+        let timing = self.media.timing;
+        let alignment = self.alignment().filter(|_| self.is_to_be_timed());
+        let alignment =
+            alignment.filter(|found| !found.changes_nothing() || timing != Timing::default());
+        let (id, text) = if let Some(alignment) = alignment {
+            cues = alignment.apply(&cues);
+            // The movie was timed by this file's clock. The room may go by another.
+            for cue in &mut cues {
+                cue.start = timing.to_room(cue.start).max(0.0);
+                cue.end = timing.to_room(cue.end).max(0.0);
+            }
+            let text = subtitles::write(&cues);
+            let id = id_of(&text);
+            self.view.subtitles.given.push(id.clone());
+            (id, text)
+        } else {
+            (id.clone(), original.clone())
+        };
+        if let Some(track) = self.captions.track.take() {
+            self.mpv.command(&["sub-remove", &track]).ok();
+        }
+        self.apply_offset();
+        let lines = subtitles::write_for_player(&cues);
         let file = self.captions.search.file_for_player();
         let shown = crate::addons::write_whole(&file, lines.as_bytes())
             .map_err(|e| e.to_string())
@@ -445,7 +573,8 @@ impl Worker {
         self.view.subtitles.showing = match shown {
             Ok(()) => {
                 self.captions.track = self.mpv.text("sid").filter(|sid| sid != "no");
-                self.captions.text = Some(text.into());
+                self.captions.text = Some((id, text));
+                self.tell_host_pick();
                 self.share_subtitles();
                 Showing::Ready
             }
@@ -453,23 +582,157 @@ impl Worker {
         };
     }
 
+    // ---- timing them to the movie ----
+
+    /// Everything but the movie's own subtitles, which fit, and the host's, which are timed there.
+    fn is_to_be_timed(&self) -> bool {
+        let subtitles = &self.view.subtitles;
+        subtitles.times
+            && !self.captions.is_hosts
+            && matches!(subtitles.movie.choice, Choice::Online { .. })
+    }
+
+    /// How the chosen subtitles go with this file, if that was found out.
+    fn alignment(&self) -> Option<&Alignment> {
+        let movie = &self.view.subtitles.movie;
+        let timed = movie.timed.as_ref()?;
+        let is_it = matches!(&movie.choice, Choice::Online { id, .. } if *id == timed.id)
+            && timed.size == self.file_size();
+        is_it.then_some(&timed.alignment)
+    }
+
+    fn file_size(&self) -> u64 {
+        match self.media.source {
+            Some(Source::Torrent { file_size, .. } | Source::File { file_size, .. }) => file_size,
+            _ => 0,
+        }
+    }
+
+    fn time_subtitles(&mut self, text: &str) {
+        let lines = subtitles::parse(text);
+        let lines = lines.iter().map(|cue| (cue.start, cue.end)).collect();
+        if self.captions.timekeeper.is_none() {
+            let input = self.input.clone();
+            self.captions.timekeeper = Some(Timekeeper::start(
+                self.movie_beside_mpv(),
+                move |number, outcome| {
+                    input.send(Input::SubtitlesTimed(number, outcome)).ok();
+                },
+            ));
+        }
+        if let Some(timekeeper) = &self.captions.timekeeper {
+            timekeeper.time(self.captions.choices, lines);
+        }
+    }
+
+    fn movie_beside_mpv(&self) -> Movie {
+        let own_file = self.media.own_file.clone();
+        let parts: Arc<dyn Fn() -> Option<Parts> + Send + Sync> = match &own_file {
+            Some(path) => {
+                let path = path.clone();
+                Arc::new(move || {
+                    let size = std::fs::metadata(&path).ok()?.len();
+                    Some(Parts {
+                        path: path.clone(),
+                        size,
+                        from: Box::new(move |at| size.saturating_sub(at)),
+                    })
+                })
+            }
+            None => match (&self.media.source, &self.torrents) {
+                (Some(Source::Torrent { .. }), Some(torrents)) => Arc::new(torrents.parts()),
+                // Listening to a link would download the movie a second time.
+                _ => Arc::new(|| None),
+            },
+        };
+        Movie {
+            length: self.media.length,
+            has_lines: self.view.tracks.iter().any(|t| t.is_in_file("sub")),
+            open: self.open_again(own_file),
+            parts,
+            scratch: self.captions.search.scratch(),
+        }
+    }
+
+    pub(super) fn subtitles_timed(&mut self, number: u32, outcome: Outcome) {
+        if number != self.captions.choices || !self.is_to_be_timed() {
+            return;
+        }
+        let Outcome::Found(alignment, is_final) = outcome else {
+            // What an earlier time found still counts.
+            if self.alignment().is_none() {
+                self.view.subtitles.timed = match outcome {
+                    Outcome::Waiting => TimedState::Waiting,
+                    Outcome::NotFound => TimedState::NotFound,
+                    _ => TimedState::Working,
+                };
+            }
+            return self.tell_host_pick();
+        };
+        let is_news = self.alignment() != Some(&alignment);
+        let Choice::Online { id, .. } = &self.view.subtitles.movie.choice else {
+            return;
+        };
+        let (id, is_first) = (id.clone(), self.alignment().is_none());
+        self.view.subtitles.timed = timed_state(&alignment);
+        self.view.subtitles.movie.timed = Some(Timed {
+            id,
+            size: self.file_size(),
+            alignment,
+            is_final,
+        });
+        // The person's timing was for the subtitles as they came.
+        if is_first && self.view.subtitles.movie.offset_sec != 0.0 {
+            self.shift_subtitles(0.0, false);
+        }
+        self.remember_subtitles();
+        if is_news && self.view.subtitles.timed == TimedState::Timed {
+            self.captions.untold = true;
+            self.draw_subtitles();
+            if is_first {
+                self.flash(Flash::new("Subtitles timed to the movie"));
+            }
+        } else {
+            self.tell_host_pick();
+        }
+    }
+
+    /// Whether to time subtitles to the movie, from now on.
+    pub(super) fn set_times(&mut self, times: bool) {
+        self.view.subtitles.times = times;
+        self.captions.remembered.as_they_are = !times;
+        self.captions.remembered.save();
+        if matches!(self.view.subtitles.movie.choice, Choice::Online { .. }) {
+            self.captions.untold = true;
+            self.show_subtitles();
+        }
+    }
+
+    /// The movie's own clock goes with the room's in another way now.
+    pub(super) fn retime_subtitles(&mut self) {
+        if self.alignment().is_some() && self.is_to_be_timed() {
+            self.draw_subtitles();
+        } else {
+            self.apply_offset();
+        }
+    }
+
     /// Gives the room what's showing, so friends needn't download it.
     fn share_subtitles(&mut self) {
         let online = self.view.room.as_ref().is_some_and(|room| room.online);
         let Choice::Online {
-            id,
-            language,
-            release,
+            language, release, ..
         } = &self.view.subtitles.movie.choice
         else {
             return;
         };
-        let Some(text) = &self.captions.text else {
+        let Some((id, text)) = &self.captions.text else {
             return;
         };
         let has_it = self.view.subtitles.shared.iter().any(|s| s.id == *id);
         if !online
             || !self.follows_room()
+            || self.may_change_soon()
             || has_it
             || self.captions.given.as_ref() == Some(id)
             || text.encode_utf16().count() > MAX_SUBTITLE_CHARS
@@ -528,11 +791,20 @@ impl Worker {
             && let Some(choice) = pick.choice(&self.view.subtitles.shared)
         {
             self.captions.followed_pick = Some(*n);
-            if !is_same(&choice, &self.view.subtitles.movie.choice) {
+            let mine = &self.view.subtitles.movie.choice;
+            let is_new = !is_same(&choice, mine);
+            // This PC may have timed the same ones in its own way.
+            let was_timed = self.alignment().is_some() && self.is_to_be_timed();
+            if !is_new {
+                self.captions.is_hosts = true;
+            }
+            if is_new || was_timed {
                 let rest = match &choice {
                     Choice::Off => " turned subtitles off".into(),
+                    shown if is_retimed(mine, shown) => " timed the subtitles to the movie".into(),
                     shown => format!(" turned on {}", choice_name(shown, &self.view.tracks)),
                 };
+                self.captions.is_hosts = true;
                 self.take_choice(choice);
                 self.remember_subtitles();
                 self.show_subtitles();
@@ -546,7 +818,9 @@ impl Worker {
             && self.captions.followed_shift != Some(n)
         {
             self.captions.followed_shift = Some(n);
-            if self.view.subtitles.movie.offset_sec != offset_sec {
+            // Subtitles that were timed here don't need what the host's do.
+            let was_timed = self.alignment().is_some() && self.is_to_be_timed();
+            if !was_timed && self.view.subtitles.movie.offset_sec != offset_sec {
                 self.take_offset(offset_sec);
                 let when = offset_name(offset_sec).to_lowercase();
                 self.flash(Flash {
@@ -563,6 +837,7 @@ impl Worker {
         {
             self.download_subtitles(id.clone());
         }
+        self.tell_host_pick();
         self.share_subtitles();
     }
 

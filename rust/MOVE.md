@@ -49,6 +49,7 @@ the old one did, kept so nothing gets lost: `[x]` is here, `[ ]` isn't.
 - [x] Finding subtitles online (Arabic and English), and sharing them with the room
 - [x] The host's subtitle choice and timing for everyone
 - [x] Subtitle timing, size, position and background; remembering the choice
+- [x] New: subtitles from another copy of the movie are timed to this one by themselves
 - [x] Your own copy of the movie instead of the download: remembered, checked, with its own timing
 - [x] The episode list in the player, and changing the source from the same spot
 - [x] The host's tools: load a movie, pick a file, a link or a torrent

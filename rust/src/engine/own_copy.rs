@@ -230,7 +230,7 @@ impl Worker {
     fn retime(&mut self) {
         self.view.duration = self.media.timing.to_room(self.media.length);
         self.apply_rate();
-        self.apply_offset();
+        self.retime_subtitles();
         self.apply();
     }
 }

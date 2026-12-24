@@ -23,6 +23,32 @@ pub struct Files {
     files: FilesystemStorage,
 }
 
+impl MovieFiles {
+    /// Where in the folder each of the torrent's files is.
+    fn places(&self, torrent: &TorrentMetadata) -> Vec<PathBuf> {
+        let parts: Vec<Vec<String>> = torrent
+            .info
+            .iter_file_details()
+            .map(|file| {
+                file.filename
+                    .iter_components()
+                    .map(|part| part.into())
+                    .collect()
+            })
+            .collect();
+        places(
+            &self.folder,
+            &torrent.info.name().unwrap_or_default(),
+            &parts,
+        )
+    }
+
+    /// Where one of the torrent's files is.
+    pub fn path(&self, torrent: &TorrentMetadata, file: usize) -> Option<PathBuf> {
+        Some(self.folder.join(self.places(torrent).get(file)?))
+    }
+}
+
 impl StorageFactory for MovieFiles {
     type Storage = Files;
 
@@ -48,22 +74,13 @@ impl TorrentStorage for Files {
         shared: &ManagedTorrentShared,
         torrent: &TorrentMetadata,
     ) -> anyhow::Result<()> {
-        let parts: Vec<Vec<String>> = torrent
-            .info
-            .iter_file_details()
-            .map(|file| {
-                file.filename
-                    .iter_components()
-                    .map(|part| part.into())
-                    .collect()
-            })
-            .collect();
-        let name = torrent.info.name().unwrap_or_default();
         let mut file_infos = torrent.file_infos.clone();
-        for (file, place) in file_infos
-            .iter_mut()
-            .zip(places(&self.folder, &name, &parts))
-        {
+        for (file, place) in file_infos.iter_mut().zip(
+            MovieFiles {
+                folder: self.folder.clone(),
+            }
+            .places(torrent),
+        ) {
             file.relative_filename = place;
         }
         let renamed = TorrentMetadata {

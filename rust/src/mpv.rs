@@ -21,6 +21,7 @@ const EVENT_END_FILE: c_int = 7;
 const EVENT_FILE_LOADED: c_int = 8;
 const EVENT_PROPERTY_CHANGE: c_int = 22;
 
+const END_FILE_EOF: c_int = 0;
 const END_FILE_ERROR: c_int = 4;
 
 #[repr(C)]
@@ -255,6 +256,8 @@ pub enum Kind {
 pub enum MpvEvent {
     Property(String, Value),
     FileLoaded,
+    /// It has played to its end.
+    Ended,
     /// The file couldn't be opened or played.
     Failed(String),
     Log(String),
@@ -457,7 +460,11 @@ impl Mpv {
                 EVENT_FILE_LOADED => Some(MpvEvent::FileLoaded),
                 EVENT_END_FILE => {
                     let end = &*event.data.cast::<RawEndFile>();
-                    (end.reason == END_FILE_ERROR).then(|| MpvEvent::Failed(self.error(end.error)))
+                    match end.reason {
+                        END_FILE_EOF => Some(MpvEvent::Ended),
+                        END_FILE_ERROR => Some(MpvEvent::Failed(self.error(end.error))),
+                        _ => None,
+                    }
                 }
                 EVENT_LOG_MESSAGE => {
                     let log = &*event.data.cast::<RawLog>();
