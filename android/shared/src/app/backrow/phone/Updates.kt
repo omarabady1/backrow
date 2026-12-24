@@ -2,14 +2,17 @@ package app.backrow.phone
 
 import android.app.Activity
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageInstaller.SessionParams
 import android.net.ConnectivityManager
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import java.io.File
 import java.io.IOException
@@ -33,7 +36,13 @@ sealed interface Update {
     data class Downloading(val version: String, val percent: Int) : Update
 
     /** [problem] is why Android didn't install it, if it was tried. */
-    data class Ready(val version: String, val file: File, val problem: String? = null) : Update
+    data class Ready(
+        val version: String,
+        val file: File,
+        /** Android first shows a page to allow installs from BackRow. */
+        val asks: Boolean,
+        val problem: String? = null,
+    ) : Update
 
     data class Installing(val version: String) : Update
 
@@ -52,13 +61,16 @@ object Updates {
     lateinit var version: String
         private set
 
-    /** Android asks for this once, before the first update. */
-    val allowed get() = app.packageManager.canRequestPackageInstalls()
+    /** Whether BackRow may install apps. Android wants the person to allow it once. */
+    private val allowed get() = app.packageManager.canRequestPackageInstalls()
 
     private lateinit var app: Context
     private lateinit var folder: File
     private var list = LIST
     private var testing = false
+
+    /** The person was sent to allow installs, and the update goes on once they have. */
+    private var asking = false
 
     /** Everything after the start happens here, one thing after the other. */
     private val work = Executors.newSingleThreadScheduledExecutor()
@@ -86,7 +98,10 @@ object Updates {
     /** The app came to the front: looks again now and then, and downloads what waited for Wi-Fi. */
     fun shown() = work.execute {
         val now = state.value
+        val asked = asking
+        asking = false
         when {
+            now is Update.Ready -> if (asked && allowed) install(now)
             now is Update.Found && !onMobileData() -> bring()
             (now is Update.Newest || now is Update.Failed) && passed() >= next -> look()
             // Android asked something and was left. If it did get a yes, the app closes before this.
@@ -120,7 +135,7 @@ object Updates {
         state.value = Update.Downloading(version, 0)
         val done = JSONObject(download(list, testing, folder.path, release.toString()))
         if (done.has("problem")) return fail(done)
-        state.value = Update.Ready(version, File(done.getString("file")))
+        state.value = Update.Ready(version, File(done.getString("file")), !allowed)
     }
 
     private fun fail(answer: JSONObject) {
@@ -131,12 +146,24 @@ object Updates {
     }
 
     /**
-     * Gives the version that's ready to Android. The first time, Android asks to allow installs from
-     * BackRow. From Android 12 on it then installs without asking; before, it asks each time. It
-     * closes the app to do it.
+     * Gives the version that's ready to Android, after the page to allow it if that's needed. Android
+     * 11 and before then asks about each update. It closes the app to install.
      */
-    fun install() = work.execute {
+    fun install(from: Context) = work.execute {
         val ready = state.value as? Update.Ready ?: return@execute
+        if (allowed) return@execute install(ready)
+        val page = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))
+        try {
+            asking = true
+            from.startActivity(page)
+        } catch (e: ActivityNotFoundException) {
+            // Android then asks in its own way.
+            asking = false
+            install(ready)
+        }
+    }
+
+    private fun install(ready: Update.Ready) {
         state.value = Update.Installing(ready.version)
         handed = ready
         try {
@@ -213,7 +240,9 @@ class UpdateReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val ask = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
-                context.startActivity(ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                // Not behind something that an earlier one left open.
+                ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                context.startActivity(ask)
                 return
             }
             PackageInstaller.STATUS_SUCCESS -> return

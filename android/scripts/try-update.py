@@ -97,7 +97,7 @@ def nodes():
 
 def finish(problem=None):
     log = adb("logcat", "-d", "-v", "brief").decode(errors="replace").splitlines()
-    ours = [line for line in log if re.search(r"BackRow|PackageInstaller|AndroidRuntime|InstallStag", line)
+    ours = [line for line in log if re.match(r"./(BackRow|PackageInstaller|PackageManager|AndroidRuntime|InstallStag|ActivityManager|ActivityTaskManager)", line)
             and not re.match("[DI]/AndroidRuntime", line)]
     print("LOG\n" + "\n".join(line[:300] for line in ours[-120:]))
     print("PROBLEM", problem)
@@ -162,23 +162,20 @@ open_app()
 ready("98.0.0")
 picture("1-ready")
 tap("Update now")
-wait_for("Settings")
-picture("2-android-asks")
-tap("Settings")
 wait_for("Allow from this source")
-picture("3-allow")
+picture("2-allow")
 tap("Allow from this source")
-# Android 12 and later goes on by itself then. Android 11 closes the app, so it's opened again.
-time.sleep(5)
-picture("4-allowed")
+time.sleep(2)
+shell("input keyevent BACK")
+# Android 11 closes the app when it's allowed something, and asks about every update.
 if android < 31:
-    shell("input keyevent BACK")
     time.sleep(3)
+    picture("3-back")
     if not any(re.fullmatch("update|install", words, re.IGNORECASE) for words, _ in nodes()):
         open_app()
         ready("98.0.0")
         tap("Update now")
-tap("update|install")
+    tap("update|install")
 if not has_version("98.0.0"):
     picture("stuck")
     finish("the first update wasn't installed")
@@ -211,10 +208,13 @@ release("99.0.0", "99.0.1", make_key("other"))
 open_app()
 ready("99.0.1")
 tap("Update now")
-if android < 31:
+# Android may ask here, also where it doesn't for a real update.
+time.sleep(5)
+picture("8-refusing")
+if any(re.fullmatch("update|install", words, re.IGNORECASE) for words, _ in nodes()):
     tap("update|install")
 wait_for("It wasn't installed. It doesn't fit the BackRow on this phone.")
-picture("8-refused")
+picture("9-refused")
 print("someone else's app was refused")
 
 # And a real download from GitHub, by way of its redirects.
