@@ -13,6 +13,7 @@ the old one did, kept so nothing gets lost: `[x]` is here, `[ ]` isn't.
 - [x] A title's page: backdrop, logo, facts, genres, story, people, seasons and episodes
 - [x] Play goes to the episode played last on this PC, else the first one that's out
 - [x] Addons: add by link, turn on and off, remove; Cinemeta comes with it
+- [x] New here: the source that's playing, or was used last time, is marked and comes first
 - [x] Choosing a source: each addon's sources as it answers, torrents and direct links, and the
       question about rights
 - [x] Answers and pictures kept on disk (60 MB and 300 MB), and used when an addon is down
@@ -53,7 +54,7 @@ the old one did, kept so nothing gets lost: `[x]` is here, `[ ]` isn't.
 - [x] New: subtitles from another copy of the movie are timed to this one by themselves
 - [x] Your own copy of the movie instead of the download: remembered, checked, with its own timing
 - [x] The episode list in the player, and changing the source from the same spot
-- [x] New here: a button for the next episode
+- [x] New here: buttons for the episodes before and after
 - [x] The host's tools: load a movie, pick a file, a link or a torrent
 - [x] Direct links checked at every redirect, as the app does
 - [x] Chat opened and closed over the movie the way the app does it

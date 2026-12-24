@@ -24,12 +24,12 @@ party on one PC.
   finished offers the next one. The cross on a card takes it off the row. It shows once a minute has
   been watched, and goes when only the credits are left.
 - **Watch:** Play on a title's page lists the sources your addons have for it. Or use a file on your
-  PC. The arrow in the player's corner goes back to where you were, as do the mouse's back button
-  and Alt+Left.
-- **Shows:** the list button in the player has every season and episode of the show, and the button
-  before it plays the next one, from a source like the last. The first time in a show it asks about
-  the rights; if nothing like the last source is found, you choose. The arrows beside them change the
-  source, and carry on from the same spot. All three are for the host.
+  PC. The source that's playing, or that you used last time, is marked and comes first. The arrow in
+  the player's corner goes back to where you were, as do the mouse's back button and Alt+Left.
+- **Shows:** the list button in the player has every season and episode of the show, and the buttons
+  before it play the previous and the next one, from a source like this one's. The first time in a
+  show it asks about the rights; if nothing like this source is found, you choose. The arrows beside
+  them change the source, and carry on from the same spot. All of these are for the host.
 - **With friends:** every movie gets a room of its own, with an 8-digit invite code at the top; a click
   copies it. The seats beside it open the row of who's here, which also has the link, for friends on
   BackRow 0.2.0. Join a party takes either, and lists the parties you were in: rejoin one, start a

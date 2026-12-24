@@ -3,6 +3,7 @@
 use crate::browse_view::PAD;
 use crate::engine::{Command, RoomView};
 use crate::people_view::{SIDE_WIDTH, faces, remove_button, who_is_ready};
+use crate::playing::Watch;
 use crate::protocol::{ChatMessage, Member, Status, spaced};
 use crate::sync::format_time;
 use crate::torrents::Progress;
@@ -212,6 +213,7 @@ fn speed(download: &Progress) -> String {
 
 /// The smallest window has room for the buttons only.
 const TIGHT: f32 = 900.0;
+const SMALLEST: f32 = 800.0;
 const TOP_BUTTON: f32 = 44.0;
 /// Wide enough for all they say, so they don't change size.
 const CODE_WIDTH: f32 = 146.0;
@@ -353,6 +355,17 @@ pub fn top_bar(ui: &Ui, width: f32) -> El {
     }
 }
 
+/// Plays the episode before or after: "Next episode: Severance S01E03".
+fn episode_button(path: &'static str, which: &'static str, watch: &Watch) -> El {
+    let what = format!("{which}: {}", watch.title);
+    let watch = watch.clone();
+    icon_button(path, which, false, move |ui: &mut Ui| {
+        ui.play_beside(watch.clone());
+    })
+    .label(what.clone())
+    .help(what)
+}
+
 pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
     let s = &ui.s;
     let shown = ui.scrub.unwrap_or(s.time);
@@ -393,6 +406,9 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
         (s.sound.volume / 100.0).clamp(0.0, 1.0) as f32
     };
     let title = ui.playing_title();
+    let beside = ui.browse.beside.as_ref();
+    // In the smallest window, the list of episodes has to do for going back.
+    let before = beside.filter(|_| width >= SMALLEST);
     let line = |line: String| {
         text(line)
             .key("how")
@@ -501,15 +517,16 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
                 ui.change_source();
             })
         }))
-        .children(ui.up_next().map(|next| {
-            // "Next episode: Severance S01E03"
-            let what = format!("Next episode: {}", next.title);
-            icon_button(icon::NEXT, "Next episode", false, |ui: &mut Ui| {
-                ui.play_next();
-            })
-            .label(what.clone())
-            .help(what)
-        }))
+        .children(
+            before
+                .and_then(|b| b.before.as_ref())
+                .map(|watch| episode_button(icon::PREVIOUS, "Previous episode", watch)),
+        )
+        .children(
+            beside
+                .and_then(|b| b.after.as_ref())
+                .map(|watch| episode_button(icon::NEXT, "Next episode", watch)),
+        )
         .children(title.and_then(|title| title.show.as_ref()).map(|_| {
             let open = ui.browse.panel.is_some();
             icon_button(icon::EPISODES, "Episodes", open, |ui: &mut Ui| {

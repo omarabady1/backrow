@@ -638,20 +638,13 @@ impl Ui {
         self.browse.find_sources(watch, like, None);
     }
 
-    /// The episode after the one that's playing, if there's one to go on to.
-    pub fn up_next(&self) -> Option<&Watch> {
-        self.browse.up_next.as_ref()?.watch.as_ref()
-    }
-
-    /// Goes on to the next episode, for everyone, from a source like this one's. The person
+    /// Goes to the episode before or after this one, for everyone, from a source like this one's. The person
     /// chooses when there's none, or when they haven't confirmed the rights to the show.
-    pub fn play_next(&mut self) {
-        if let Some(watch) = self.up_next().cloned() {
-            (self.tracks_open, self.download_open) = (false, false);
-            self.browse.panel = None;
-            self.change_to(watch);
-            self.browse.play_at_once();
-        }
+    pub fn play_beside(&mut self, watch: Watch) {
+        (self.tracks_open, self.download_open) = (false, false);
+        self.browse.panel = None;
+        self.change_to(watch);
+        self.browse.play_at_once();
     }
 
     /// Plays the source that was looked for to play at once, when it's found.
@@ -663,13 +656,13 @@ impl Ui {
         }
     }
 
-    /// Keeps what comes next in step with what's playing.
-    fn look_ahead(&mut self) {
+    /// Keeps the episodes before and after in step with what's playing.
+    fn look_beside(&mut self) {
         let playing = self.playing_title().filter(|title| title.show.is_some());
-        let known = self.browse.up_next.as_ref().map(|next| &next.after);
+        let known = self.browse.beside.as_ref().map(|b| &b.playing);
         if playing.and_then(|title| title.id.as_ref()) != known {
             let playing = playing.cloned();
-            self.browse.look_ahead(playing);
+            self.browse.look_beside(playing);
         }
     }
 
@@ -1267,7 +1260,7 @@ fn follow_player(ui: &mut Ui, before: &Snapshot, tx: &mut Tx) {
         ui.browse.remembered.titles.add(source, title);
         ui.browse.remember();
     }
-    ui.look_ahead();
+    ui.look_beside();
     follow_party(ui, before, tx);
     let flashed = |s: &Snapshot| s.flash.as_ref().map(|(number, _)| *number);
     if flashed(&ui.s) != flashed(before)

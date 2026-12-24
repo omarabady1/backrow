@@ -1507,6 +1507,7 @@ fn sources_foot(sources: &Sources, wide: f32, pad: f32) -> El {
     let ready = chosen.is_some() && sources.rights && sources.trying.is_none();
     let label = match (chosen, sources.trying, torrent) {
         (None, ..) if sources.at_once => "Looking for a similar source…",
+        (None, ..) if sources.playing.is_some() => "Choose another source",
         (None, ..) => "Choose a source to play",
         (_, None, _) => "Play",
         (_, Some(_), true) => "Finding people sharing it…",
@@ -1562,11 +1563,32 @@ fn source_row(sources: &Sources, at: usize) -> El {
 /// A source, as a ticket with how sharp it is on its stub. The chosen one is pink.
 fn source_ticket(sources: &Sources, at: (usize, usize), stream: &Stream) -> El {
     const STUB: f32 = 92.0;
-    let on = sources.chosen == Some(at);
+    // Until another is chosen, the one that's playing stands out as the chosen one does.
+    let is_now = sources.chosen.is_none() && sources.playing.is_some();
+    let on = sources.chosen == Some(at) || (is_now && sources.used_at() == Some(at));
     let playing = sources
         .playing
         .as_ref()
         .is_some_and(|source| is_playing(&stream.from, source));
+    let mark = (playing || sources.is_used(at)).then(|| {
+        let (fill, color) = if on {
+            (ink::accent(), ink::text())
+        } else {
+            (ink::pink(), ink::page())
+        };
+        let word = if sources.playing.is_some() {
+            "Playing now"
+        } else {
+            "Used last time"
+        };
+        text(word)
+            .key("mark")
+            .font(style(12.5, 700.0).lh(21.0))
+            .color(color)
+            .px(8.0)
+            .radius(4.0)
+            .fill(fill)
+    });
     let what = match stream.from {
         StreamSource::Torrent { .. } => "Torrent",
         StreamSource::Url(_) => "Direct",
@@ -1616,10 +1638,12 @@ fn source_ticket(sources: &Sources, at: (usize, usize), stream: &Stream) -> El {
                                 .min_w(0.0),
                         )
                         .child(
-                            text(if playing { "Playing now" } else { what })
+                            text(what)
+                                .key("kind")
                                 .font(style(13.0, 600.0).lh(21.0))
                                 .color(soft),
-                        ),
+                        )
+                        .children(mark),
                 )
                 .children(stream.description.clone().map(|about| {
                     words(about, soft)

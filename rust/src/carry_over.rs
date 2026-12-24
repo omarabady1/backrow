@@ -343,6 +343,7 @@ impl From<OldTitle> for PlayingTitle {
                 group: from.group,
                 info_hash: from.info_hash,
                 name: from.name,
+                description: None,
             }),
         }
     }

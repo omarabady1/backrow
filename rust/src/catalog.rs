@@ -146,6 +146,15 @@ pub fn episode_after<'a>(episodes: &'a [Episode], id: &str, today: Day) -> Optio
     (out && is_special(next) == is_special(&episodes[at])).then_some(next)
 }
 
+/// The episode before this one, by the same rules.
+pub fn episode_before<'a>(episodes: &'a [Episode], id: &str, today: Day) -> Option<&'a Episode> {
+    let at = episodes.iter().position(|e| e.id == id)?;
+    let before = episodes[..at].last()?;
+    let follows = episode_after(episodes, &before.id, Day(i64::MAX)).is_some();
+    let out = before.released.is_none_or(|day| day <= today);
+    (out && follows).then_some(before)
+}
+
 /// The seasons there are. The specials, season 0, go last.
 pub fn seasons(episodes: &[Episode]) -> Vec<u32> {
     let mut seasons: Vec<u32> = episodes.iter().map(|e| e.season).collect();
@@ -261,5 +270,12 @@ mod tests {
         assert_eq!(after("tt1:2:1", 900), None, "the last one");
         assert_eq!(after("tt1:0:1", 500), None, "a special");
         assert_eq!(after("gone", 500), None);
+
+        let before = |id: &str| episode_before(&show, id, Day(900)).map(|e| (e.season, e.episode));
+        assert_eq!(before("tt1:2:1"), Some((1, 2)));
+        assert_eq!(before("tt1:1:2"), Some((1, 1)));
+        assert_eq!(before("tt1:1:1"), None, "only a special is before it");
+        assert_eq!(before("tt1:0:1"), None, "the first one");
+        assert_eq!(before("gone"), None);
     }
 }

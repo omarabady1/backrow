@@ -4,9 +4,11 @@
 
 use crate::addon_parse::{Card, Day, Details, Episode, StreamSource, Streams};
 use crate::addons::{AddonInfo, Addons, Found, Row, Rows, write_whole};
-use crate::catalog::{Category, category_rows, episode_after, episode_to_play, seasons};
+use crate::catalog::{
+    Category, category_rows, episode_after, episode_before, episode_to_play, seasons,
+};
 use crate::pictures::Pictures;
-use crate::playing::{PickedFrom, PlayingTitle, Show, Titles, Watch, info_hash, similar};
+use crate::playing::{PickedFrom, PlayingTitle, Show, Titles, Used, Watch, info_hash, similar};
 use crate::protocol::Source;
 use crate::watching::{Offer, Watched, Watching};
 use rune::{TextEdit, Waker};
@@ -52,8 +54,8 @@ pub struct Browse {
     pub sources_shown: u32,
     /// The episodes of the show that's playing, over the player.
     pub panel: Option<Panel>,
-    /// What comes after the episode that's playing.
-    pub up_next: Option<UpNext>,
+    /// What comes before and after the episode that's playing.
+    pub beside: Option<Beside>,
     pub managing: Option<Managing>,
     pub remembered: Remembered,
     /// What was started and not finished, for the top of Home.
@@ -96,12 +98,12 @@ pub struct Panel {
     pub placed: bool,
 }
 
-/// The episode after the one that's playing.
-pub struct UpNext {
-    /// The one that's playing.
-    pub after: String,
+/// The episodes before and after the one that's playing.
+pub struct Beside {
+    pub playing: String,
     /// None until it's known, and when there is none.
-    pub watch: Option<Watch>,
+    pub before: Option<Watch>,
+    pub after: Option<Watch>,
 }
 
 /// Where a movie or episode can be watched, as the person's addons say.
@@ -115,6 +117,8 @@ pub struct Sources {
     like: Option<PickedFrom>,
     /// What's playing now, when that's this movie or episode.
     pub playing: Option<Source>,
+    /// The source to point out: the one that's playing, else the one it was played from last.
+    used: Option<Used>,
     pub rights: bool,
     /// Plays the source like the last one as soon as it's found.
     pub at_once: bool,
@@ -194,6 +198,8 @@ pub struct SourceAddon {
     pub name: String,
     /// None while it's thinking.
     pub answer: Option<Result<Streams, String>>,
+    /// Its first source is the one to point out.
+    has_used: bool,
 }
 
 /// The addons, to turn on and off, remove or add.
@@ -263,7 +269,7 @@ impl Browse {
             sources: None,
             sources_shown: 0,
             panel: None,
-            up_next: None,
+            beside: None,
             managing: None,
             remembered,
             watching,
@@ -613,9 +619,9 @@ impl Browse {
         );
     }
 
-    /// Finds out what comes after the episode that's playing, if one is.
-    pub fn look_ahead(&mut self, playing: Option<PlayingTitle>) {
-        self.up_next = None;
+    /// Finds out what comes before and after the episode that's playing, if one is.
+    pub fn look_beside(&mut self, playing: Option<PlayingTitle>) {
+        self.beside = None;
         let Some(PlayingTitle {
             kind,
             id: Some(id),
@@ -625,18 +631,21 @@ impl Browse {
         else {
             return;
         };
-        self.up_next = Some(UpNext {
-            after: id.clone(),
-            watch: None,
+        self.beside = Some(Beside {
+            playing: id.clone(),
+            before: None,
+            after: None,
         });
         let asked = (kind.clone(), show.id.clone());
         self.ask(
             move |addons| addons.details(&asked.0, &asked.1),
             move |browse, details| {
-                let up_next = browse.up_next.as_mut().filter(|next| next.after == id);
-                if let (Some(up_next), Ok(details)) = (up_next, details) {
-                    let next = episode_after(&details.episodes, &id, Day::today());
-                    up_next.watch = next.map(|episode| watch_episode(&kind, &show, episode));
+                let beside = browse.beside.as_mut().filter(|b| b.playing == id);
+                if let (Some(beside), Ok(details)) = (beside, details) {
+                    let (all, today) = (&details.episodes, Day::today());
+                    let watch = |episode| watch_episode(&kind, &show, episode);
+                    beside.before = episode_before(all, &id, today).map(watch);
+                    beside.after = episode_after(all, &id, today).map(watch);
                 }
             },
         );
@@ -656,12 +665,18 @@ impl Browse {
             let known = &self.remembered.shows_with_rights;
             known.contains(&show.id)
         });
+        let titles = &self.remembered.titles;
+        let used = match &playing {
+            Some(source) => Some(titles.used_now(source)),
+            None => titles.used_last(&watch),
+        };
         self.sources = Some(Sources {
             watch: watch.clone(),
             addons: None,
             chosen: None,
             like,
             playing,
+            used,
             rights,
             at_once: false,
             trying: None,
@@ -680,8 +695,14 @@ impl Browse {
                     id,
                     name,
                     answer: None,
+                    has_used: false,
                 };
-                let addons: Vec<SourceAddon> = addons.into_iter().map(addon).collect();
+                let mut addons: Vec<SourceAddon> = addons.into_iter().map(addon).collect();
+                let used = sources.used.as_ref().and_then(|used| used.from.as_ref());
+                if let Some(used) = used {
+                    // It shows without scrolling.
+                    addons.sort_by_key(|addon| addon.id != used.addon_id);
+                }
                 let ids: Vec<String> = addons.iter().map(|addon| addon.id.clone()).collect();
                 let like = sources.like.as_ref();
                 sources.at_once &= like.is_some_and(|like| ids.contains(&like.addon_id));
@@ -944,15 +965,24 @@ fn episode_title(show: &str, episode: &Episode) -> String {
 }
 
 impl Sources {
-    fn answered(&mut self, addon_id: &str, answer: Result<Streams, String>) {
+    fn answered(&mut self, addon_id: &str, mut answer: Result<Streams, String>) {
         let mut addons = self.addons.iter_mut().flatten().enumerate();
-        let Some((at, addon)) = addons.find(|(_, addon)| addon.id == addon_id) else {
+        let Some((addon_at, addon)) = addons.find(|(_, addon)| addon.id == addon_id) else {
             return;
         };
+        if let (Some(used), Ok(answer)) = (&self.used, &mut answer)
+            && let Some(at) = used.find(addon_id, &answer.streams)
+        {
+            answer.streams[..=at].rotate_right(1);
+            addon.has_used = true;
+            if self.playing.is_none() && self.like.is_none() && self.chosen.is_none() {
+                self.chosen = Some((addon_at, 0));
+            }
+        }
         if let (None, Some(like), Ok(streams)) = (self.chosen, &self.like, &answer)
             && like.addon_id == addon_id
         {
-            self.chosen = similar(streams, like).map(|stream| (at, stream));
+            self.chosen = similar(streams, like).map(|stream| (addon_at, stream));
         }
         let was_like = self.like.as_ref().is_some_and(|l| l.addon_id == addon_id);
         if was_like && self.chosen.is_none() {
@@ -960,6 +990,18 @@ impl Sources {
             self.at_once = false;
         }
         addon.answer = Some(answer);
+    }
+
+    /// Where the source to point out is. The same one can be in other addons too.
+    pub fn used_at(&self) -> Option<(usize, usize)> {
+        let at = self.addons.as_ref()?.iter().position(|a| a.has_used)?;
+        Some((at, 0))
+    }
+
+    /// Whether this is the source to point out.
+    pub fn is_used(&self, (addon, stream): (usize, usize)) -> bool {
+        let addon = self.addons.as_ref().and_then(|addons| addons.get(addon));
+        stream == 0 && addon.is_some_and(|addon| addon.has_used)
     }
 
     fn picked_from(&self) -> Option<PickedFrom> {
@@ -971,6 +1013,7 @@ impl Sources {
             group: stream.group.clone(),
             info_hash: info_hash(&stream.from),
             name: stream.name.clone(),
+            description: stream.description.clone(),
         })
     }
 
@@ -998,6 +1041,7 @@ mod tests {
             id: id.into(),
             name: id.into(),
             answer,
+            has_used: false,
         };
         let some = |streams, unplayable| {
             Some(Ok(Streams {
@@ -1022,6 +1066,7 @@ mod tests {
             chosen: None,
             like: None,
             playing: None,
+            used: None,
             rights: false,
             at_once: false,
             trying: None,
@@ -1076,6 +1121,7 @@ mod tests {
                         id: id.into(),
                         name: id.into(),
                         answer: None,
+                        has_used: false,
                     })
                     .into(),
             ),
@@ -1085,8 +1131,10 @@ mod tests {
                 group: None,
                 info_hash: None,
                 name: "720p".into(),
+                description: None,
             }),
             playing: None,
+            used: None,
             rights: true,
             at_once: true,
             trying: None,
