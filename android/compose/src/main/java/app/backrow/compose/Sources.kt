@@ -70,6 +70,9 @@ data class Source(
     val size: String?,
     /** "BluRay" */
     val madeFrom: String?,
+    val seeders: Int?,
+    /** Where the addon found it. */
+    val site: String?,
     val isTorrent: Boolean,
     val on: Boolean,
     val mark: String?,
@@ -91,6 +94,8 @@ object Sources {
                                 sharp = stream.text("sharp"),
                                 size = stream.text("size"),
                                 madeFrom = stream.text("made_from"),
+                                seeders = stream.int("seeders"),
+                                site = stream.text("site"),
                                 isTorrent = stream.getBoolean("is_torrent"),
                                 on = stream.getBoolean("on"),
                                 mark = stream.text("mark"),
@@ -217,6 +222,8 @@ private fun SourceLine(source: Source, press: () -> Unit) = Column(
         source.sharp?.let { Tag(it) }
         source.size?.let { Tag(it) }
         source.madeFrom?.let { Tag(it) }
+        source.seeders?.let { Tag(if (it == 1) "1 seeder" else "$it seeders") }
+        source.site?.let { Tag(it) }
         Tag(if (source.isTorrent) "Torrent" else "Direct")
     }
     Words(source.name, 15, Ink.text, 600, most = 3)

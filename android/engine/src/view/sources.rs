@@ -47,6 +47,10 @@ struct Source {
     size: Option<String>,
     /// What the video was made from: "BluRay"
     made_from: Option<&'static str>,
+    /// How many people have all of a torrent, by the addon's words.
+    seeders: Option<u32>,
+    /// Where the addon found it.
+    site: Option<String>,
     is_torrent: bool,
     on: bool,
     /// "Playing now"
@@ -144,6 +148,117 @@ fn made_from(words: &str) -> Option<&'static str> {
     found.map(|(_, name)| *name)
 }
 
+/// What an addon writes about a source besides its name, as in "👤 12 💾 2.1 GB ⚙️ Example" or
+/// "Seeders: 12 | Site: Example".
+#[derive(Debug, Default, PartialEq)]
+struct Told {
+    size: Option<String>,
+    seeders: Option<u32>,
+    site: Option<String>,
+    /// The other words, without those.
+    rest: String,
+}
+
+/// Whether it's a picture among letters, put before what it stands for. Flags are languages.
+fn is_picture(c: char) -> bool {
+    matches!(c, '\u{2190}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}')
+        && !matches!(c, '\u{1f1e6}'..='\u{1f1ff}')
+}
+
+/// A line's parts: each picture with the words after it, and before those what comes first.
+fn parts(line: &str) -> Vec<&str> {
+    let mut starts = vec![0];
+    let mut was_picture = false;
+    for (at, c) in line.char_indices() {
+        let is_one = is_picture(c);
+        if (is_one && !was_picture) || matches!(c, '|' | '•') {
+            starts.push(at);
+        }
+        // What joins or colors pictures belongs to them.
+        was_picture = is_one || (was_picture && matches!(c, '\u{fe0f}' | '\u{200d}'));
+    }
+    starts.push(line.len());
+    let all = starts.windows(2).map(|ends| &line[ends[0]..ends[1]]);
+    all.filter(|part| !part.trim().is_empty()).collect()
+}
+
+fn told(words: &str) -> Told {
+    static SEEDERS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:seed(?:er)?s?\s*[:=]?\s*(\d+)|(\d+)\s*seed(?:er)?s?)$")
+            .expect("a valid pattern")
+    });
+    static SITE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:source|site|provider|indexer|tracker)\s*[:=]\s*(.+)$")
+            .expect("a valid pattern")
+    });
+    static ABOUT_THE_VIDEO: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)\b(?:hevc|avc|av1|[xh][ .]?26[45]|hdr\w*|sdr|\d+[- ]?bits?|\d+p|atmos|dts\S*|aac|e?ac3|ddp?\S*|truehd|audio|subs?|subtitles?|dubbed|multi)\b",
+        )
+        .expect("a valid pattern")
+    });
+    const LONGEST_SITE: usize = 32;
+    let mut told = Told::default();
+    let mut rest = Vec::new();
+    for line in words.lines() {
+        let mut others = Vec::new();
+        // Parts with a picture that aren't known by their words. The site is the last on a line that
+        // has the numbers, so another picture isn't taken for one.
+        let mut has_numbers = false;
+        for part in parts(line) {
+            let mut chars = part.chars();
+            let picture = chars.next().filter(|c| is_picture(*c));
+            let joins = |c: char| is_picture(c) || matches!(c, '\u{fe0f}' | '\u{200d}' | '|' | '•');
+            let said = part.trim_start_matches(joins).trim();
+            let number = || said.replace([',', '.'], "").parse::<u32>().ok();
+            let seeders = match (SEEDERS.captures(said), picture) {
+                (Some(found), _) => found
+                    .get(1)
+                    .or(found.get(2))
+                    .and_then(|n| n.as_str().parse().ok()),
+                (None, Some('👤' | '👥' | '🌱')) => number(),
+                _ => None,
+            };
+            let is_size = || {
+                let size = size_in(said)?;
+                // Nothing but the size.
+                said.trim_start_matches(|c: char| c.is_ascii_digit() || " .,".contains(c))
+                    .chars()
+                    .all(|c| c.is_ascii_alphabetic())
+                    .then_some(size)
+            };
+            if let Some(seeders) = seeders {
+                told.seeders.get_or_insert(seeders);
+                has_numbers = true;
+            } else if let Some(size) = is_size() {
+                told.size.get_or_insert(size);
+                has_numbers = true;
+            } else if let Some(found) = SITE.captures(said) {
+                told.site.get_or_insert(found[1].trim().to_string());
+            } else {
+                others.push((picture.is_some(), part, said));
+            }
+        }
+        if told.site.is_none()
+            && has_numbers
+            && let Some((true, _, said)) = others.last()
+            && said.chars().any(char::is_alphabetic)
+            && said.chars().count() <= LONGEST_SITE
+            && !ABOUT_THE_VIDEO.is_match(said)
+        {
+            told.site = Some(said.to_string());
+            others.pop();
+        }
+        let others: String = others.iter().map(|(_, part, _)| *part).collect();
+        let others = others.trim_matches(|c: char| c.is_whitespace() || matches!(c, '|' | '•'));
+        if !others.is_empty() {
+            rest.push(others.to_string());
+        }
+    }
+    told.rest = rest.join("\n");
+    told
+}
+
 fn source(sources: &Sources, at: (usize, usize), stream: &Stream) -> Source {
     // Until another is chosen, the one that's playing stands out as the chosen one does.
     let is_now = sources.chosen.is_none() && sources.playing.is_some();
@@ -152,6 +267,7 @@ fn source(sources: &Sources, at: (usize, usize), stream: &Stream) -> Source {
         .as_ref()
         .is_some_and(|source| is_playing(&stream.from, source));
     let about = stream.description.as_deref().unwrap_or_default();
+    let told = told(about);
     // Addons break names over lines to fit a narrow list.
     let name: Vec<&str> = stream.name.lines().map(str::trim).collect();
     let file = match &stream.from {
@@ -160,12 +276,15 @@ fn source(sources: &Sources, at: (usize, usize), stream: &Stream) -> Source {
     };
     Source {
         name: name.join(" "),
-        about: stream.description.clone(),
+        about: (!told.rest.is_empty()).then_some(told.rest),
         sharp: sharpness(&stream.name).or_else(|| sharpness(about)),
         size: (stream.size.map(size))
             .or_else(|| size_in(&stream.name))
+            .or(told.size)
             .or_else(|| size_in(about)),
         made_from: [&stream.name, about, file].into_iter().find_map(made_from),
+        seeders: told.seeders,
+        site: told.site,
         is_torrent: matches!(stream.from, StreamSource::Torrent { .. }),
         on: sources.chosen == Some(at) || (is_now && sources.used_at() == Some(at)),
         mark: (playing || sources.is_used(at)).then_some(if sources.playing.is_some() {
@@ -208,5 +327,37 @@ mod tests {
         assert_eq!(made_from("Charade 2160p BluRay REMUX"), Some("Remux"));
         assert_eq!(made_from("Charade.720p.WEB-DL"), Some("Web"));
         assert_eq!(made_from("Charlotte's Webcam"), None);
+    }
+
+    #[test]
+    fn reads_seeders_and_the_site_out_of_the_words() {
+        let all = told("Charade.1963.1080p.BluRay.x264\n👤 89 💾 2.1 GB ⚙️ Example Site");
+        assert_eq!(all.seeders, Some(89));
+        assert_eq!(all.size.as_deref(), Some("2.1 GB"));
+        assert_eq!(all.site.as_deref(), Some("Example Site"));
+        assert_eq!(all.rest, "Charade.1963.1080p.BluRay.x264");
+
+        // Languages stay, as does a picture that comes with neither a number nor a size.
+        let all = told("🎬 Restored\n💾 700 MB 👥 1,204 🔎 films.test\nDual Audio / 🇬🇧 / 🇫🇷");
+        assert_eq!(all.seeders, Some(1204));
+        assert_eq!(all.site.as_deref(), Some("films.test"));
+        assert_eq!(all.rest, "🎬 Restored\nDual Audio / 🇬🇧 / 🇫🇷");
+
+        let all = told("Seeders: 12 | Site: Example | 1.4 GB");
+        assert_eq!(all.seeders, Some(12));
+        assert_eq!(all.site.as_deref(), Some("Example"));
+        assert_eq!(all.rest, "");
+
+        // Parts it doesn't know stay in the words.
+        let all = told("🎥 HEVC 🔊 Atmos\n📅 2020 👤 0");
+        assert_eq!((all.seeders, all.site), (Some(0), None));
+        assert_eq!(all.rest, "🎥 HEVC 🔊 Atmos\n📅 2020");
+
+        let all = told("👤 5 🔊 DTS-HD");
+        assert_eq!((all.site, all.rest.as_str()), (None, "🔊 DTS-HD"));
+
+        let plain = "A link, up to 3 MB/s, 2.31 GB in all";
+        assert_eq!(told(plain).rest, plain);
+        assert_eq!(told(""), Told::default());
     }
 }

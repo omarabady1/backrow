@@ -309,6 +309,9 @@ def movie():
     need("A torrent")
     need("I have the rights to share and watch this")
     picture("07-sources")
+    told = [words for words, _ in nodes()]
+    expect(f"the site and the seeders aren't on the source: {told}",
+           {"12 seeders", "Example Site", "2.1 GB"} <= set(told))
     need("Play")
     time.sleep(14)
     # The emulator's Wi-Fi goes away now and then, and the app asks then.

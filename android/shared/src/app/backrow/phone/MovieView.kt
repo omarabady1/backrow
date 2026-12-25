@@ -25,7 +25,7 @@ class MovieView(context: Context) : SurfaceView(context), SurfaceHolder.Callback
         for (after in REDRAWS_MS) {
             postDelayed({
                 val size = holder.surfaceFrame
-                if (holder.surface.isValid) Native.surfaceSize(size.width(), size.height())
+                if (holder.surface?.isValid == true) Native.surfaceSize(size.width(), size.height())
             }, after)
         }
     }

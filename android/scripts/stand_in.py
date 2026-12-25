@@ -104,7 +104,8 @@ def answer(path):
         return {"streams": [
             {"name": "Check\n1080p", "description": "A link", "url": f"{HERE}/video/{parts[2]}.mkv",
              "behaviorHints": {"videoSize": 1_400_000_000, "filename": "Check.1080p.WEB-DL.mkv"}},
-            {"name": "Check\n1080p BluRay", "description": "A torrent", "infoHash": info_hash,
+            {"name": "Check\n1080p BluRay", "infoHash": info_hash,
+             "description": "A torrent\n👤 12 💾 2.1 GB ⚙️ Example Site",
              "fileIdx": 0, "sources": [f"tracker:{HERE}/announce"]},
         ]}
     return None
