@@ -50,3 +50,11 @@ debug-assertions = false
 
 [profile.release]
 strip = true
+
+# librqbit with one change, so that movies start sooner: see librqbit/README.md.
+[patch.crates-io]
+librqbit = { path = "librqbit" }
+
+# So that its own tests can be run in its folder.
+[workspace]
+exclude = ["librqbit"]
