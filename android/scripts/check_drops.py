@@ -248,8 +248,9 @@ time.sleep(1)
 if any(said == "Close" for said, _ in phone.words()):
     tap("Close")
 phone.picture("11-asks")
-if re.findall(r"playing=(\w+)", friend.said())[-1:] != ["true"]:
-    mark = friend.mark()
+# The friend may have pressed play first, or waits for this phone to.
+mark = friend.mark()
+if re.findall(r"playing=(\w+)", friend.said())[-1] != "true":
     tap("Play")
     friend.says(r"(here=2 playing=true)", 15, mark)
 
