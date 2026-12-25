@@ -104,6 +104,35 @@ impl Wish {
     }
 }
 
+/// How much of the movie has to be ready ahead before everyone goes on, after a copy ran out of it
+/// once, twice and so on. One that arrives too slowly would else stop the room every few seconds.
+const AHEAD_SEC: [f64; 4] = [5.0, 10.0, 20.0, 30.0];
+/// A copy that didn't run out for this long keeps up.
+const KEEPS_UP: Duration = Duration::from_secs(120);
+
+/// How often the movie stopped here because the rest hadn't arrived.
+#[derive(Default)]
+pub struct RanOut {
+    times: usize,
+    last: Option<Instant>,
+}
+
+impl RanOut {
+    pub fn again(&mut self) {
+        if self.last.is_some_and(|last| last.elapsed() > KEEPS_UP) {
+            self.times = 0;
+        }
+        self.times += 1;
+        self.last = Some(Instant::now());
+    }
+
+    /// How many seconds have to be ready before going on. None for a copy that never ran out.
+    pub fn needs(&self) -> Option<f64> {
+        let last = self.times.checked_sub(1)?;
+        Some(AHEAD_SEC[last.min(AHEAD_SEC.len() - 1)])
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Correction {
     None,
@@ -211,6 +240,21 @@ mod tests {
         assert_eq!(drift_correction(100.0, 101.0), Correction::Rate(0.95));
         assert_eq!(drift_correction(100.0, 103.0), Correction::Seek);
         assert_eq!(drift_correction(100.0, 97.0), Correction::Seek);
+    }
+
+    #[test]
+    fn waits_for_more_each_time_it_runs_out() {
+        let mut ran_out = RanOut::default();
+        assert_eq!(ran_out.needs(), None);
+        let needs = [5.0, 10.0, 20.0, 30.0, 30.0].map(|needs| {
+            ran_out.again();
+            (ran_out.needs(), Some(needs))
+        });
+        assert!(needs.iter().all(|(is, should)| is == should), "{needs:?}");
+        // It kept up for a while since.
+        ran_out.last = Instant::now().checked_sub(KEEPS_UP + Duration::from_secs(1));
+        ran_out.again();
+        assert_eq!(ran_out.needs(), Some(5.0));
     }
 
     #[test]

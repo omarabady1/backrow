@@ -4,7 +4,7 @@ name: Android app
 
 on:
   push:
-    branches: [android-test-apps, android-updates, android-party-chat, android-subtitles, android-lgpl-mpv, android-name-to-join]
+    branches: [android-test-apps, android-updates, android-party-chat, android-subtitles, android-lgpl-mpv, android-name-to-join, fix-party-sync]
     paths:
       - android/**
       - rust/src/**
