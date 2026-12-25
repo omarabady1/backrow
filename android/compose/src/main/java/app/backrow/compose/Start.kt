@@ -3,6 +3,7 @@ package app.backrow.compose
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.togetherWith
@@ -49,6 +50,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -113,6 +115,13 @@ fun BackRow(stage: Stage, problem: String) {
             var screen by remember { mutableStateOf<MovieView?>(null) }
             AndroidView({ MovieView(it).also { screen = it } }, Modifier.fillMaxSize())
             LaunchedEffect(movie.loaded) { if (movie.loaded) screen?.drawAgain() }
+            // Its first picture may come while the phone still turns, and would be drawn out of
+            // shape. So it's dark until the movie is open, and then the movie fades in.
+            AnimatedVisibility(
+                movie.isOpen && !movie.loaded,
+                enter = EnterTransition.None,
+                exit = fadesAway(GENTLY),
+            ) { Box(Modifier.fillMaxSize().background(Color.Black)) }
             val room = party.room
             room?.let { panels.Follow(it) }
             when {

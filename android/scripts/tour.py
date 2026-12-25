@@ -133,10 +133,15 @@ def open_title(name):
         shell(f"input tap {clear[0]} {clear[1]}")
         time.sleep(1)
     shell("input text '" + name.lower().replace(" ", "%s") + "'")
-    time.sleep(4)
-    # What was found has the name in its own letters, and what was typed hasn't.
-    found = [at for words, at in phone.words() if words == name]
+    found = []
+    for _ in range(6):
+        time.sleep(4)
+        # What was found has the name in its own letters, and what was typed hasn't.
+        found = [at for words, at in phone.words() if words == name]
+        if found:
+            break
     if not found:
+        phone.picture("not-found")
         phone.finish(f"{name} wasn't found")
     at = found[0]
     shell(f"input tap {at[0]} {at[1]}")
@@ -325,7 +330,7 @@ def starts():
         phone.tap("Leave")
         time.sleep(2)
         close_app()
-        open_app(6)
+        open_app()
     phone.picture("20-after-many-starts")
 
 
