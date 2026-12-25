@@ -36,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
@@ -297,9 +299,14 @@ private fun Ticket(beside: Boolean, opening: Opening) {
     }
     val focus = LocalFocusManager.current
     val entering = party.entering || party.room != null
+    val nameField = remember { FocusRequester() }
+    var nameless by rememberSaveable { mutableStateOf(false) }
     val join = {
         focus.clearFocus()
-        if (code.text.isNotBlank() && !entering) Party.join(name.text, code.text.trim())
+        if (code.text.isNotBlank() && !entering) {
+            nameless = name.text.isBlank()
+            if (nameless) nameField.requestFocus() else Party.join(name.text, code.text.trim())
+        }
     }
     // A small phone on its side.
     val tight = beside && LocalConfiguration.current.screenWidthDp < 720
@@ -367,15 +374,7 @@ private fun Ticket(beside: Boolean, opening: Opening) {
                     Alignment.Center,
                 ) { Words(if (entering) "Joining…" else "Join them", 15, Ink.text, 700) }
             }
-            movie.notice?.let {
-                Words(
-                    it,
-                    14,
-                    InkDeep,
-                    600,
-                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                )
-            }
+            movie.notice?.let { Problem(it) }
             Label("Your name", Modifier.padding(top = 6.dp))
             OnTicket(
                 "Your name",
@@ -383,10 +382,15 @@ private fun Ticket(beside: Boolean, opening: Opening) {
                 "What friends call you",
                 16,
                 48,
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().focusRequester(nameField),
                 KeyboardOptions(KeyboardCapitalization.Words, imeAction = ImeAction.Done),
                 focus::clearFocus,
-            ) { name = it }
+            ) { typed ->
+                if (typed.text != name.text) nameless = false
+                name = typed
+            }
+            // The PC app's words.
+            if (nameless) Problem("Write your name first, so your friends know it's you.")
             Spacer(if (beside) Modifier.weight(1f) else Modifier.height(4.dp))
             Barcode(code.text, opening)
         }
@@ -417,6 +421,16 @@ private fun Beside(beside: Boolean, content: @Composable (grow: Modifier) -> Uni
 } else {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { content(Modifier.fillMaxWidth()) }
 }
+
+/** What's wrong with a field, under it. */
+@Composable
+private fun Problem(line: String) = Words(
+    line,
+    14,
+    InkDeep,
+    600,
+    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+)
 
 @Composable
 private fun Label(line: String, modifier: Modifier = Modifier) =

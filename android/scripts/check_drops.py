@@ -201,16 +201,20 @@ phone.picture("3-alone-again")
 print("CLOCK", before, after)
 if before is None or after is None or after < before + 30:
     wrong(f"the movie didn't go on alone: from {before} to {after}")
-tap("Leave")
 
+# The movie this phone watches alone makes room for the ticket.
 step("someone without a name opens a link")
-time.sleep(2)
 friend = Friend("friend")
 link = friend.says(r"link=http\S+/r/(\S+)", 40)
 open_link(link)
 time.sleep(3)
 phone.picture("4-link-on-ticket")
-tap("Your name")
+tap("Join them")
+phone.picture("4-no-name")
+shows("Write your name first, so your friends know it's you.", "Join them")
+if "here=2" in friend.said():
+    wrong("someone got in without a name")
+# The name's box has the keyboard already.
 shell("input text Omar")
 time.sleep(1)
 phone.picture("5-named")

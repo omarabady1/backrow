@@ -47,14 +47,15 @@ pub fn take(app: &mut Glue, command: Command) {
         }
         Command::Join { name, invite } => {
             app.set_name(&name);
-            join(app, invite);
+            // As it's on the ticket: the engine lets nobody in without one.
+            app.send(Do::JoinRoom { name, invite });
         }
         Command::Invited { link } => {
             app.invited = None;
-            match invited(app.s.room.as_ref(), app.name().trim().is_empty(), &link) {
+            match invited(app.s.room.as_ref(), &link) {
                 Invitation::IsHere => {}
                 Invitation::Joins => join(app, link),
-                Invitation::Waits { asks } => app.invited = Some(Invited { link, asks }),
+                Invitation::Asks => app.invited = Some(Invited { link, asks: true }),
             }
         }
         Command::JoinInvited => {
@@ -71,9 +72,18 @@ pub fn take(app: &mut Glue, command: Command) {
     }
 }
 
-fn join(app: &mut Glue, invite: String) {
+/// Goes to the party of a link. Someone without a name leaves the room they're in, and gets the
+/// ticket to write it on.
+fn join(app: &mut Glue, link: String) {
     let name = app.name();
-    app.send(Do::JoinRoom { name, invite });
+    if name.trim().is_empty() {
+        if app.s.room.is_some() {
+            app.leave();
+        }
+        app.invited = Some(Invited { link, asks: false });
+    } else {
+        app.send(Do::JoinRoom { name, invite: link });
+    }
 }
 
 /// What an invite link does that was opened outside the app.
@@ -82,18 +92,13 @@ enum Invitation {
     /// It's for the room that's open.
     IsHere,
     Joins,
-    Waits {
-        asks: bool,
-    },
+    /// There are friends here, whom it would leave.
+    Asks,
 }
 
-fn invited(room: Option<&RoomView>, nameless: bool, link: &str) -> Invitation {
+fn invited(room: Option<&RoomView>, link: &str) -> Invitation {
     let Some(room) = room else {
-        return if nameless {
-            Invitation::Waits { asks: false }
-        } else {
-            Invitation::Joins
-        };
+        return Invitation::Joins;
     };
     if let Ok(protocol::Invited::Link(invite)) = protocol::Invited::parse(link)
         && invite.code == room.code
@@ -102,7 +107,7 @@ fn invited(room: Option<&RoomView>, nameless: bool, link: &str) -> Invitation {
     }
     // Watching alone is a room as well, and leaving that one is nothing to ask about.
     if !room.is_host || room.members.len() > 1 || !room.chat.is_empty() {
-        Invitation::Waits { asks: true }
+        Invitation::Asks
     } else {
         Invitation::Joins
     }
@@ -202,7 +207,8 @@ pub fn shows(app: &Glue) -> Party {
             people: closed.people,
             messages: closed.messages,
         }),
-        invited: app.invited.clone(),
+        // The ticket comes once the room they were in is gone.
+        invited: (app.invited.clone()).filter(|invited| invited.asks || s.room.is_none()),
     }
 }
 
@@ -472,19 +478,17 @@ mod tests {
     #[test]
     fn an_opened_invite_asks_before_leaving_friends() {
         let link = "backrow://r/ABC234#t=token";
-        let waits = |asks| Invitation::Waits { asks };
-        assert_eq!(invited(None, false, link), Invitation::Joins);
-        assert_eq!(invited(None, true, link), waits(false));
+        assert_eq!(invited(None, link), Invitation::Joins);
         let mut room = RoomView {
             code: "ZZZ999".into(),
             is_host: true,
             ..RoomView::default()
         };
-        assert_eq!(invited(Some(&room), true, link), Invitation::Joins);
+        assert_eq!(invited(Some(&room), link), Invitation::Joins);
         room.is_host = false;
-        assert_eq!(invited(Some(&room), false, link), waits(true));
+        assert_eq!(invited(Some(&room), link), Invitation::Asks);
         room.code = "ABC234".into();
-        assert_eq!(invited(Some(&room), false, link), Invitation::IsHere);
+        assert_eq!(invited(Some(&room), link), Invitation::IsHere);
     }
 
     #[test]

@@ -157,21 +157,20 @@ fun SettingsScreen(folder: MovieFolder, askToDelete: (Kept) -> Unit) = Box(
         Block {
             var name by rememberSaveable(s.name) { mutableStateOf(s.name) }
             val focus = LocalFocusManager.current
+            val save = {
+                // It can't be taken away, only changed.
+                if (name.isBlank()) name = s.name else Settings.name(name)
+                focus.clearFocus()
+            }
             Field(
                 "Your name, for friends in a party",
                 name,
                 "What friends call you",
                 KeyboardOptions(KeyboardCapitalization.Words, imeAction = ImeAction.Done),
-                done = {
-                    Settings.name(name)
-                    focus.clearFocus()
-                },
+                done = save,
                 button = {
                     if (name.trim() != s.name) {
-                        Pill("Save", Paint.Pink) {
-                            Settings.name(name)
-                            focus.clearFocus()
-                        }
+                        Pill("Save", Paint.Pink, press = save)
                     }
                 },
             ) { name = it }

@@ -310,9 +310,10 @@ impl Glue {
         self.browse.remembered.name.clone()
     }
 
+    /// Once there's a name it can be changed, but not taken away.
     pub fn set_name(&mut self, name: &str) {
         let name = name.trim();
-        if self.browse.remembered.name != name {
+        if !name.is_empty() && self.browse.remembered.name != name {
             self.browse.remembered.name = name.into();
             self.browse.remember();
         }
