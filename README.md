@@ -30,7 +30,7 @@ choose More info, then Run anyway: the installer isn't signed yet.
 
 1. Install BackRow and pick a movie, or open one of your own.
 2. Send your friends the code at the top of the window.
-3. They install BackRow, press Join a party and type the code.
+3. They install BackRow, press Join a party, and type their name and the code.
 
 ## How it works
 
