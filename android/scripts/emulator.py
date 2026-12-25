@@ -4,8 +4,10 @@ import io
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 from PIL import Image
 
@@ -49,6 +51,33 @@ class Phone:
         out = io.BytesIO()
         image.save(out, "JPEG", quality=62)
         print(f"PICTURE {name} {base64.b64encode(out.getvalue()).decode()}", flush=True)
+
+    def film(self, name, doing, seconds=2):
+        """Films what `doing` does, and puts the frames side by side: about 15 a second.
+        Returns them."""
+        filming = subprocess.Popen(
+            ["adb", "shell", f"screenrecord --bit-rate 12000000 --time-limit {seconds + 2} /sdcard/film.mp4"]
+        )
+        time.sleep(1.2)
+        doing()
+        filming.wait()
+        with tempfile.TemporaryDirectory() as folder:
+            adb("pull", "/sdcard/film.mp4", f"{folder}/film.mp4")
+            subprocess.run(["ffmpeg", "-v", "error", "-i", f"{folder}/film.mp4", "-vf",
+                            "mpdecimate,scale=-2:560", "-fps_mode", "vfr", f"{folder}/%03d.jpg"])
+            frames = [Image.open(at) for at in sorted(Path(folder).glob("*.jpg"))]
+            if not frames:
+                self.problems.append(f"nothing moved in {name}")
+                return []
+            print(name, len(frames), "frames")
+            frames = frames[:36]
+            wide, tall = frames[0].size
+            across = max(1, 2700 // wide)
+            sheet = Image.new("RGB", (across * wide, -(-len(frames) // across) * tall))
+            for i, frame in enumerate(frames):
+                sheet.paste(frame, (i % across * wide, i // across * tall))
+        self.show(sheet, name, 2700)
+        return frames
 
     def words(self):
         """What a screen reader finds: words, and where they are."""

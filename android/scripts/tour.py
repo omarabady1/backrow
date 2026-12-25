@@ -16,8 +16,6 @@ import time
 from functools import partial
 from pathlib import Path
 
-from PIL import Image
-
 from emulator import ACTIVITY, PACKAGE, Phone, adb, shell
 
 which, apk, tools, pictures = sys.argv[1:]
@@ -82,31 +80,6 @@ class Person(Phone):
         numbers = [int(n) for n in box.groups() if n]
         self.size = tuple(numbers)
         return numbers
-
-    def film(self, name, doing, seconds=2):
-        """Films what `doing` does, and puts the frames side by side: about 15 a second."""
-        filming = subprocess.Popen(
-            ["adb", "shell", f"screenrecord --bit-rate 12000000 --time-limit {seconds + 2} /sdcard/film.mp4"]
-        )
-        time.sleep(1.2)
-        doing()
-        filming.wait()
-        with tempfile.TemporaryDirectory() as folder:
-            adb("pull", "/sdcard/film.mp4", f"{folder}/film.mp4")
-            subprocess.run(["ffmpeg", "-v", "error", "-i", f"{folder}/film.mp4", "-vf",
-                            "mpdecimate,scale=-2:560", "-fps_mode", "vfr", f"{folder}/%03d.jpg"])
-            frames = [Image.open(at) for at in sorted(Path(folder).glob("*.jpg"))]
-            if not frames:
-                self.problems.append(f"nothing moved in {name}")
-                return
-            print(name, len(frames), "frames")
-            frames = frames[:36]
-            wide, tall = frames[0].size
-            across = max(1, 2700 // wide)
-            sheet = Image.new("RGB", (across * wide, -(-len(frames) // across) * tall))
-            for i, frame in enumerate(frames):
-                sheet.paste(frame, (i % across * wide, i // across * tall))
-        self.show(sheet, name, 2700)
 
 
 phone = Person(Path(pictures))

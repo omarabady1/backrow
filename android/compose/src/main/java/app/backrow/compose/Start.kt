@@ -95,7 +95,9 @@ fun BackRow(stage: Stage, problem: String) {
         joining = true
     }
     CompositionLocalProvider(LocalLetters provides remember { Letters(assets) }) {
-        LaunchedEffect(movie.isOpen) { stage.watch(movie.isOpen) }
+        // Turning the phone for the movie would hide how the ticket is torn, so that comes first.
+        val watches = movie.isOpen && !joining
+        LaunchedEffect(watches) { stage.watch(watches) }
         LaunchedEffect(movie.isOpen, movie.title, movie.playing) {
             stage.hear(movie.title?.takeIf { movie.isOpen }, movie.playing)
         }

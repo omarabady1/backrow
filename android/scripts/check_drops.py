@@ -223,7 +223,16 @@ if "here=2" in friend.said():
 shell("input text Omar")
 time.sleep(1)
 phone.picture("5-named")
-tap("Join them")
+frames = phone.film("5-torn", lambda: tap("Join them"), seconds=8)
+# The stub comes off and falls before the phone turns for the movie, so there's ever less paper.
+paper = []
+for frame in frames:
+    small = frame.convert("RGB").resize((40, 90))
+    pink = [r > 235 and 185 < g < 230 and 180 < b < 225 for r, g, b in small.getdata()]
+    paper.append(sum(pink) / len(pink))
+print("PAPER", [round(share, 2) for share in paper])
+if sum(0.1 < share / max(paper) < 0.85 for share in paper) < 3:
+    wrong("the ticket wasn't seen being torn")
 friend.says(r"(here=2 playing=true)", 40)
 time.sleep(4)
 phone.picture("6-together")
