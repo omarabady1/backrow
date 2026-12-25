@@ -19,7 +19,8 @@ class Area<T>(private val name: String, private val read: (JSONObject?) -> T) {
     }
 
     internal fun take(json: String) {
-        state.value = read(if (json == "null") null else JSONObject(json))
+        val shows = read(if (json == "null") null else JSONObject(json))
+        Areas.ifLatest(name, json) { state.value = shows }
     }
 
     /** Tells the Rust part what the person did. */
@@ -37,15 +38,31 @@ object Areas {
         Native.onChange = ::take
     }
 
-    /** Comes on a thread of the Rust part's, so reading JSON never holds up the screen. */
-    private fun take(name: String, json: String) = synchronized(this) {
-        latest[name] = json
-        areas[name]?.take(json)
+    /**
+     * Comes on a thread of the Rust part's, so reading JSON never holds up the screen. An area's
+     * `read` belongs to an object like `Subtitles`, and waits until that is set up. It may be
+     * adding its next area right then, so nothing is read while this is locked: both would wait
+     * for each other forever.
+     */
+    private fun take(name: String, json: String) {
+        val area = synchronized(this) {
+            latest[name] = json
+            areas[name]
+        }
+        area?.take(json)
     }
 
-    internal fun add(name: String, area: Area<*>): Unit = synchronized(this) {
-        areas[name] = area
-        latest[name]?.let(area::take)
+    internal fun add(name: String, area: Area<*>) {
+        val json = synchronized(this) {
+            areas[name] = area
+            latest[name]
+        }
+        json?.let(area::take)
+    }
+
+    /** What was read may be old by now, when both threads read for the same area. */
+    internal fun ifLatest(name: String, json: String, then: () -> Unit) = synchronized(this) {
+        if (latest[name] === json) then()
     }
 
     fun send(name: String, what: String, vararg with: Pair<String, Any?>) {
