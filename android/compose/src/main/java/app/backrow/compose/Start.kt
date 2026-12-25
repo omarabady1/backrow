@@ -87,7 +87,7 @@ fun BackRow(stage: Stage, problem: String) {
     LaunchedEffect(Unit) { if (watching && !movie.isOpen) tab = Tab.Home }
     LaunchedEffect(movie.isOpen) { watching = movie.isOpen }
     // Someone new says their name first, on the ticket.
-    LaunchedEffect(party.invited) {
+    LaunchedEffect(party.invited?.link) {
         if (party.invited?.asks != false) return@LaunchedEffect
         Browse.close()
         Addons.close()

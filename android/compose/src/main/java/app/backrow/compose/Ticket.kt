@@ -416,7 +416,13 @@ fun typedCode(typed: String, caret: Int): Pair<String, Int>? {
     return spaced(digits) to before + if (before > CODE / 2) 1 else 0
 }
 
-/** The digits typed so far, with zeros for the rest. All zeros for a link. */
+private val InviteLink = Regex("""/r/([0-9A-Z]{6})/?#t=([\w-]+)""")
+
+/** The invite link in what was pasted, which may have a friend's words around it. */
+fun inviteLink(pasted: String): String? =
+    InviteLink.find(pasted)?.destructured?.let { (room, token) -> "backrow://r/$room#t=$token" }
+
+/** The digits typed so far, with zeros for the rest. */
 private fun ticketDigits(typed: String) =
     codeDigits(typed).orEmpty().take(CODE).padEnd(CODE, '0')
 

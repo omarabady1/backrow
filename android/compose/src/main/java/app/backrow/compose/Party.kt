@@ -120,7 +120,14 @@ data class Room(
  * An invite link that was opened outside the app. Either the person is asked whether to leave the
  * friends who are here for it, or it goes on the ticket, for someone new to add their name.
  */
-data class Invited(val link: String, val asks: Boolean)
+data class Invited(
+    val link: String,
+    val asks: Boolean,
+    /** What the ticket shows for it, once the room server has said. */
+    val code: String?,
+    /** There's none to be had, but the link still works. */
+    val hasNoCode: Boolean,
+)
 
 /** The room, as `view/party.rs` has it. */
 data class PartyNow(
@@ -143,7 +150,8 @@ object Party {
                 Closed(getString("reason"), text("movie"), getInt("people"), getInt("messages"))
             },
             invited = json?.optJSONObject("invited")?.run {
-                Invited(getString("link"), getBoolean("asks"))
+                val hasNoCode = getBoolean("has_no_code")
+                Invited(getString("link"), getBoolean("asks"), text("code"), hasNoCode)
             },
         )
     }
@@ -154,6 +162,9 @@ object Party {
 
     /** An invite link was opened outside the app. */
     fun invited(link: String) = area.send("invited", "link" to link)
+
+    /** An invite link was pasted on the ticket. */
+    fun pasteLink(link: String) = area.send("pasteLink", "link" to link)
     fun joinInvited() = area.send("joinInvited")
     fun forgetInvited() = area.send("forgetInvited")
     fun notReady() = area.send("notReady")
@@ -216,6 +227,7 @@ fun JoinOver(isIn: Boolean, close: () -> Unit) {
     LaunchedEffect(isIn) {
         if (!isIn) return@LaunchedEffect
         opening.tear()
+        Party.forgetInvited()
         close()
     }
     val scope = rememberCoroutineScope()
@@ -226,6 +238,7 @@ fun JoinOver(isIn: Boolean, close: () -> Unit) {
         if (Movies.now.value.notice != null) Movies.forgetNotice()
         scope.launch {
             opening.leave()
+            Party.forgetInvited()
             close()
         }
     }
@@ -292,10 +305,12 @@ private fun Ticket(beside: Boolean, opening: Opening) {
     var code by rememberSaveable(stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue())
     }
-    LaunchedEffect(party.invited) {
-        val invited = party.invited?.takeIf { !it.asks } ?: return@LaunchedEffect
-        code = TextFieldValue(invited.link)
-        Party.forgetInvited()
+    // The ticket has the code of an invite link on it, and never the link.
+    val invited = party.invited?.takeIf { !it.asks }
+    LaunchedEffect(invited) {
+        if (invited == null) return@LaunchedEffect
+        val digits = spaced(invited.code.orEmpty())
+        code = TextFieldValue(digits, TextRange(digits.length))
     }
     val focus = LocalFocusManager.current
     val entering = party.entering || party.room != null
@@ -303,7 +318,7 @@ private fun Ticket(beside: Boolean, opening: Opening) {
     var nameless by rememberSaveable { mutableStateOf(false) }
     val join = {
         focus.clearFocus()
-        if (code.text.isNotBlank() && !entering) {
+        if ((code.text.isNotBlank() || invited != null) && !entering) {
             nameless = name.text.isBlank()
             if (nameless) nameField.requestFocus() else Party.join(name.text, code.text.trim())
         }
@@ -348,7 +363,7 @@ private fun Ticket(beside: Boolean, opening: Opening) {
                 OnTicket(
                     "Invite code",
                     code,
-                    "0000 0000",
+                    if (invited?.hasNoCode == true) "Your invite" else "0000 0000",
                     if (tight) 16 else 22,
                     58,
                     grow,
@@ -357,11 +372,15 @@ private fun Ticket(beside: Boolean, opening: Opening) {
                 ) { typed ->
                     // What was wrong with the last one says nothing about this one.
                     if (typed.text != code.text && movie.notice != null) Movies.forgetNotice()
+                    val link = inviteLink(typed.text)
+                    if (link == null && invited != null && typed.text != code.text) {
+                        Party.forgetInvited()
+                    }
                     val spaced = typedCode(typed.text, typed.selection.end)
-                    code = if (spaced == null || !typed.selection.collapsed) {
-                        typed
-                    } else {
-                        TextFieldValue(spaced.first, TextRange(spaced.second))
+                    code = when {
+                        link != null -> TextFieldValue().also { Party.pasteLink(link) }
+                        spaced == null || !typed.selection.collapsed -> typed
+                        else -> TextFieldValue(spaced.first, TextRange(spaced.second))
                     }
                 }
                 Box(

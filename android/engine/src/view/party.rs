@@ -23,6 +23,10 @@ pub enum Command {
     Invited {
         link: String,
     },
+    /// An invite link was pasted on the ticket.
+    PasteLink {
+        link: String,
+    },
     /// Leaves the friends here for the party of that link.
     JoinInvited,
     ForgetInvited,
@@ -48,6 +52,7 @@ pub fn take(app: &mut Glue, command: Command) {
         Command::Join { name, invite } => {
             app.set_name(&name);
             // As it's on the ticket: the engine lets nobody in without one.
+            let invite = on_ticket(invite, app.invited.as_ref());
             app.send(Do::JoinRoom { name, invite });
         }
         Command::Invited { link } => {
@@ -55,9 +60,17 @@ pub fn take(app: &mut Glue, command: Command) {
             match invited(app.s.room.as_ref(), &link) {
                 Invitation::IsHere => {}
                 Invitation::Joins => join(app, link),
-                Invitation::Asks => app.invited = Some(Invited { link, asks: true }),
+                Invitation::Asks => {
+                    app.invited = Some(Invited {
+                        link,
+                        asks: true,
+                        code: None,
+                        has_no_code: false,
+                    });
+                }
             }
         }
+        Command::PasteLink { link } => app.put_on_ticket(link),
         Command::JoinInvited => {
             if let Some(Invited { link, .. }) = app.invited.take() {
                 join(app, link);
@@ -80,9 +93,23 @@ fn join(app: &mut Glue, link: String) {
         if app.s.room.is_some() {
             app.leave();
         }
-        app.invited = Some(Invited { link, asks: false });
+        app.put_on_ticket(link);
     } else {
         app.send(Do::JoinRoom { name, invite: link });
+    }
+}
+
+/// What gets someone in who has this on the ticket. For the code of an invite link, that's the link
+/// itself: it says which room it is, and the room server needn't be asked.
+fn on_ticket(typed: String, invited: Option<&Invited>) -> String {
+    let Some(invited) = invited.filter(|invited| !invited.asks) else {
+        return typed;
+    };
+    let digits = protocol::code_digits(&typed).filter(|digits| !digits.is_empty());
+    if typed.trim().is_empty() || (digits.is_some() && digits == invited.code) {
+        invited.link.clone()
+    } else {
+        typed
     }
 }
 
@@ -489,6 +516,24 @@ mod tests {
         assert_eq!(invited(Some(&room), link), Invitation::Asks);
         room.code = "ABC234".into();
         assert_eq!(invited(Some(&room), link), Invitation::IsHere);
+    }
+
+    #[test]
+    fn a_links_code_on_the_ticket_is_as_good_as_the_link() {
+        let link = "backrow://r/ABC234#t=token";
+        let mut invited = Invited {
+            link: link.into(),
+            asks: false,
+            code: Some("48217390".into()),
+            has_no_code: false,
+        };
+        assert_eq!(on_ticket("4821 7390".into(), Some(&invited)), link);
+        assert_eq!(on_ticket("1111 2222".into(), Some(&invited)), "1111 2222");
+        assert_eq!(on_ticket("4821 7390".into(), None), "4821 7390");
+        // The code hasn't come yet, or there is none.
+        invited.code = None;
+        assert_eq!(on_ticket(" ".into(), Some(&invited)), link);
+        assert_eq!(on_ticket("nonsense".into(), Some(&invited)), "nonsense");
     }
 
     #[test]

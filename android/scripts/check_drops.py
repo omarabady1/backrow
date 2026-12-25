@@ -209,6 +209,11 @@ link = friend.says(r"link=http\S+/r/(\S+)", 40)
 open_link(link)
 time.sleep(3)
 phone.picture("4-link-on-ticket")
+# As its code, the way friends know it.
+code = friend.says(r"code=(\d{8})", 10)
+shows(f"{code[:4]} {code[4:]}")
+if any("#t=" in said for said, _ in phone.words()):
+    wrong("the ticket shows the link")
 tap("Join them")
 phone.picture("4-no-name")
 shows("Write your name first, so your friends know it's you.", "Join them")

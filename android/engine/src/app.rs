@@ -11,11 +11,11 @@ use crate::mpv::Mpv;
 use crate::parties::{self, Party};
 use crate::player;
 use crate::playing::{PlayingTitle, Watch};
-use crate::protocol::{Source, TitleRef};
+use crate::protocol::{self, Source, TitleRef};
 use crate::shell::Waker;
 use crate::view;
 use crate::watching::{Offer, Watched};
-use crate::{folders, own_files, server, web};
+use crate::{folders, own_files, room, server, web};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -47,6 +47,8 @@ enum Input {
     News,
     /// A download couldn't be deleted, or could.
     Deleted(Result<(), String>),
+    /// The code that stands for an invite link, if the room server had one.
+    Code(String, Option<String>),
 }
 
 /// Hears what an area shows now.
@@ -186,6 +188,10 @@ pub(crate) struct Invited {
     /// It would leave the friends who are here, so the person is asked first. Without that, it
     /// goes on the ticket, for someone new to say what friends call them.
     pub asks: bool,
+    /// What the ticket shows for it: the 8 digits that stand for the same party.
+    pub code: Option<String>,
+    /// There's no code to be had for it, but the link still works.
+    pub has_no_code: bool,
 }
 
 /// What the phone is on, and what that means for a download.
@@ -254,6 +260,12 @@ impl Glue {
                     Input::Deleted(done) => {
                         browsed = true;
                         self.settings_problem = done.err();
+                    }
+                    Input::Code(link, code) => {
+                        browsed = true;
+                        if let Some(invited) = self.invited.as_mut().filter(|i| i.link == link) {
+                            (invited.has_no_code, invited.code) = (code.is_none(), code);
+                        }
                     }
                     Input::News => {}
                 }
@@ -739,6 +751,24 @@ impl Glue {
             .ok_or_else(|| "Pick a folder on this phone or on the card in it.".into())
             .and_then(|folder| self.library.set_folder(folder));
         self.settings_problem = set.err();
+    }
+
+    /// Keeps an invite link for the ticket, and asks which code it has.
+    pub fn put_on_ticket(&mut self, link: String) {
+        let Ok(protocol::Invited::Link(invite)) = protocol::Invited::parse(&link) else {
+            return;
+        };
+        self.invited = Some(Invited {
+            link: link.clone(),
+            asks: false,
+            code: None,
+            has_no_code: false,
+        });
+        let input = self.input.clone();
+        std::thread::spawn(move || {
+            let code = room::invite_code(&server::address(), &invite);
+            input.send(Input::Code(link, code)).ok();
+        });
     }
 
     pub fn keep_download(&mut self, info_hash: &str) {
