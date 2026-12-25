@@ -223,7 +223,9 @@ if "here=2" in friend.said():
 shell("input text Omar")
 time.sleep(1)
 phone.picture("5-named")
-frames = phone.film("5-torn", lambda: tap("Join them"), seconds=8)
+# Reading the screen takes seconds that aren't to be on the film.
+_, (x, y) = phone.wait_for("Join them")
+frames = phone.film("5-torn", lambda: shell(f"input tap {x} {y}"), seconds=8)
 # The stub comes off and falls before the phone turns for the movie, so there's ever less paper.
 paper = []
 for frame in frames:

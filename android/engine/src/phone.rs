@@ -12,8 +12,9 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{LazyLock, OnceLock};
+use std::time::{Duration, Instant};
 
 /// What Kotlin gave before anything else.
 struct Phone {
@@ -27,16 +28,98 @@ struct Phone {
     certificates: Option<String>,
 }
 
-/// Where mpv draws: Android's own surface, and its size.
-struct Screen {
-    surface: GlobalRef,
-    size: Option<(i32, i32)>,
-}
-
 static PHONE: OnceLock<Phone> = OnceLock::new();
 static APP: OnceLock<Result<App, String>> = OnceLock::new();
-static SCREEN: Mutex<Option<Screen>> = Mutex::new(None);
-static NUDGED: AtomicBool = AtomicBool::new(false);
+static DRAWING: LazyLock<Sender<Draw>> = LazyLock::new(|| {
+    let (tell, told) = mpsc::channel();
+    std::thread::spawn(move || Drawing::default().follow(told));
+    tell
+});
+
+/// What Android says about the surface mpv draws on.
+enum Draw {
+    On(GlobalRef),
+    Size(i32, i32),
+    /// The surface goes once this is answered.
+    Off(Sender<()>),
+    /// The app came, which can be after its surface.
+    Started,
+}
+
+/// Where mpv draws. It has a thread of its own, because mpv answers only between two steps of its
+/// work, and opening a movie is a step of seconds: the whole screen would stand still for it.
+#[derive(Default)]
+struct Drawing {
+    surface: Option<GlobalRef>,
+    size: Option<(i32, i32)>,
+    /// mpv has the surface.
+    shown: bool,
+    nudged: bool,
+}
+
+impl Drawing {
+    fn follow(mut self, told: Receiver<Draw>) {
+        for draw in told {
+            let began = Instant::now();
+            match draw {
+                Draw::On(surface) => {
+                    self.hide();
+                    self.surface = Some(surface);
+                    self.size = None;
+                    self.show();
+                }
+                Draw::Size(width, height) => self.fit((width, height)),
+                Draw::Off(done) => {
+                    self.hide();
+                    self.surface = None;
+                    done.send(()).ok();
+                }
+                Draw::Started => self.show(),
+            }
+            let took = began.elapsed();
+            if took > Duration::from_millis(300) {
+                log::warn!("mpv took {took:.1?} to hear about its surface");
+            }
+        }
+    }
+
+    fn show(&mut self) {
+        let (Some(app), Some(surface), false) = (app(), &self.surface, self.shown) else {
+            return;
+        };
+        self.shown = true;
+        // mpv takes the surface as a reference that's good on every thread.
+        app.set("wid", &(surface.as_raw() as i64).to_string());
+        if let Some(size) = self.size {
+            fit(app, size);
+        }
+        app.set("force-window", "yes");
+        app.set("vo", "gpu");
+    }
+
+    fn hide(&mut self) {
+        if let Some(app) = app().filter(|_| self.shown) {
+            app.set("vo", "null");
+            app.set("force-window", "no");
+            app.set("wid", "0");
+        }
+        self.shown = false;
+    }
+
+    fn fit(&mut self, size: (i32, i32)) {
+        let again = self.size.replace(size) == Some(size);
+        let Some(app) = app().filter(|_| self.shown) else {
+            return;
+        };
+        if !again {
+            fit(app, size);
+        } else {
+            // Moving the picture by less than a pixel is how mpv is made to draw it again.
+            app.set("video-pan-y", if self.nudged { "0" } else { "0.00001" });
+            self.nudged = !self.nudged;
+        }
+    }
+}
 
 /// Android's side of the files a person picks.
 struct Files;
@@ -128,24 +211,10 @@ fn start() -> Result<App, String> {
         picked: Some(Box::new(Files)),
         player: options.collect(),
     };
-    let app = App::start(start, changed)?;
-    if let Some(screen) = SCREEN.lock().unwrap().as_ref() {
-        show_on(&app, screen);
-    }
-    Ok(app)
+    App::start(start, changed)
 }
 
-fn show_on(app: &App, screen: &Screen) {
-    // mpv takes the surface as a reference that's good on every thread.
-    app.set("wid", &(screen.surface.as_raw() as i64).to_string());
-    if let Some(size) = screen.size {
-        fit(app, size);
-    }
-    app.set("force-window", "yes");
-    app.set("vo", "gpu");
-}
-
-fn fit(app: &App, (width, height): (jint, jint)) {
+fn fit(app: &App, (width, height): (i32, i32)) {
     app.set("android-surface-size", &format!("{width}x{height}"));
     // mpv makes subtitles as large as goes with the window's height. In a tall window they'd be too
     // large for the picture, so there they go with that.
@@ -303,7 +372,10 @@ pub extern "system" fn Java_app_backrow_phone_Native_start<'a>(
     _: JObject<'a>,
 ) -> JString<'a> {
     let problem = match APP.get_or_init(start) {
-        Ok(_) => "",
+        Ok(_) => {
+            DRAWING.send(Draw::Started).ok();
+            ""
+        }
         Err(problem) => problem,
     };
     env.new_string(problem).unwrap_or_default()
@@ -342,30 +414,16 @@ pub extern "system" fn Java_app_backrow_phone_Native_surface(
     _: JObject,
     surface: JObject,
 ) {
-    let app = app();
-    let mut screen = SCREEN.lock().unwrap();
-    if let Some(app) = app.filter(|_| screen.is_some()) {
-        app.set("vo", "null");
-        app.set("force-window", "no");
-        app.set("wid", "0");
-    }
-    *screen = None;
     if surface.is_null() {
-        return;
+        let (done, gone) = mpsc::channel();
+        DRAWING.send(Draw::Off(done)).ok();
+        gone.recv().ok();
+    } else if let Ok(surface) = env.new_global_ref(surface) {
+        DRAWING.send(Draw::On(surface)).ok();
     }
-    let Ok(surface) = env.new_global_ref(surface) else {
-        return;
-    };
-    let new = Screen {
-        surface,
-        size: None,
-    };
-    if let Some(app) = app {
-        show_on(app, &new);
-    }
-    *screen = Some(new);
 }
 
+/// The surface's size. The same one again draws the picture again.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_backrow_phone_Native_surfaceSize(
     _: JNIEnv,
@@ -373,20 +431,5 @@ pub extern "system" fn Java_app_backrow_phone_Native_surfaceSize(
     width: jint,
     height: jint,
 ) {
-    let mut screen = SCREEN.lock().unwrap();
-    let Some(screen) = screen.as_mut() else {
-        return;
-    };
-    let again = screen.size == Some((width, height));
-    screen.size = Some((width, height));
-    let Some(app) = app() else {
-        return;
-    };
-    if !again {
-        fit(app, (width, height));
-    } else {
-        // Moving the picture by less than a pixel is how mpv is made to draw it again.
-        let nudged = NUDGED.fetch_xor(true, Ordering::Relaxed);
-        app.set("video-pan-y", if nudged { "0" } else { "0.00001" });
-    }
+    DRAWING.send(Draw::Size(width, height)).ok();
 }
