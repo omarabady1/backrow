@@ -1,7 +1,7 @@
 //! The window: the movie edge to edge, with the controls and chat drawn over it.
 
 use crate::browse::{Browse, SEARCH};
-use crate::browse_view::{browsing, return_to_place, sources_drawer};
+use crate::browse_view::{browsing, return_to_place, sources_drawer, torn_page};
 use crate::captions_view::{Tab, first_tab, flash_line, track_menu};
 use crate::catalog::Category;
 use crate::engine::{Command, Engine, Finding, Flash, Playing, Snapshot};
@@ -21,6 +21,7 @@ use crate::protocol::{Invited, TitleRef, code_digits, spaced};
 use crate::settings_view::settings_page;
 use crate::sound::Sound;
 use crate::subtitles::{self, Choice, Look, OFFSET_STEP_SEC};
+use crate::ticket::{Opening, TORN_FOR};
 use crate::torrents::{TorrentFile, VIDEO_EXTENSIONS};
 use crate::updates::{self, Updates};
 use crate::video::Video;
@@ -28,8 +29,8 @@ use crate::watching::{Offer, Watched};
 use crate::widgets::*;
 use crate::{room, server};
 use rune::{
-    Color, Cursor, Cx, El, FileDialogOptions, Key, KeyEvent, PointerEvent, ScrollSpec, TextEdit,
-    Tx, Waker, col, el, row, text,
+    Anim, Color, Cursor, Cx, El, FileDialogOptions, Key, KeyEvent, PointerEvent, ScrollSpec,
+    TextEdit, Tx, Waker, col, el, row, text,
 };
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -142,6 +143,14 @@ pub struct Ui {
     pub browse: Browse,
     /// The page for joining a party is open.
     pub joining: bool,
+    /// How far the ticket on that page has come.
+    pub opening: Opening,
+    /// The ticket is on its page, and sets out once that has been drawn.
+    ticket_waits: bool,
+    /// They asked to join with the ticket, and it's torn once the room lets them in.
+    admits: bool,
+    /// When the ticket was torn. Its page is over the room until it's gone.
+    pub torn: Option<Instant>,
     /// They pressed a way into a party without having written their name.
     pub nameless: bool,
     pub library: Arc<Library>,
@@ -176,8 +185,8 @@ pub struct Ui {
     /// When pictures last came on screen.
     pictured: Instant,
     /// What's on screen for a while only, as last drawn: controls, notice, message, "Copied",
-    /// the question about a movie, who did what.
-    passing: [bool; 7],
+    /// the question about a movie, who did what, the line that flashes, the torn ticket.
+    passing: [bool; 8],
     /// Which movie of a torrent is picked; None is the first one listed.
     picked: Option<usize>,
     /// A line that shows for a moment, and since when.
@@ -272,6 +281,10 @@ impl Ui {
             draft: TextEdit::new(""),
             browse,
             joining: false,
+            opening: Opening::new(),
+            ticket_waits: false,
+            admits: false,
+            torn: None,
             nameless: false,
             library: Arc::new(library),
             library_seen: 0,
@@ -292,7 +305,7 @@ impl Ui {
             tries: 0,
             noticed: Instant::now(),
             pictured: Instant::now(),
-            passing: [false; 7],
+            passing: [false; 8],
             flash: None,
             tab: Tab::default(),
             own_copy: None,
@@ -477,6 +490,7 @@ impl Ui {
     /// The name to go to a party with. Without one nobody gets in: the ticket asks for it.
     fn name_for_party(&mut self, tx: &mut Tx) -> Option<String> {
         let name = self.written_name();
+        self.admits = false;
         if name.is_none() {
             if !self.joining {
                 self.show_joining();
@@ -501,9 +515,18 @@ impl Ui {
     }
 
     pub fn show_joining(&mut self) {
+        if !self.joining {
+            self.opening.put_back();
+        }
         (self.joining, self.all_parties, self.nameless) = (true, false, false);
         self.parties = parties::all();
         self.send(Command::ForgetNotice);
+    }
+
+    /// A move that starts while the page is being put together is skipped, so this one waits.
+    pub fn ticket_is_here(&mut self, tx: &mut Tx) {
+        self.ticket_waits = true;
+        tx.wake_after(Duration::from_millis(1));
     }
 
     pub fn rejoin(&mut self, code: String, tx: &mut Tx) {
@@ -828,6 +851,7 @@ impl Ui {
 
     pub fn join_party(&mut self, tx: &mut Tx) {
         if let Some(name) = self.name_for_party(tx) {
+            self.admits = true;
             let typed = &self.invite.text;
             let invite = match &self.ticket_link {
                 Some(link) => link.way_in(typed),
@@ -1297,6 +1321,9 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
     ui.settings_problem = not_deleted.or(ui.settings_problem.take());
     place_episodes(ui, tx);
     ui.take_press(tx);
+    if std::mem::take(&mut ui.ticket_waits) {
+        ui.opening.play();
+    }
     let Some(engine) = &ui.engine else {
         return news;
     };
@@ -1363,7 +1390,11 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
         lately(ui.ended, ENDED_SHOWS),
         lately(ui.done, DONE_SHOWS),
         lately(ui.flash.as_ref().map(|(_, at)| *at), FLASH_SHOWS),
+        lately(ui.torn, TORN_FOR),
     ];
+    if !passing[7] {
+        ui.torn = None;
+    }
     let passed = std::mem::replace(&mut ui.passing, passing) != passing;
     if passed {
         // What shows for a moment fades, though it goes by itself.
@@ -1466,7 +1497,14 @@ fn follow_player(ui: &mut Ui, before: &Snapshot, tx: &mut Tx) {
         ui.noticed = Instant::now();
         tx.wake_after(NOTICE_SHOWS + Duration::from_millis(20));
     }
+    if ui.s.notice.is_some() {
+        ui.admits = false;
+    }
     let was_browsing = before.room.is_none() && before.title.is_none();
+    if ui.s.room.is_some() && std::mem::take(&mut ui.admits) && ui.joining {
+        ui.torn = Some(Instant::now());
+        tx.wake_after(TORN_FOR + Duration::from_millis(20));
+    }
     if !ui.at_start() || ui.s.finding.is_some() {
         (ui.joining, ui.past) = (false, None);
     } else if !was_browsing {
@@ -1697,7 +1735,12 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     if ui.host_tools {
         root = root.child(host_sheet(ui, width, height));
     }
-    root.children(question)
+    if ui.torn.is_some() {
+        // The page is still there, torn. The whole one would fade away over it.
+        root = root.child_exit_motion(Anim::INSTANT);
+    }
+    root.children(ui.torn.map(|_| torn_page(ui, cx)))
+        .children(question)
 }
 
 /// A problem, shown for a moment over the browsing screens.

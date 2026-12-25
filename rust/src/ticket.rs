@@ -3,8 +3,13 @@
 
 use crate::protocol::{INVITE_CODE_LENGTH, code_digits, spaced};
 use crate::widgets::*;
-use rune::{Color, El, Family, Shape, canvas, canvas_with, col, el, row, text};
+use rune::{
+    AnimExt, Beat, Color, Curve, Easing, El, Family, Live, Sequence, Shape, Spring, canvas,
+    canvas_with, col, el, row, text,
+};
+use std::f32::consts::FRAC_PI_2;
 use std::fmt::Write;
+use std::time::Duration;
 
 /// How round the holes along the punched ends are, and about how far apart.
 const HOLE: f32 = 6.0;
@@ -21,6 +26,166 @@ pub enum Part {
     /// The part you'd tear off, with the dashes along its edge.
     Stub,
 }
+
+// ---- how it moves: as on the phone ----
+
+/// How far up the ticket comes from, which hides it behind the bar on top.
+const SLOT: f32 = 500.0;
+/// How far a folded stub is turned. Edge on there's nothing to see of it.
+const FOLDED: f32 = FRAC_PI_2;
+/// How much darker the stub is while it's turned away from the light.
+const SHADE: f32 = 0.4;
+
+/// The turns that depend on where the stub is.
+struct Turns {
+    /// The whole ticket's, which ends up a little askew, as if put down in a hurry.
+    askew: Live<f32>,
+    /// The stub's, about the tear.
+    fold: Live<f32>,
+}
+
+impl Turns {
+    fn flat() -> Turns {
+        Turns {
+            askew: Live::new(0.0),
+            fold: Live::new(0.0),
+        }
+    }
+}
+
+/// How the ticket comes: it slides out as if from the box office's slot, its stub folds out along
+/// the tear, and it comes to rest a little askew.
+pub struct Opening {
+    slide: Live<[f32; 2]>,
+    shade: Live<f32>,
+    beside: Turns,
+    under: Turns,
+}
+
+impl Opening {
+    pub fn new() -> Opening {
+        let opening = Opening {
+            slide: Live::new([0.0; 2]),
+            shade: Live::new(0.0),
+            beside: Turns::flat(),
+            under: Turns::flat(),
+        };
+        opening.put_back();
+        opening
+    }
+
+    /// Back in the slot and folded, at once.
+    pub fn put_back(&self) {
+        self.slide.snap([0.0, -SLOT]);
+        self.shade.snap(SHADE);
+        self.beside.askew.snap(0.0);
+        self.under.askew.snap(0.0);
+        self.beside.fold.snap(FOLDED);
+        self.under.fold.snap(-FOLDED);
+    }
+
+    pub fn play(&self) {
+        self.slide.set([0.0; 2]);
+        self.shade.set(0.0);
+        self.beside.askew.set(-0.021);
+        self.under.askew.set(-0.012);
+        self.beside.fold.set(0.0);
+        self.under.fold.set(0.0);
+    }
+
+    fn turns(&self, beside: bool) -> &Turns {
+        if beside { &self.beside } else { &self.under }
+    }
+
+    /// Moves the ticket as a whole.
+    pub fn whole(&self, ticket: El, beside: bool) -> El {
+        let askew = &self.turns(beside).askew;
+        ticket
+            .live_offset(self.slide.smooth(Spring::new(0.46, 0.14)))
+            .live_rotation(askew.smooth_with(Spring::new(0.5, 0.55).delay(0.42)))
+    }
+
+    /// Hangs the stub on the main part by the tear.
+    pub fn stub(&self, stub: El, beside: bool) -> El {
+        let unfolding = UNFOLDING.delay(UNFOLDS);
+        let fold = self.turns(beside).fold.smooth_with(unfolding);
+        let shade = canvas_with(move |[width, height], _| {
+            let edge = outline(Part::Stub, beside, (width, height), 0.0);
+            Shape::new().fill_svg(&edge, Color::srgb(0x000000))
+        })
+        .key("shade")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .live_opacity(self.shade.smooth_with(unfolding))
+        .inert()
+        .a11y_hidden();
+        let stub = stub.child(shade).perspective(1400.0);
+        if beside {
+            stub.origin(0.0, 0.5).live_rotate_y(fold)
+        } else {
+            stub.origin(0.5, 0.0).live_rotate_x(fold)
+        }
+    }
+}
+
+/// When the stub starts to fold out, and how.
+const UNFOLDS: f32 = 0.24;
+const UNFOLDING: Spring = Spring::new(0.51, 0.3);
+
+const FAST_THEN_SLOW: Easing = Easing::cubic(0.4, 0.0, 0.2, 1.0);
+
+/// How long it takes from the first tear until both parts are gone.
+pub const TORN_FOR: Duration = Duration::from_millis(740);
+
+/// When the stub is off, and the rest starts to leave.
+const OFF: f64 = 0.17;
+/// Further than any window is tall.
+const FAR: f32 = 2400.0;
+
+/// The room let them in: the stub is torn off, from one end of the tear to the other, and drops.
+const STUB_FALLS: &[Beat] = &[
+    Beat::new(0.0),
+    Beat::new(OFF)
+        .translate(0.0, 12.0)
+        .rotate(0.12)
+        .easing(FAST_THEN_SLOW),
+    Beat::new(OFF + 0.56)
+        .translate(60.0, FAR)
+        .rotate(0.5)
+        .easing(Easing::cubic(0.11, 0.0, 0.5, 0.0)),
+];
+
+/// The main part goes back up into the slot.
+const MAIN_LEAVES: &[Beat] = &[
+    Beat::new(0.0),
+    Beat::new(OFF + 0.09),
+    Beat::new(OFF + 0.52)
+        .translate(0.0, -SLOT)
+        .easing(Easing::cubic(0.4, 0.0, 1.0, 1.0)),
+];
+
+/// What was around the ticket fades, and the room is there.
+const REST_FADES: &[Beat] = &[
+    Beat::new(0.0),
+    Beat::new(OFF),
+    Beat::new(OFF + 0.38).opacity(0.0).easing(Easing::LINEAR),
+];
+
+/// Tears this part of the ticket off the other.
+pub fn torn(el: El, part: Part, beside: bool) -> El {
+    match part {
+        Part::Main => el.sequence(Sequence::new(MAIN_LEAVES)),
+        Part::Stub => el
+            .origin(0.0, if beside { 1.0 } else { 0.0 })
+            .sequence(Sequence::new(STUB_FALLS)),
+    }
+}
+
+/// Fades what's around the torn ticket.
+pub fn makes_way(el: El) -> El {
+    el.sequence(Sequence::new(REST_FADES))
+}
+
+// ---- what's printed on it, and its paper ----
 
 /// The paper under a part. `beside`: the stub is on the right of the main part, not under it.
 pub fn paper(part: Part, beside: bool) -> El {
@@ -111,7 +276,7 @@ pub fn admit_one() -> El {
                 el().size(long, thick)
                     .mx(-around)
                     .center()
-                    .rotate(-std::f32::consts::FRAC_PI_2)
+                    .rotate(-FRAC_PI_2)
                     .child(text("ADMIT ONE").font(font).color(ink::accent())),
             ),
         )

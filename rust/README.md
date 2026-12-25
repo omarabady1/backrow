@@ -34,7 +34,7 @@ party on one PC.
   click copies it. The seats beside it open the row of who's here, which also has the link, for
   friends on BackRow 0.2.0. Join a party takes either, and lists the parties you were in: rejoin
   one, start a closed one again, or read its chat. It asks for your name first, and nobody gets in
-  without one. The room is a normal one, so friends can be in this app or in BackRow 0.2.0. Host
+  without one. The ticket slides in and folds open, and its stub is torn off once you're in. The room is a normal one, so friends can be in this app or in BackRow 0.2.0. Host
   tools ends the party; the cross by a name removes them.
 - **Together:** nobody watches without the others. Anyone can pause, and the movie goes on once
   everyone has pressed play; the paused screen shows who has. BackRow 0.2.0 says it in words, and
@@ -105,7 +105,8 @@ many people.
   gets new versions, when installed, and runs their installer on closing.
 - `watching.rs` remembers how far the movies and shows that were started got.
 - `browse.rs` is what the browsing screens know and do, `pictures.rs` their posters, and
-  `browse_view.rs` how they look, `join_view.rs` the page for joining a party.
+  `browse_view.rs` how they look, `join_view.rs` the page for joining a party. `ticket.rs` is
+  the ticket on it, and how it moves.
 - `ui.rs` is the window, `player.rs` what's over the movie, `player_panels.rs` what opens over it
   (episodes, the download, the host's tools), `people_view.rs` who's in the room, the chat and the
   invite, `captions_view.rs` the subtitle menu, `settings_view.rs` the downloads and settings, and

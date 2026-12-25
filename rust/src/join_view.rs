@@ -22,7 +22,8 @@ const SIDE_BY_SIDE: f32 = 900.0;
 /// The ticket's field for the person's name.
 pub const NAME_FIELD: &str = "name";
 
-/// Joining friends, going back to a party, or playing something of your own.
+/// Joining friends, going back to a party, or playing something of your own. Once they're in, it
+/// makes way for the room, and the ticket is torn.
 pub fn join_page(ui: &Ui, width: f32, height: f32) -> El {
     let wide = (width - 2.0 * PAD).min(1080.0);
     let two = width >= SIDE_BY_SIDE;
@@ -39,15 +40,21 @@ pub fn join_page(ui: &Ui, width: f32, height: f32) -> El {
             .child(parties)
             .child(own)
     };
+    let around = |part: El| match ui.torn {
+        Some(_) => ticket::makes_way(part),
+        None => part,
+    };
     col()
         .key("join")
         .min_h(height)
         .pt(TOP)
         .items_center()
-        .child(ticket(ui, wide))
-        .child(parts.key("parts").w(wide).pt(42.0).pb(28.0))
+        // In front of the rest when it falls.
+        .child(ticket(ui, wide).paint_order(1))
+        .child(around(parts.key("parts").w(wide).pt(42.0).pb(28.0)))
         .child(el().grow(1.0))
-        .child(seats(width))
+        .child(around(seats(width)))
+        .on_mount(Ui::ticket_is_here)
 }
 
 /// The ticket: a friend's code and your name go on it.
@@ -106,7 +113,7 @@ fn ticket(ui: &Ui, wide: f32) -> El {
             false
         })
         .on_submit(join);
-    let going = if ui.s.finding_party {
+    let going = if ui.s.finding_party || ui.torn.is_some() {
         "Joining…"
     } else {
         "Join them"
@@ -163,14 +170,16 @@ fn ticket(ui: &Ui, wide: f32) -> El {
         .children(ui.nameless.then(|| problem("no-name", NO_NAME)))
         .child(el().grow(1.0).min_h(8.0))
         .child(ticket::barcode(&ui.invite.text));
+    let (main, stub) = match ui.torn {
+        Some(_) => (
+            ticket::torn(main, Part::Main, two),
+            ticket::torn(stub, Part::Stub, two),
+        ),
+        None => (main, ui.opening.stub(stub, two)),
+    };
     let whole = if two { row() } else { col() };
-    whole
-        .key("ticket")
-        .w(wide)
-        // A little askew, as if put down in a hurry.
-        .rotate(if two { -0.021 } else { -0.012 })
-        .child(main)
-        .child(stub)
+    let whole = whole.key("ticket").w(wide).child(main).child(stub);
+    ui.opening.whole(whole, two)
 }
 
 /// What's wrong with a field, under it.

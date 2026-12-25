@@ -11,6 +11,7 @@ use crate::pictures::{Picture, Size};
 use crate::playing::is_playing;
 use crate::protocol::Source;
 use crate::release::sharpness;
+use crate::ticket::makes_way;
 use crate::ui::Ui;
 use crate::updates::Status;
 use crate::watching::{Offer, Watched};
@@ -75,6 +76,28 @@ pub fn browsing(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     screen
 }
 
+/// The page for joining a party, over the room it led to, while the ticket is torn.
+pub fn torn_page(ui: &Ui, cx: &Cx<Ui>) -> El {
+    let (width, height) = cx.window_size();
+    let top = ui.browse.tops.get(JOIN).copied().unwrap_or_default();
+    let behind = el()
+        .key("behind")
+        .absolute(0.0, 0.0)
+        .size(width, height)
+        .fill(ink::page());
+    el().key("torn")
+        .absolute(0.0, 0.0)
+        .size(width, height)
+        .inert()
+        .a11y_hidden()
+        // It takes the place of the same page, so nothing should fade in.
+        .transition(Transition::none())
+        .instant_entrances()
+        .child(makes_way(behind))
+        .child(join_page(ui, width, height).absolute(0.0, -top).w(width))
+        .child(makes_way(bar(ui, width)))
+}
+
 /// A page that remembers how far down it is.
 fn scrolling(name: &'static str, width: f32, height: f32, content: El) -> El {
     col()
@@ -114,7 +137,7 @@ fn bar(ui: &Ui, width: f32) -> El {
     // The smallest window has just enough room.
     let tight = width < 800.0;
     let tab = |category: Category| {
-        let on = browse.category == category && !searching && !ui.joining;
+        let on = browse.category == category && !searching && !ui.joining && ui.torn.is_none();
         let tab = row()
             .key(format!("tab-{}", category.name()))
             .h(44.0)
