@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { appLink, findParty, groupDigits, inviteDigits } from "./inviteCode";
+import { appLink, findParty, groupDigits, inviteDigits, linkedRoom } from "./inviteCode";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -20,6 +20,20 @@ describe("groupDigits", () => {
   it("splits a code in two once it is past four digits", () => {
     expect(groupDigits("1234")).toBe("1234");
     expect(groupDigits("12345678")).toBe("1234 5678");
+  });
+});
+
+describe("linkedRoom", () => {
+  it("reads a pasted invite link, for the website or the app", () => {
+    expect(linkedRoom("https://example.com/r/ABC234#t=tok_1")).toEqual({ code: "ABC234", token: "tok_1" });
+    expect(linkedRoom(" backrow://r/ABC234#t=tok-1 ")).toEqual({ code: "ABC234", token: "tok-1" });
+    expect(linkedRoom("https://example.com/r/ABC234")).toEqual({ code: "ABC234", token: null });
+  });
+
+  it("leaves codes and other links alone", () => {
+    expect(linkedRoom("1234 5678")).toBeNull();
+    expect(linkedRoom("https://example.com/r/ABC2345")).toBeNull();
+    expect(linkedRoom("https://example.com/12345678")).toBeNull();
   });
 });
 

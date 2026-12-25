@@ -1,10 +1,19 @@
 import "@fontsource/anton/latin-400.css";
 import "@fontsource-variable/schibsted-grotesk/wght.css";
 import "./website.css";
-import { memo, useState, type FormEvent } from "react";
+import { memo, useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { DOWNLOAD_URL } from "@backrow/shared";
-import { barcode } from "./barcode";
-import { INVITE_CODE_LENGTH, appLink, findParty, groupDigits, inviteDigits, type InviteLookup } from "./inviteCode";
+import { barcode, roomDigits } from "./barcode";
+import {
+  INVITE_CODE_LENGTH,
+  appLink,
+  findParty,
+  groupDigits,
+  inviteDigits,
+  linkedRoom,
+  type InviteLookup,
+  type InvitedRoom,
+} from "./inviteCode";
 import { FIRST_SECOND, Film } from "./websiteFilm";
 import { HOMES, SEATS, type Home } from "./websitePeople";
 
@@ -41,16 +50,39 @@ const FEATURES = [
 
 const clock = (second: number) => `41:${String(second).padStart(2, "0")}`;
 
+/** How long the stub takes to be torn off and drop, before the browser asks about opening the app. */
+const TEAR_MS = 650;
+
+/** Whether this much of something is on screen: right now, or `once` it has been. */
+function useOnScreen(ref: RefObject<Element | null>, amount: number, once = false) {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const watcher = new IntersectionObserver(
+      ([entry]) => {
+        const there = entry!.isIntersecting;
+        if (there || !once) setOn(there);
+        if (there && once) watcher.disconnect();
+      },
+      { threshold: amount },
+    );
+    watcher.observe(ref.current!);
+    return () => watcher.disconnect();
+  }, [ref, amount, once]);
+  return on;
+}
+
 /**
  * The website: BackRow runs as a Windows app, so the site offers the download, and an invite link
  * or code opens the party in the app. The page itself is a small party: six homes on one film,
  * and pausing in any of them pauses all of them.
  */
-export function WebsitePage({ room }: { room: { code: string; token: string | null } | null }) {
+export function WebsitePage({ room }: { room: InvitedRoom | null }) {
   const [second, setSecond] = useState(FIRST_SECOND);
   const [playing, setPlaying] = useState(true);
   /** Which home paused it, or null for the big button. */
   const [pausedFrom, setPausedFrom] = useState<string | null>(null);
+  const rooms = useRef<HTMLDivElement>(null);
+  const roomsShow = useOnScreen(rooms, 0);
 
   const toggle = (place: string | null) => {
     setPlaying(!playing);
@@ -60,7 +92,7 @@ export function WebsitePage({ room }: { room: { code: string; token: string | nu
 
   return (
     <div className="site" id="top">
-      <Film playing={playing} onSecond={setSecond} />
+      <Film playing={playing && roomsShow} onSecond={setSecond} />
       <header className="site-bar">
         <a href="#top" className="site-brand">
           <Mark />
@@ -74,44 +106,25 @@ export function WebsitePage({ room }: { room: { code: string; token: string | nu
       </header>
 
       <main>
-        <div className="site-split">
+        {room && <InviteTicket room={room} />}
+
+        <div className="site-split" ref={rooms}>
           <div className="site-headline">
-            {room ? (
-              <h1>
-                You’re in.
-                <br />
-                Grab a seat
-              </h1>
-            ) : (
-              <h1>
-                Movie night,
-                <br />
-                your place
-                <br />
-                &amp; theirs
-              </h1>
-            )}
-            {room ? (
-              <div className="site-actions">
-                <a className="site-btn" href={appLink(room)}>
-                  Open in BackRow
-                </a>
-                <a className="site-btn is-light" href={DOWNLOAD_URL}>
-                  Download for Windows
-                </a>
-                <p>
-                  A friend invited you to room <b>{room.code}</b>. New here? Download BackRow and install it, then come back
-                  to this page and open the party.
-                </p>
-              </div>
-            ) : (
-              <div className="site-actions">
+            <Headline as={room ? "h2" : "h1"}>
+              Movie night,
+              <br />
+              your place
+              <br />
+              &amp; theirs
+            </Headline>
+            <div className="site-actions">
+              {!room && (
                 <a className="site-btn" href={DOWNLOAD_URL}>
                   Download for Windows
                 </a>
-                <p>One movie, the same moment, wherever each of you is sitting.</p>
-              </div>
-            )}
+              )}
+              <p>One movie, the same moment, wherever each of you is sitting.</p>
+            </div>
           </div>
 
           {HOMES.map((home) => (
@@ -119,6 +132,7 @@ export function WebsitePage({ room }: { room: { code: string; token: string | nu
               key={home.place}
               home={home}
               playing={playing}
+              pausedHere={!playing && pausedFrom === home.place}
               talking={second >= home.saysAt && second < home.saysAt + MESSAGE_SECONDS}
               onPress={() => toggle(home.place)}
             />
@@ -179,7 +193,15 @@ export function WebsitePage({ room }: { room: { code: string; token: string | nu
   );
 }
 
-function Room({ home, playing, talking, onPress }: { home: Home; playing: boolean; talking: boolean; onPress: () => void }) {
+interface RoomProps {
+  home: Home;
+  playing: boolean;
+  pausedHere: boolean;
+  talking: boolean;
+  onPress: () => void;
+}
+
+function Room({ home, playing, pausedHere, talking, onPress }: RoomProps) {
   return (
     <button
       className="site-room"
@@ -194,12 +216,14 @@ function Room({ home, playing, talking, onPress }: { home: Home; playing: boolea
         {home.shapes.map((shape) => (
           <path key={shape.d} {...shape} />
         ))}
+        <g className={pausedHere ? "site-paused is-on" : "site-paused"}>
+          <circle cx="160" cy="72" r="26" fill="#fff" />
+          <path d="M150 60h7v24h-7z M163 60h7v24h-7z" fill="#2a070b" />
+        </g>
       </svg>
-      {talking && (
-        <span className="site-message">
-          <b>{clock(home.saysAt)}</b> {home.says}
-        </span>
-      )}
+      <span className={talking ? "site-message is-on" : "site-message"}>
+        <b>{clock(home.saysAt)}</b> {home.says}
+      </span>
     </button>
   );
 }
@@ -218,63 +242,158 @@ const TICKET_DETAILS = [
   ["Price", "Free"],
 ] as const;
 
-/** The ticket: type the code a friend sent, and the party opens in the app. Its number and barcode are that code. */
+function Headline({ as: Tag, className, id, children }: { as: "h1" | "h2"; className?: string; id?: string; children: ReactNode }) {
+  return (
+    <Tag className={className} id={id}>
+      {children}
+    </Tag>
+  );
+}
+
+interface TicketProps {
+  id?: string;
+  title: ReactNode;
+  titleAs: "h1" | "h2";
+  number: string;
+  /** What the barcode says, an even number of digits. */
+  digits: string;
+  /** Torn off, the stub drops, and `after` is in its place. */
+  torn: boolean;
+  stub: ReactNode;
+  after: ReactNode;
+}
+
+/**
+ * The ticket. As in the phone app it slides out from under the edge above it once it's on screen,
+ * its stub folds out along the tear, and the barcode is printed.
+ */
+function Ticket({ id, title, titleAs, number, digits, torn, stub, after }: TicketProps) {
+  const place = useRef<HTMLElement>(null);
+  const out = useOnScreen(place, 0.35, true);
+  return (
+    <section
+      id={id}
+      ref={place}
+      className={`site-ticket${out ? " is-out" : ""}${torn ? " is-torn" : ""}`}
+      aria-labelledby="ticket-title"
+    >
+      <div className="site-ticket-whole">
+        <div className="site-ticket-main">
+          <div className="site-ticket-paper">
+            <p className="site-ticket-edge" aria-hidden="true">
+              Admit one
+            </p>
+            <div>
+              <p className="site-ticket-top" aria-hidden="true">
+                <span>
+                  <Mark screen="#c81e27" back="#7d0f17" front="#2a070b" />
+                  BackRow
+                </span>
+                <span className="site-ticket-number">{number}</span>
+              </p>
+              <Headline as={titleAs} className="site-ticket-title" id="ticket-title">
+                {title}
+              </Headline>
+              <dl aria-hidden="true">
+                {TICKET_DETAILS.map(([name, value]) => (
+                  <div key={name}>
+                    <dt>{name}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          </div>
+        </div>
+        <div className="site-ticket-after" role="status">
+          {torn && after}
+        </div>
+        <div className="site-ticket-stub" inert={torn}>
+          <div className="site-ticket-paper">
+            {stub}
+            <Barcode digits={digits} />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** What's left to do once the stub is off. */
+function Opening({ link, children }: { link: string; children?: ReactNode }) {
+  return (
+    <>
+      <p className="site-ticket-title">Enjoy the movie</p>
+      <p>
+        Opening the party in BackRow. Nothing happening? <a href={DOWNLOAD_URL}>Download it</a>, then{" "}
+        <a href={link}>open the party</a>.
+      </p>
+      {children}
+    </>
+  );
+}
+
+const openLater = (link: string) => setTimeout(() => location.assign(link), TEAR_MS);
+
+/** Type the code a friend sent, or paste their link, and the party opens in the app. Its number and barcode are that code. */
 function CodeTicket() {
   const [digits, setDigits] = useState("");
+  const [linked, setLinked] = useState<InvitedRoom | null>(null);
   const [looking, setLooking] = useState(false);
   const [answer, setAnswer] = useState<InviteLookup | "short" | null>(null);
 
   const padded = digits.padEnd(INVITE_CODE_LENGTH, "0");
-  const number = groupDigits(padded);
+  const found = answer !== null && answer !== "short" && "found" in answer ? answer.found : null;
 
   const join = async (event: FormEvent) => {
     event.preventDefault();
-    if (looking) return;
-    if (digits.length < INVITE_CODE_LENGTH) return setAnswer("short");
+    if (looking || found) return;
+    if (!linked && digits.length < INVITE_CODE_LENGTH) return setAnswer("short");
     setLooking(true);
-    const result = await findParty(digits);
+    const result = linked ? { found: appLink(linked) } : await findParty(digits);
     setLooking(false);
     setAnswer(result);
-    if ("found" in result) location.assign(result.found);
+    if ("found" in result) openLater(result.found);
+  };
+
+  const startOver = () => {
+    setDigits("");
+    setLinked(null);
+    setAnswer(null);
   };
 
   return (
-    <section id="code" className="site-ticket" aria-labelledby="ticket-title">
-      <div>
-        <div className="site-ticket-main">
-          <p className="site-ticket-edge" aria-hidden="true">
-            Admit one
-          </p>
-          <div>
-            <p className="site-ticket-top" aria-hidden="true">
-              <span>
-                <Mark screen="#c81e27" back="#7d0f17" front="#2a070b" />
-                BackRow
-              </span>
-              <span className="site-ticket-number">No. {number}</span>
-            </p>
-            <h2 id="ticket-title">Someone sent you a code?</h2>
-            <dl aria-hidden="true">
-              {TICKET_DETAILS.map(([name, value]) => (
-                <div key={name}>
-                  <dt>{name}</dt>
-                  <dd>{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
-        </div>
+    <Ticket
+      id="code"
+      titleAs="h2"
+      title="Someone sent you a code?"
+      number={linked ? `Room ${linked.code}` : `No. ${groupDigits(padded)}`}
+      digits={linked ? roomDigits(linked.code) : padded}
+      torn={found !== null}
+      after={
+        found && (
+          <Opening link={found}>
+            <button className="site-btn" onClick={startOver}>
+              Use another code
+            </button>
+          </Opening>
+        )
+      }
+      stub={
         <form onSubmit={(event) => void join(event)}>
           <div>
             <input
               inputMode="numeric"
               autoComplete="off"
               placeholder="0000 0000"
-              aria-label="8-digit party code"
+              aria-label="8-digit party code, or an invite link"
               aria-describedby="ticket-note"
-              value={groupDigits(digits)}
+              value={linked ? linked.code : groupDigits(digits)}
               onChange={(event) => {
-                setDigits(inviteDigits(event.target.value));
+                const room = linkedRoom(event.target.value);
+                setLinked(room);
+                // Taking a character off a pasted link takes the whole link off.
+                setDigits(room || (linked && /[A-Z]/.test(event.target.value)) ? "" : inviteDigits(event.target.value));
                 setAnswer(null);
               }}
             />
@@ -283,25 +402,58 @@ function CodeTicket() {
             </button>
           </div>
           <p id="ticket-note" role="status">
-            {looking ? (
-              "Finding the party…"
-            ) : answer === null ? (
-              "Type the 8 digits your friend sent you."
-            ) : answer === "short" ? (
-              `A code has 8 digits. This one has ${digits.length}.`
-            ) : "found" in answer ? (
-              <>
-                Opening the party in BackRow. Nothing happening? <a href={DOWNLOAD_URL}>Download it</a>, then{" "}
-                <a href={answer.found}>open the party</a>.
-              </>
-            ) : (
-              PROBLEMS[answer.problem]
-            )}
+            {looking
+              ? "Finding the party…"
+              : linked
+                ? "That’s your friend’s link. Join them to open the party."
+                : answer === "short"
+                  ? `A code has 8 digits. This one has ${digits.length}.`
+                  : answer !== null && "problem" in answer
+                    ? PROBLEMS[answer.problem]
+                    : "Type the 8 digits your friend sent you, or paste their link."}
           </p>
-          <Barcode digits={padded} />
         </form>
-      </div>
-    </section>
+      }
+    />
+  );
+}
+
+/** The ticket of someone who opened an invite link: it's already theirs. */
+function InviteTicket({ room }: { room: InvitedRoom }) {
+  const [torn, setTorn] = useState(false);
+  const link = appLink(room);
+  return (
+    <Ticket
+      titleAs="h1"
+      title={
+        <>
+          You’re in.
+          <br />
+          Grab a seat
+        </>
+      }
+      number={`Room ${room.code}`}
+      digits={roomDigits(room.code)}
+      torn={torn}
+      after={<Opening link={link} />}
+      stub={
+        <>
+          <button
+            className="site-btn"
+            onClick={() => {
+              setTorn(true);
+              openLater(link);
+            }}
+          >
+            Open in BackRow
+          </button>
+          <p>
+            New here? <a href={DOWNLOAD_URL}>Download BackRow for Windows</a> and install it, then come back to this page and
+            open the party.
+          </p>
+        </>
+      }
+    />
   );
 }
 
@@ -316,16 +468,18 @@ function Barcode({ digits }: { digits: string }) {
   );
 }
 
-/** A full row at the cinema. Tap someone and they turn out to have an opinion. */
+/** A full row at the cinema: they sit up one by one once you get there. Tap someone and they turn out to have an opinion. */
 const SeatRow = memo(function SeatRow() {
   const [picked, setPicked] = useState<number | null>(null);
+  const row = useRef<HTMLDivElement>(null);
+  const here = useOnScreen(row, 0.5, true);
   return (
-    <div className="site-seats">
+    <div className={here ? "site-seats is-here" : "site-seats"} ref={row}>
       {SEATS.map((seat, i) => (
         <div key={seat.says} className={i === (picked ?? 3) ? "is-picked" : undefined}>
           <button onClick={() => setPicked(i)} aria-label={`Friend in seat ${i + 1}`}>
             <svg viewBox="0 0 200 210" aria-hidden="true">
-              <path d={seat.head} fill="#2a070b" />
+              <path className="site-seat-head" style={{ animationDelay: `${i * 90}ms` }} d={seat.head} fill="#2a070b" />
               <path className="site-seat-back" d="M28 236 V104 q0 -44 44 -44 h56 q44 0 44 44 V236z" />
               <path className="site-seat-pad" d="M46 236 V108 q0 -30 30 -30 h48 q30 0 30 30 V236z" />
               <path

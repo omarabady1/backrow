@@ -28,3 +28,8 @@ export function barcode(digits: string): { bars: Bar[]; width: number } {
   });
   return { bars, width: x };
 }
+
+/** A room's six letters and digits as a number a barcode can hold, two digits for each. */
+export function roomDigits(code: string): string {
+  return [...code].map((c) => String(parseInt(c, 36)).padStart(2, "0")).join("");
+}

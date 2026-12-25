@@ -16,8 +16,19 @@ export function groupDigits(digits: string): string {
   return digits.length > 4 ? `${digits.slice(0, 4)} ${digits.slice(4)}` : digits;
 }
 
+export interface InvitedRoom {
+  code: string;
+  token: string | null;
+}
+
+/** The room in an invite link that was pasted, whether it opens the website or the app. */
+export function linkedRoom(typed: string): InvitedRoom | null {
+  const link = /\/r\/([A-Z0-9]{6})(?![A-Z0-9])\/?(?:#t=([A-Za-z0-9_-]+))?/.exec(typed);
+  return link ? { code: link[1]!, token: link[2] ?? null } : null;
+}
+
 /** The link that opens a party in the installed app. */
-export function appLink(room: { code: string; token: string | null }): string {
+export function appLink(room: InvitedRoom): string {
   return `${DEEP_LINK_SCHEME}://r/${room.code}${room.token ? `#t=${room.token}` : ""}`;
 }
 
