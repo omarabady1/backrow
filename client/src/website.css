@@ -275,8 +275,6 @@ button:disabled { cursor: default; opacity: 0.6; }
     #code .site-ticket-whole { animation: site-slide linear both, site-askew linear both; animation-timeline: --ticket; animation-range: cover 6% cover 28%, cover 38% cover 48%; }
     #code:not(.is-torn) .site-ticket-stub { animation: site-unfold linear both; animation-timeline: --ticket; animation-range: cover 25% cover 45%; }
     #code .site-ticket-stub .site-ticket-paper::after { animation: site-lit linear both; animation-timeline: --ticket; animation-range: cover 25% cover 42%; }
-    /* Someone typing the code needs it open, however little room the keyboard leaves. */
-    #code:focus-within:not(.is-torn) .site-ticket-stub { animation: none; }
   }
 }
 @media (max-width: 380px) {

@@ -376,6 +376,29 @@ function Opening({ link, children }: { link: string; children?: ReactNode }) {
 
 const openLater = (link: string) => setTimeout(() => location.assign(link), TEAR_MS);
 
+/** A window that gets this much shorter at once made room for a keyboard, not for the address bar. */
+const KEYBOARD_PX = 120;
+
+/**
+ * On a phone the ticket folds with scrolling, so one that's still half folded is scrolled open for
+ * typing: when its field is entered, and again if the keyboard then takes its room from the page.
+ */
+function keepOpenFor(input: HTMLInputElement) {
+  const ticket = input.closest("section")!;
+  const open = () => {
+    const isHalfFolded = ticket.getBoundingClientRect().bottom > innerHeight + 1;
+    if (isHalfFolded && matchMedia("(max-width: 860px)").matches) ticket.scrollIntoView({ block: "center" });
+  };
+  let height = innerHeight;
+  const onResize = () => {
+    if (innerHeight < height - KEYBOARD_PX) open();
+    height = innerHeight;
+  };
+  open();
+  addEventListener("resize", onResize);
+  input.addEventListener("blur", () => removeEventListener("resize", onResize), { once: true });
+}
+
 /** Type the code a friend sent, or paste their link, and the party opens in the app. Its number and barcode are that code. */
 function CodeTicket({ onMoves }: { onMoves: (moves: boolean) => void }) {
   const [digits, setDigits] = useState("");
@@ -431,6 +454,7 @@ function CodeTicket({ onMoves }: { onMoves: (moves: boolean) => void }) {
               aria-label="8-digit party code, or an invite link"
               aria-describedby="ticket-note"
               value={linked ? linked.code : groupDigits(digits)}
+              onFocus={(event) => keepOpenFor(event.currentTarget)}
               onChange={(event) => {
                 const room = linkedRoom(event.target.value);
                 setLinked(room);
