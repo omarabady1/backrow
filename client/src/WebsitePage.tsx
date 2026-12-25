@@ -2,7 +2,7 @@ import "@fontsource/anton/latin-400.css";
 import "@fontsource-variable/schibsted-grotesk/wght.css";
 import "./website.css";
 import { memo, useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
-import { DOWNLOAD_URL } from "@backrow/shared";
+import { ANDROID_URL, WINDOWS_URL } from "@backrow/shared";
 import { barcode, roomDigits } from "./barcode";
 import {
   INVITE_CODE_LENGTH,
@@ -21,10 +21,26 @@ const REPO = "https://github.com/omarabady1/backrow";
 /** How long a chat message stays up in a room, in seconds of the film. */
 const MESSAGE_SECONDS = 7;
 
+const WINDOWS = {
+  system: "Windows",
+  url: WINDOWS_URL,
+  about:
+    "Runs on Windows 10 and 11, and updates itself. If Windows says it protected your PC, choose More info, then Run anyway. That shows because the installer isn’t signed yet.",
+};
+const ANDROID = {
+  system: "Android",
+  url: ANDROID_URL,
+  about:
+    "Runs on Android 8 and newer, and updates itself. Android asks whether your browser may install apps. Allow it, then press Install.",
+};
+/** The app for what this page is open on comes first. */
+const APPS = /Android/.test(navigator.userAgent) ? ([ANDROID, WINDOWS] as const) : ([WINDOWS, ANDROID] as const);
+const [OWN_APP] = APPS;
+
 const FEATURES = [
   {
     title: "Pick a movie",
-    text: "Browse for something, then open a link or torrent you have the rights to. Or everyone plays the copy on their own PC.",
+    text: "Browse for something, then open a link or torrent you have the rights to. Or everyone plays their own copy of it.",
   },
   {
     title: "Send the code",
@@ -103,8 +119,8 @@ function useSteady(when: boolean) {
 }
 
 /**
- * The website: BackRow runs as a Windows app, so the site offers the download, and an invite link
- * or code opens the party in the app. The page itself is a small party: six homes on one film,
+ * The website: BackRow is an app for Windows and Android, so the site offers the downloads, and an
+ * invite link or code opens the party in the app. The page itself is a small party: six homes on one film,
  * and pausing in any of them pauses all of them.
  */
 export function WebsitePage({ room }: { room: InvitedRoom | null }) {
@@ -152,9 +168,13 @@ export function WebsitePage({ room }: { room: InvitedRoom | null }) {
             </Headline>
             <div className="site-actions">
               {!room && (
-                <a className="site-btn" href={DOWNLOAD_URL}>
-                  Download for Windows
-                </a>
+                <div>
+                  {APPS.map((app) => (
+                    <a key={app.system} className={app === OWN_APP ? "site-btn" : "site-btn is-dark"} href={app.url}>
+                      Download for {app.system}
+                    </a>
+                  ))}
+                </div>
               )}
               <p>One movie, the same moment, wherever each of you is sitting.</p>
             </div>
@@ -206,13 +226,14 @@ export function WebsitePage({ room }: { room: InvitedRoom | null }) {
         <SeatRow />
 
         <section id="install" className="site-install" aria-label="Installing">
-          <p>
-            Runs on Windows 10 and 11, and updates itself. If Windows says it protected your PC, choose More info, then Run
-            anyway. That shows because the installer isn’t signed yet.
-          </p>
-          <a className="site-btn is-light" href={DOWNLOAD_URL}>
-            Download for Windows
-          </a>
+          {APPS.map((app) => (
+            <div key={app.system}>
+              <a className="site-btn is-light" href={app.url}>
+                Download for {app.system}
+              </a>
+              <p>{app.about}</p>
+            </div>
+          ))}
         </section>
       </main>
 
@@ -366,7 +387,7 @@ function Opening({ link, children }: { link: string; children?: ReactNode }) {
     <>
       <p className="site-ticket-title">Enjoy the movie</p>
       <p>
-        Opening the party in BackRow. Nothing happening? <a href={DOWNLOAD_URL}>Download it</a>, then{" "}
+        Opening the party in BackRow. Nothing happening? <a href={OWN_APP.url}>Download it</a>, then{" "}
         <a href={link}>open the party</a>.
       </p>
       {children}
@@ -515,8 +536,8 @@ function InviteTicket({ room, onMoves }: { room: InvitedRoom; onMoves: (moves: b
             Open in BackRow
           </button>
           <p>
-            New here? <a href={DOWNLOAD_URL}>Download BackRow for Windows</a> and install it, then come back to this page and
-            open the party.
+            New here? <a href={OWN_APP.url}>Download BackRow for {OWN_APP.system}</a> and install it, then come back to this
+            page and open the party.
           </p>
         </>
       }

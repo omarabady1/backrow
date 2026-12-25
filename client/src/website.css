@@ -49,6 +49,8 @@ button:disabled { cursor: default; opacity: 0.6; }
 .site-btn:active, .site-remote button:active { scale: 0.95; }
 .site a.site-btn, .site button.site-btn { color: #fff; }
 .site-btn:hover { background: #a8151e; }
+.site a.site-btn.is-dark { background: #2a0d11; }
+.site a.site-btn.is-dark:hover { background: #451319; }
 .site a.site-btn.is-light { background: var(--pink); color: var(--ink); }
 .site a.site-btn.is-light:hover { background: #fff; }
 
@@ -72,6 +74,7 @@ button:disabled { cursor: default; opacity: 0.6; }
 }
 .site-headline :is(h1, h2) { font-size: clamp(64px, min(7.4vw, 12.6svh), 150px); line-height: 0.98; letter-spacing: -0.012em; }
 .site-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px; }
+.site-actions > div { display: flex; flex-wrap: wrap; gap: 12px; }
 .site-actions p { flex: 1 1 220px; max-width: 34em; color: var(--soft); }
 
 .site-room { position: relative; display: block; min-width: 0; padding: 0; overflow: hidden; border-radius: 6px; background: #12060a; text-align: left; }
@@ -228,10 +231,11 @@ button:disabled { cursor: default; opacity: 0.6; }
 }
 
 .site-install {
-  position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 28px 64px;
+  position: relative; display: flex; flex-wrap: wrap; gap: 40px 64px;
   padding: clamp(40px, 4vw, 60px) var(--side) 28px; border-top: 1px solid #2a0d11;
 }
-.site-install p { flex: 1 1 420px; min-width: 0; max-width: 40em; color: var(--soft); }
+.site-install > div { flex: 1 1 320px; min-width: 0; }
+.site-install p { max-width: 36em; margin-top: 18px; color: var(--soft); text-wrap: pretty; }
 .site-footer { display: flex; flex-wrap: wrap; gap: 4px 28px; padding: 0 var(--side) 30px; color: #b98d88; font-size: 15px; }
 .site-footer a { display: inline-flex; align-items: center; min-height: 44px; }
 
