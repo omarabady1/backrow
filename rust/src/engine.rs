@@ -25,7 +25,7 @@ use crate::sound::Sound;
 use crate::subtitle_search::{self, SubtitleSearch};
 use crate::subtitles::{self, Choice, Look};
 use crate::sync::{
-    Aim, ClockSync, Correction, DRIFT_IGNORE_SEC, DRIFT_SEEK_SEC, Wish, drift_correction,
+    Aim, ClockSync, Correction, DRIFT_IGNORE_SEC, DRIFT_SEEK_SEC, RanOut, Wish, drift_correction,
     expected_position, now_ms,
 };
 use crate::timekeeper::Outcome;
@@ -49,6 +49,8 @@ const SEEK_BEGINS: Duration = Duration::from_millis(700);
 const ABOUT_A_FRAME: f64 = 0.05;
 /// How long a seek gets before the read in its way is given up.
 const SEEK_SETTLES: Duration = Duration::from_millis(300);
+/// A place this close after what mpv holds is what arrives next anyway.
+const NEXT_SEC: f64 = 5.0;
 /// A stall is repeated now and then, so a reconnect doesn't lose it.
 const RESEND_TICKS: u32 = 10;
 /// Friends hear how the download is doing this often.
@@ -509,6 +511,10 @@ struct Media {
     seeking: bool,
     /// When the last seek began.
     sought: Option<Instant>,
+    /// It goes to what arrives next.
+    is_next: bool,
+    /// Up to where mpv held the movie, in the file's own time.
+    held_until: f64,
     starved: bool,
     ended: bool,
     rate: f64,
@@ -521,6 +527,9 @@ struct Follow {
     stalled_since: Option<Instant>,
     reported: bool,
     failure_reported: bool,
+    ran_out: RanOut,
+    /// It ran out, and goes on once there's enough ahead.
+    gathering: bool,
     /// The room version this copy already pressed play for, so it presses once per new movie.
     auto_started: Option<u64>,
     /// The room has been given this movie, and hasn't answered yet or plays it already.
@@ -699,11 +708,13 @@ impl Worker {
         self.view.loaded = media.loaded;
         self.view.failed = media.source.is_some() && media.failed;
         self.view.loading = media.source.is_some() && !media.loaded && !media.failed;
-        self.view.buffering = media.loaded && (media.starved || media.seeking);
+        self.view.buffering =
+            media.loaded && (media.starved || media.seeking || self.sync.gathering);
         self.view.playing = match self.playback() {
             Some(playback) if self.follows_room() => match &self.sync.wish {
                 Some(wish) => wish.play,
-                None => playback.status == Status::Playing,
+                // While the room waits for someone it goes on by itself, so it can be paused.
+                None => matches!(playback.status, Status::Playing | Status::Waiting),
             },
             _ => media.loaded && !media.paused,
         };
@@ -1499,6 +1510,10 @@ impl Worker {
         self.media.sought = Some(Instant::now());
         self.media.ended = false;
         let to = self.media.timing.to_file(to).max(0.0);
+        if let Some(until) = self.mpv.double("demuxer-cache-time") {
+            self.media.held_until = until;
+        }
+        self.media.is_next = (0.0..NEXT_SEC).contains(&(to - self.media.held_until));
         if self
             .mpv
             .command(&["seek", &format!("{to:.3}"), "absolute+exact"])
@@ -2072,10 +2087,14 @@ impl Worker {
             self.view.time = self.time();
         }
         // mpv only leaves for the new place once the read it's in ends, which may be waiting for
-        // a part nobody has sent. A seek within what mpv holds is done by now.
+        // a part nobody has sent. mpv takes a read that's given up for the end of the movie, unless
+        // it's about to leave: then it holds nothing yet of where it goes. And near the end of what
+        // it holds, FFmpeg remembers that end.
         if self.media.seeking
+            && !self.media.is_next
             && let (Some(at), Some(torrents)) = (self.media.sought, &self.torrents)
             && at.elapsed() > SEEK_SETTLES
+            && self.mpv.double("demuxer-cache-time").is_none()
         {
             torrents.move_on(at);
         }
@@ -2086,6 +2105,7 @@ impl Worker {
             self.download_noted = Instant::now();
         }
         self.view.drift = None;
+        self.sync.gathering = false;
         self.sync.ticks += 1;
         let repeat = self.sync.ticks.is_multiple_of(RESEND_TICKS);
         let online = self.view.room.as_ref().is_some_and(|room| room.online);
@@ -2125,13 +2145,18 @@ impl Worker {
         }
 
         // Not opened yet, or behind: the room waits for this copy.
+        self.sync.gathering = follows && self.sync.reported && !self.has_enough();
         let stalled = !follows
             || !self.media.loaded
             || self.media.starved
+            || self.sync.gathering
             || (self.media.seeking && !self.media.ended);
         if stalled {
             let since = *self.sync.stalled_since.get_or_insert_with(Instant::now);
             if since.elapsed() >= STALL_REPORT && (!self.sync.reported || repeat) {
+                if !self.sync.reported && self.media.starved {
+                    self.sync.ran_out.again();
+                }
                 self.report(true);
             }
         } else {
@@ -2182,6 +2207,19 @@ impl Worker {
                 self.seek(expected);
             }
         }
+    }
+
+    /// Whether there's enough of the movie ahead to go on, for a copy that ran out of it.
+    fn has_enough(&self) -> bool {
+        let Some(needs) = self.sync.ran_out.needs() else {
+            return true;
+        };
+        let download = self.torrents.as_ref().and_then(Torrents::progress);
+        // No more comes while the download is paused, or once mpv holds all it can.
+        self.media.ended
+            || download.is_some_and(|download| download.paused)
+            || self.mpv.text("demuxer-cache-idle").as_deref() == Some("yes")
+            || (self.mpv.double("demuxer-cache-duration")).is_none_or(|ahead| ahead >= needs)
     }
 
     /// Tells friends how this PC's download is doing.
