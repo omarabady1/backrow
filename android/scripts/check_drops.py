@@ -98,6 +98,19 @@ class Friend:
         return len(self.said())
 
 
+def torn_apart(frame):
+    """How many rows of the picture are dark from side to side, with pink paper above and below."""
+    small = frame.convert("RGB").resize((40, 560))
+    rows = [[small.getpixel((x, y)) for x in range(5, 35)] for y in range(560)]
+    is_pink = [sum(r > 220 and 180 < g < 235 and 170 < b < 230 for r, g, b in row) > 8 for row in rows]
+    is_dark = [max(max(dot) for dot in row) < 90 for row in rows]
+    if not any(is_pink):
+        return 0
+    first, last = is_pink.index(True), 559 - is_pink[::-1].index(True)
+    dark = "".join("#" if each else " " for each in is_dark[first:last])
+    return max(map(len, dark.split()), default=0)
+
+
 def wrong(what):
     print("WRONG", what, flush=True)
     phone.problems.append(what)
@@ -226,14 +239,11 @@ phone.picture("5-named")
 # Reading the screen takes seconds that aren't to be on the film.
 _, (x, y) = phone.wait_for("Join them")
 frames = phone.film("5-torn", lambda: shell(f"input tap {x} {y}"), seconds=8)
-# The stub comes off and falls before the phone turns for the movie, so there's ever less paper.
-paper = []
-for frame in frames:
-    small = frame.convert("RGB").resize((40, 90))
-    pink = [r > 235 and 185 < g < 230 and 180 < b < 225 for r, g, b in small.getdata()]
-    paper.append(sum(pink) / len(pink))
-print("PAPER", [round(share, 2) for share in paper])
-if sum(0.1 < share / max(paper) < 0.85 for share in paper) < 3:
+# The stub comes off before the phone turns for the movie. A slow emulator shows only a few steps
+# of that, but in one of them the page is seen between the two parts of the paper.
+gaps = [torn_apart(frame) for frame in frames]
+print("GAPS", gaps)
+if max(gaps, default=0) < 5:
     wrong("the ticket wasn't seen being torn")
 friend.says(r"(here=2 playing=true)", 40)
 time.sleep(4)
