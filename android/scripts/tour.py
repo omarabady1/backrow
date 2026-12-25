@@ -324,6 +324,10 @@ def leaving():
     phone.picture("7-goes-on")
 
     # Another app takes all the memory, and Android closes this one.
+    controls()
+    for _ in range(4):
+        phone.tap("Forward 10 seconds")
+    time.sleep(4)
     shell("input keyevent HOME")
     time.sleep(3)
     shell(f"am kill {PACKAGE}")
@@ -450,13 +454,17 @@ def motion():
 
 seeded = Path(tempfile.mkdtemp())
 shutil.copy(sample, seeded)
+# As long as a movie that's worth carrying on with.
+long = str(seeded / "long.mkv")
+subprocess.run(["ffmpeg", "-v", "error", "-stream_loop", "9", "-i", sample,
+                "-map", "0:v", "-map", "0:a", "-map", "0:s?", "-c", "copy", long], check=True)
 seeder = subprocess.Popen(
     [f"{tools}/seed", str(seeded / "sample.mkv"), str(SEEDER), f"http://127.0.0.1:{ADDON}/announce"],
     text=True, stdout=subprocess.PIPE)
 helpers.append(seeder)
 info_hash = seeder.stdout.readline().strip()
 helpers.append(subprocess.Popen(
-    [sys.executable, str(scripts / "stand_in.py"), sample, info_hash, str(SEEDER)],
+    [sys.executable, str(scripts / "stand_in.py"), long, info_hash, str(SEEDER)],
     stdout=(phone.pictures / "addon.txt").open("w"), stderr=subprocess.STDOUT))
 adb("install", "-r", "-g", apk)
 for port in (SERVER, ADDON, SEEDER):

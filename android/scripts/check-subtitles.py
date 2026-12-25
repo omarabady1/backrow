@@ -38,12 +38,18 @@ phone = Phone(Path(pictures))
 print(shell(f"am start -W -n {ACTIVITY} --es server http://127.0.0.1:8787"))
 
 phone.tap("Search", 60)
-phone.tap("Open a file", 60)
-time.sleep(3)
-phone.picture("1-choosing")
-phone.tap(re.escape(film.name))
-# Everything played is a party friends can join, and the controls have its code.
-code = phone.wait_for(r"Code \d{4} \d{4}", 60)[0]
+for _ in range(3):
+    phone.tap("Open a file", 60)
+    time.sleep(3)
+    phone.picture("1-choosing")
+    phone.tap(re.escape(film.name))
+    # Everything played is a party friends can join, and the controls have its code.
+    code = phone.wait_for(r"Code \d{4} \d{4}|Couldn't open that file.*", 60)[0]
+    if code.startswith("Code"):
+        break
+    # The phone lost it after all.
+    adb("push", str(film), "/sdcard/Download/")
+    time.sleep(5)
 code = "".join(re.findall(r"\d", code))
 with_friend = subprocess.Popen(
     [friend, "http://127.0.0.1:8787", code, str(film), "150"],

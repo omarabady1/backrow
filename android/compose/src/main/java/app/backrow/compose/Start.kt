@@ -108,7 +108,9 @@ fun BackRow(stage: Stage, problem: String) {
         BackHandler(movie.isOpen || party.room != null) { panels.leave() }
         Box(Modifier.fillMaxSize()) {
             // Always there, so mpv keeps its screen from one movie to the next.
-            AndroidView(::MovieView, Modifier.fillMaxSize())
+            var screen by remember { mutableStateOf<MovieView?>(null) }
+            AndroidView({ MovieView(it).also { screen = it } }, Modifier.fillMaxSize())
+            LaunchedEffect(movie.loaded) { if (movie.loaded) screen?.drawAgain() }
             val room = party.room
             room?.let { panels.Follow(it) }
             when {

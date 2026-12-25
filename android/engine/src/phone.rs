@@ -52,7 +52,10 @@ impl Picked for Files {
         match file {
             // SAFETY: Kotlin let go of it, so it's this file's alone.
             Some(file) if file >= 0 => Ok(unsafe { File::from_raw_fd(file) }),
-            _ => Err(io::ErrorKind::NotFound.into()),
+            _ => Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "it isn't there anymore, or the phone doesn't let BackRow read it.",
+            )),
         }
     }
 

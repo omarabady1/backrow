@@ -167,12 +167,18 @@ time.sleep(6)
 step("alone, and the internet goes")
 tap("Search")
 if tap("Open a file"):
-    time.sleep(2)
-    if not any(said == "long.mkv" for said, _ in phone.words()):
-        tap("Show roots")
-        tap("Downloads")
-    tap("long.mkv")
-    time.sleep(8)
+    # Android's list of files can still be moving when it's pressed.
+    for _ in range(3):
+        time.sleep(2)
+        if not any(said == "long.mkv" for said, _ in phone.words()):
+            tap("Show roots")
+            time.sleep(1)
+            tap("Downloads")
+            time.sleep(1)
+        tap("long.mkv")
+        time.sleep(8)
+        if not any(said == "Show roots" for said, _ in phone.words()):
+            break
 phone.picture("1-alone")
 wire.cut()
 time.sleep(3)
