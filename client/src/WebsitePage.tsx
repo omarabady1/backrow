@@ -300,7 +300,7 @@ interface TicketProps {
 
 /**
  * The ticket. As in the phone app it slides out from under the edge above it once it's on screen,
- * its stub folds out along the tear, and the barcode is printed.
+ * and its stub folds out along the tear.
  */
 function Ticket({ id, title, titleAs, number, digits, torn, onMoves, stub, after }: TicketProps) {
   const place = useRef<HTMLElement>(null);
