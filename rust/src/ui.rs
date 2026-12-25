@@ -6,6 +6,7 @@ use crate::captions_view::{Tab, first_tab, flash_line, track_menu};
 use crate::catalog::Category;
 use crate::engine::{Command, Engine, Finding, Flash, Playing, Snapshot};
 use crate::full_screen;
+use crate::join_view::NAME_FIELD;
 use crate::library::{Library, Settings};
 use crate::mpv::Mpv;
 use crate::parties::{self, Party};
@@ -105,6 +106,8 @@ pub struct Ui {
     pub browse: Browse,
     /// The page for joining a party is open.
     pub joining: bool,
+    /// They pressed a way into a party without having written their name.
+    pub nameless: bool,
     pub library: Arc<Library>,
     /// How many changes to the library have been drawn.
     library_seen: u64,
@@ -211,13 +214,9 @@ pub struct Launch {
 impl Ui {
     pub fn new(launch: Launch) -> Ui {
         let browse = Browse::new();
-        let name = launch.name.unwrap_or_else(|| {
-            let account = if cfg!(windows) { "USERNAME" } else { "USER" };
-            match browse.remembered.name.as_str() {
-                "" => std::env::var(account).unwrap_or_default(),
-                name => name.to_string(),
-            }
-        });
+        let name = launch
+            .name
+            .unwrap_or_else(|| browse.remembered.name.clone());
         let library = Library::open(&crate::folders::data(), crate::folders::movies());
         let upload = library.settings().upload_limit.to_string();
         Ui {
@@ -233,6 +232,7 @@ impl Ui {
             draft: TextEdit::new(""),
             browse,
             joining: false,
+            nameless: false,
             library: Arc::new(library),
             library_seen: 0,
             parties: Vec::new(),
@@ -389,12 +389,43 @@ impl Ui {
         self.height
     }
 
-    /// The person's name for friends, kept for next time.
-    pub fn take_name(&mut self) -> String {
+    /// The person's name for friends, kept for next time. None when they haven't written one.
+    fn written_name(&mut self) -> Option<String> {
         let name = self.name.text.trim().to_string();
+        if name.is_empty() {
+            return None;
+        }
         if self.browse.remembered.name != name {
             self.browse.remembered.name.clone_from(&name);
             self.browse.remember();
+        }
+        Some(name)
+    }
+
+    /// The name for a room that opens with a movie, where nobody is asked for one: when the field
+    /// is empty it's the last one they wrote, and before they ever did, their account's.
+    pub fn take_name(&mut self) -> String {
+        if let Some(name) = self.written_name() {
+            return name;
+        }
+        let last = self.browse.remembered.name.clone();
+        self.name.replace_text(&last);
+        if last.is_empty() {
+            let account = if cfg!(windows) { "USERNAME" } else { "USER" };
+            return std::env::var(account).unwrap_or_default();
+        }
+        last
+    }
+
+    /// The name to go to a party with. Without one nobody gets in: the ticket asks for it.
+    fn name_for_party(&mut self, tx: &mut Tx) -> Option<String> {
+        let name = self.written_name();
+        if name.is_none() {
+            if !self.joining {
+                self.show_joining();
+            }
+            (self.past, self.nameless) = (None, true);
+            tx.focus_when_shown(NAME_FIELD, true);
         }
         name
     }
@@ -405,25 +436,35 @@ impl Ui {
         self.send(Command::StartRoom { name });
     }
 
+    /// Starts a party from the page for joining one, where the name is asked for.
+    pub fn start_party(&mut self, tx: &mut Tx) {
+        if self.name_for_party(tx).is_some() {
+            self.start_room();
+        }
+    }
+
     pub fn show_joining(&mut self) {
-        (self.joining, self.all_parties) = (true, false);
+        (self.joining, self.all_parties, self.nameless) = (true, false, false);
         self.parties = parties::all();
         self.send(Command::ForgetNotice);
     }
 
-    pub fn rejoin(&mut self, code: String) {
-        let name = self.take_name();
-        self.send(Command::Rejoin { name, code });
+    pub fn rejoin(&mut self, code: String, tx: &mut Tx) {
+        if let Some(name) = self.name_for_party(tx) {
+            self.send(Command::Rejoin { name, code });
+        }
     }
 
     pub fn read_party(&mut self, code: &str) {
         (self.past, self.rights) = (parties::get(code), false);
     }
 
-    pub fn start_again(&mut self, code: String) {
+    pub fn start_again(&mut self, code: String, tx: &mut Tx) {
         let asks = self.past.as_ref().is_some_and(Party::needs_rights);
-        if !asks || self.rights {
-            let name = self.take_name();
+        if asks && !self.rights {
+            return;
+        }
+        if let Some(name) = self.name_for_party(tx) {
             self.send(Command::StartAgain { name, code });
         }
     }
@@ -728,9 +769,11 @@ impl Ui {
             || self.s.finding.is_some()
     }
 
-    pub fn join_party(&mut self) {
-        let (name, invite) = (self.take_name(), self.invite.text.trim().to_string());
-        self.send(Command::JoinRoom { name, invite });
+    pub fn join_party(&mut self, tx: &mut Tx) {
+        if let Some(name) = self.name_for_party(tx) {
+            let invite = self.invite.text.trim().to_string();
+            self.send(Command::JoinRoom { name, invite });
+        }
     }
 
     /// An invite link opened outside the app, from the website. With friends here, it asks first.
@@ -757,7 +800,7 @@ impl Ui {
 
     fn join_by_link(&mut self, link: String) {
         if self.browse.remembered.name.trim().is_empty() {
-            // Friends see the name, so someone new to BackRow gets to change it first.
+            // Friends see the name, so someone new to BackRow has to write it first.
             self.show_joining();
             self.invite.replace_text(&link);
             return;
