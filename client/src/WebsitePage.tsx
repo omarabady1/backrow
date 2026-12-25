@@ -53,6 +53,9 @@ const clock = (second: number) => `41:${String(second).padStart(2, "0")}`;
 /** How long the stub takes to be torn off and drop, before the browser asks about opening the app. */
 const TEAR_MS = 650;
 
+/** How long the ticket takes to come, until it only has to settle. */
+const COMING_MS = 1150;
+
 /** Whether this much of something is on screen: right now, or `once` it has been. */
 function useOnScreen(ref: RefObject<Element | null>, amount: number, once = false) {
   const [on, setOn] = useState(false);
@@ -71,6 +74,34 @@ function useOnScreen(ref: RefObject<Element | null>, amount: number, once = fals
   return on;
 }
 
+/** How long a page that's still busy may keep the ticket waiting. */
+const WAIT_MS = 1500;
+
+/**
+ * True soon after `when` is: once the letters are there and the browser draws without gaps. A phone
+ * that's still drawing a page it just opened would skip the ticket's movement altogether.
+ */
+function useSteady(when: boolean) {
+  const [steady, setSteady] = useState(false);
+  useEffect(() => {
+    if (!when) return;
+    let hasLetters = false;
+    void document.fonts.ready.then(() => (hasLetters = true));
+    let inTime = 0;
+    let began: number | null = null;
+    let last = 0;
+    let frame = requestAnimationFrame(function step(now) {
+      began ??= now;
+      inTime = now > began && now - last < 40 ? inTime + 1 : 0;
+      last = now;
+      if ((hasLetters && inTime >= 6) || now - began > WAIT_MS) setSteady(true);
+      else frame = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [when]);
+  return steady;
+}
+
 /**
  * The website: BackRow runs as a Windows app, so the site offers the download, and an invite link
  * or code opens the party in the app. The page itself is a small party: six homes on one film,
@@ -83,6 +114,8 @@ export function WebsitePage({ room }: { room: InvitedRoom | null }) {
   const [pausedFrom, setPausedFrom] = useState<string | null>(null);
   const rooms = useRef<HTMLDivElement>(null);
   const roomsShow = useOnScreen(rooms, 0);
+  /** The film rests while the ticket moves, so that a phone has time for that. */
+  const [ticketMoves, setTicketMoves] = useState(room !== null);
 
   const toggle = (place: string | null) => {
     setPlaying(!playing);
@@ -92,10 +125,10 @@ export function WebsitePage({ room }: { room: InvitedRoom | null }) {
 
   return (
     <div className="site" id="top">
-      <Film playing={playing && roomsShow} onSecond={setSecond} />
+      <Film playing={playing && roomsShow && !ticketMoves} onSecond={setSecond} />
       <header className="site-bar">
         <a href="#top" className="site-brand">
-          <Mark />
+          <Mark screen="#c81e27" back="#7d3a3c" front="#fff" />
           BackRow
         </a>
         <nav>
@@ -106,7 +139,7 @@ export function WebsitePage({ room }: { room: InvitedRoom | null }) {
       </header>
 
       <main>
-        {room && <InviteTicket room={room} />}
+        {room && <InviteTicket room={room} onMoves={setTicketMoves} />}
 
         <div className="site-split" ref={rooms}>
           <div className="site-headline">
@@ -159,7 +192,7 @@ export function WebsitePage({ room }: { room: InvitedRoom | null }) {
           </div>
         </div>
 
-        {!room && <CodeTicket />}
+        {!room && <CodeTicket onMoves={setTicketMoves} />}
 
         <section id="how" className="site-features" aria-label="How it works">
           {FEATURES.map((feature) => (
@@ -205,13 +238,13 @@ function Room({ home, playing, pausedHere, talking, onPress }: RoomProps) {
   return (
     <button
       className="site-room"
-      style={{ background: home.wall }}
-      onClick={onPress}
+            onClick={onPress}
       aria-label={`${playing ? "Pause" : "Play"} from the ${home.place}`}
     >
       <svg viewBox="0 0 320 240" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
-        <path d="M-800 204 h1920 v36 h-1920z" fill={home.floor} />
-        <path d="M60 16 h200 v118 h-200z" fill="#2a070b" />
+        <path d="M-800 204 h1920 v36 h-1920z" fill="#1f090d" />
+        <circle cx="160" cy="75" r="190" fill="url(#film-glow)" />
+        <path d="M60 16 h200 v118 h-200z" fill="#000" />
         <use href="#film" transform="translate(67.5 22) scale(.578)" />
         {home.shapes.map((shape) => (
           <path key={shape.d} {...shape} />
@@ -259,6 +292,8 @@ interface TicketProps {
   digits: string;
   /** Torn off, the stub drops, and `after` is in its place. */
   torn: boolean;
+  /** Told when it starts moving, and when it has. */
+  onMoves: (moves: boolean) => void;
   stub: ReactNode;
   after: ReactNode;
 }
@@ -267,9 +302,15 @@ interface TicketProps {
  * The ticket. As in the phone app it slides out from under the edge above it once it's on screen,
  * its stub folds out along the tear, and the barcode is printed.
  */
-function Ticket({ id, title, titleAs, number, digits, torn, stub, after }: TicketProps) {
+function Ticket({ id, title, titleAs, number, digits, torn, onMoves, stub, after }: TicketProps) {
   const place = useRef<HTMLElement>(null);
-  const out = useOnScreen(place, 0.35, true);
+  const out = useSteady(useOnScreen(place, 0.35, true));
+  useEffect(() => {
+    if (!out) return;
+    onMoves(true);
+    const done = setTimeout(() => onMoves(false), COMING_MS);
+    return () => clearTimeout(done);
+  }, [out, torn, onMoves]);
   return (
     <section
       id={id}
@@ -336,7 +377,7 @@ function Opening({ link, children }: { link: string; children?: ReactNode }) {
 const openLater = (link: string) => setTimeout(() => location.assign(link), TEAR_MS);
 
 /** Type the code a friend sent, or paste their link, and the party opens in the app. Its number and barcode are that code. */
-function CodeTicket() {
+function CodeTicket({ onMoves }: { onMoves: (moves: boolean) => void }) {
   const [digits, setDigits] = useState("");
   const [linked, setLinked] = useState<InvitedRoom | null>(null);
   const [looking, setLooking] = useState(false);
@@ -370,6 +411,7 @@ function CodeTicket() {
       number={linked ? `Room ${linked.code}` : `No. ${groupDigits(padded)}`}
       digits={linked ? roomDigits(linked.code) : padded}
       torn={found !== null}
+      onMoves={onMoves}
       after={
         found && (
           <Opening link={found}>
@@ -419,7 +461,7 @@ function CodeTicket() {
 }
 
 /** The ticket of someone who opened an invite link: it's already theirs. */
-function InviteTicket({ room }: { room: InvitedRoom }) {
+function InviteTicket({ room, onMoves }: { room: InvitedRoom; onMoves: (moves: boolean) => void }) {
   const [torn, setTorn] = useState(false);
   const link = appLink(room);
   return (
@@ -435,6 +477,7 @@ function InviteTicket({ room }: { room: InvitedRoom }) {
       number={`Room ${room.code}`}
       digits={roomDigits(room.code)}
       torn={torn}
+      onMoves={onMoves}
       after={<Opening link={link} />}
       stub={
         <>
@@ -479,12 +522,12 @@ const SeatRow = memo(function SeatRow() {
         <div key={seat.says} className={i === (picked ?? 3) ? "is-picked" : undefined}>
           <button onClick={() => setPicked(i)} aria-label={`Friend in seat ${i + 1}`}>
             <svg viewBox="0 0 200 210" aria-hidden="true">
-              <path className="site-seat-head" style={{ animationDelay: `${i * 90}ms` }} d={seat.head} fill="#2a070b" />
+              <path className="site-seat-head" style={{ animationDelay: `${i * 90}ms` }} d={seat.head} />
               <path className="site-seat-back" d="M28 236 V104 q0 -44 44 -44 h56 q44 0 44 44 V236z" />
               <path className="site-seat-pad" d="M46 236 V108 q0 -30 30 -30 h48 q30 0 30 30 V236z" />
               <path
                 d="M4 236 v-72 q0 -14 14 -14 h6 q14 0 14 14 v72z M162 236 v-72 q0 -14 14 -14 h6 q14 0 14 14 v72z"
-                fill="#7d0f17"
+                className="site-seat-arms"
               />
             </svg>
           </button>
@@ -495,8 +538,8 @@ const SeatRow = memo(function SeatRow() {
   );
 });
 
-/** The BackRow mark, a screen and two rows of seats, in the website's colours. */
-function Mark({ screen = "#fff", back = "#f3a5a0", front = "#fff" }) {
+/** The BackRow mark, a screen and two rows of seats, in colours for what it's on. */
+function Mark({ screen, back, front }: { screen: string; back: string; front: string }) {
   return (
     <svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true">
       <rect x="2" y="2" width="20" height="7" rx="2" fill={screen} />

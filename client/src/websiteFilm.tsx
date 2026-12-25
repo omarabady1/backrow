@@ -11,10 +11,10 @@ export const FIRST_SECOND = 22;
 type Rgb = [number, number, number];
 /** The sky through the loop: when, its colour at the top, and at the horizon. */
 const SKY: [number, Rgb, Rgb][] = [
-  [0, [200, 30, 39], [255, 188, 178]],
-  [0.3, [150, 18, 32], [255, 146, 138]],
-  [0.7, [178, 24, 38], [255, 172, 162]],
-  [1, [200, 30, 39], [255, 188, 178]],
+  [0, [14, 5, 8], [196, 34, 43]],
+  [0.3, [8, 3, 5], [158, 25, 36]],
+  [0.7, [12, 4, 7], [210, 40, 48]],
+  [1, [14, 5, 8], [196, 34, 43]],
 ];
 
 const mix = (a: Rgb, b: Rgb, amount: number): Rgb => [
@@ -84,6 +84,11 @@ export const Film = memo(function Film({ playing, onSecond }: { playing: boolean
           <stop offset="0" stopColor={f.top} />
           <stop offset="1" stopColor={f.low} />
         </linearGradient>
+        {/* what the screens throw on the walls */}
+        <radialGradient id="film-glow">
+          <stop offset="0.2" stopColor="#c81e27" stopOpacity="0.34" />
+          <stop offset="1" stopColor="#c81e27" stopOpacity="0" />
+        </radialGradient>
         <clipPath id="film-frame">
           <rect width="320" height="180" />
         </clipPath>
@@ -119,7 +124,7 @@ export const Film = memo(function Film({ playing, onSecond }: { playing: boolean
             </g>
             <path
               d="M0 100 h40 v17 h-40z M44 100 h40 v17 h-40z M88 100 h40 v17 h-40z M132 100 h26 v17 h-26z M160 98 h16 v7 h20 v-8 h6 v8 h4 q6 2 6 12 h-52z"
-              fill="#22050a"
+              fill="#080304"
             />
             <path
               d="M4 104 h8 v6 h-8z M16 104 h8 v6 h-8z M28 104 h8 v6 h-8z M48 104 h8 v6 h-8z M60 104 h8 v6 h-8z M72 104 h8 v6 h-8z M92 104 h8 v6 h-8z M104 104 h8 v6 h-8z M116 104 h8 v6 h-8z M164 101 h8 v5 h-8z"
@@ -139,7 +144,7 @@ export const Film = memo(function Film({ playing, onSecond }: { playing: boolean
             />
             <path d="M250 144 l6 5 l6 -5 q-1 6 -6 7 q-5 -1 -6 -7z" fill="#ff9d95" />
           </g>
-          <path d="M0 164 C60 148 120 172 180 160 C232 150 280 152 320 160 L320 180 L0 180 Z" fill="#22050a" />
+          <path d="M0 164 C60 148 120 172 180 160 C232 150 280 152 320 160 L320 180 L0 180 Z" fill="#080304" />
         </g>
       </defs>
     </svg>

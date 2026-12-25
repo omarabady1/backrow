@@ -1,12 +1,13 @@
 // The people on the website, seen from behind: heads, the rooms they watch from, and what they say.
 
-const INK = "#2a070b";
-const RED = "#c81e27";
-const PINK = "#ffd3cd";
-const DEEP = "#7d0f17";
-const MID = "#e0444b";
-const WHITE = "#fff";
-const BLUSH = "#ffb3a8";
+// Everything stands in the dark, lit by the screen.
+const INK = "#050203";
+const RED = "#7d0f17";
+const PINK = "#b9857f";
+const DEEP = "#3b0c12";
+const MID = "#98202a";
+const WHITE = "#e8c4bf";
+const BLUSH = "#8f5a57";
 
 const CURLS = Array.from({ length: 9 }, (_, i) => {
   const angle = Math.PI * (0.86 + i * 0.16);
@@ -45,8 +46,6 @@ const person = (d: string, x: number, y: number, scale: number): Shape => ({
 export interface Home {
   /** Where they watch from, as in "Paused from the sofa". */
   place: string;
-  wall: string;
-  floor: string;
   /** The second of the film their chat message belongs to. */
   saysAt: number;
   says: string;
@@ -56,8 +55,6 @@ export interface Home {
 export const HOMES: Home[] = [
   {
     place: "sofa",
-    wall: PINK,
-    floor: MID,
     saysAt: 31,
     says: "Make a wish!",
     shapes: [
@@ -70,8 +67,6 @@ export const HOMES: Home[] = [
   },
   {
     place: "bed",
-    wall: RED,
-    floor: DEEP,
     saysAt: 5,
     says: "Look at that sky",
     shapes: [
@@ -87,20 +82,16 @@ export const HOMES: Home[] = [
   },
   {
     place: "beanbag",
-    wall: DEEP,
-    floor: INK,
     saysAt: 20,
     says: "Is that a fox?",
     shapes: [
       person(HEADS.headphones, 84, 86, 0.78),
       { d: "M70 240 q-22 -66 46 -88 q42 -12 82 0 q72 24 48 88z", fill: MID },
-      { d: "M104 240 q-16 -44 22 -62 q32 -12 62 0 q42 18 28 62z", fill: "#ed6e72" },
+      { d: "M104 240 q-16 -44 22 -62 q32 -12 62 0 q42 18 28 62z", fill: "#b5303a" },
     ],
   },
   {
     place: "bath",
-    wall: WHITE,
-    floor: PINK,
     saysAt: 44,
     says: "Pause, bubbles in my eye",
     shapes: [
@@ -116,8 +107,6 @@ export const HOMES: Home[] = [
   },
   {
     place: "armchair",
-    wall: MID,
-    floor: DEEP,
     saysAt: 52,
     says: "Who is the fox?",
     shapes: [
@@ -134,8 +123,6 @@ export const HOMES: Home[] = [
   },
   {
     place: "floor",
-    wall: PINK,
-    floor: RED,
     saysAt: 13,
     says: "Never late, that train",
     shapes: [
