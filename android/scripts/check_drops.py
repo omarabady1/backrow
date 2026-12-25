@@ -248,10 +248,11 @@ time.sleep(1)
 if any(said == "Close" for said, _ in phone.words()):
     tap("Close")
 phone.picture("11-asks")
+# The friend may have pressed play first, or waits for this phone to.
 mark = friend.mark()
-if friend.says(r"playing=(\w+)", 6, max(0, mark - 200)) != "true":
+if re.findall(r"playing=(\w+)", friend.said())[-1] != "true":
     tap("Play")
-friend.says(r"(here=2 playing=true)", 15, max(0, mark - 200))
+    friend.says(r"(here=2 playing=true)", 15, mark)
 
 step("the app is put away for longer than Android lets it run")
 time.sleep(3)
