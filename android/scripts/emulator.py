@@ -136,9 +136,14 @@ class Phone:
         if not newest:
             return "Android kept no record"
         trace = shell(f"cat /data/anr/{newest[0]}")
-        threads = trace.split("\n\n")
-        return "\n\n".join([each for each in threads if each.startswith('"main"')][:1]
-                           + [each[:1500] for each in threads if "mpv" in each[:60]][:6])
+        # It's about Android's own processes too, each with a main thread.
+        ours = next((each for each in re.split(r"\n(?=----- pid )", trace)
+                     if re.search(rf"^Cmd line: {re.escape(PACKAGE)}$", each, re.MULTILINE)), trace)
+        # What waits for what is in the threads that stand in our own code or in mpv.
+        told = r'^"(main|RenderThread)"|app\.backrow|libbackrow|libmpv|waiting to lock'
+        threads = [each for each in ours.split("\n\n") if re.search(told, each, re.MULTILINE)]
+        threads.sort(key=lambda each: not each.lstrip().startswith('"main"'))
+        return "\n\n".join(each[:2500] for each in threads[:14])
 
     def finish(self, problem=None):
         """Prints what the app said and what went wrong, and ends."""
