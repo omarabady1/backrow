@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        from: [0.2.0, 0.3.0, 0.3.1]
+        from: [0.2.0, 0.3.0, 0.3.1, 0.4.0]
     steps:
       - name: Update from ${{ matrix.from }}
         shell: pwsh
