@@ -1,6 +1,6 @@
 //! The window: the movie edge to edge, with the controls and chat drawn over it.
 
-use crate::browse::Browse;
+use crate::browse::{Browse, SEARCH};
 use crate::browse_view::{browsing, return_to_place, sources_drawer};
 use crate::captions_view::{Tab, first_tab, flash_line, track_menu};
 use crate::catalog::Category;
@@ -59,6 +59,9 @@ const COPIED_SHOWS: Duration = Duration::from_secs(2);
 const FLASH_SHOWS: Duration = Duration::from_secs(3);
 /// Movies whose time is up are deleted at the start, and again this often.
 const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
+/// Pictures that come within this long of each other show together. Each time, the window is laid out
+/// again, and dozens come at once while scrolling.
+const TOGETHER: Duration = Duration::from_millis(80);
 /// How far the movie got is saved this often, and when it's left.
 const NOTE_EVERY: Duration = Duration::from_secs(15);
 /// How much of the picture's foot the controls cover, in points.
@@ -134,6 +137,8 @@ pub struct Ui {
     tries: u32,
     /// When the notice on screen appeared.
     noticed: Instant,
+    /// When pictures last came on screen.
+    pictured: Instant,
     /// What's on screen for a while only, as last drawn: controls, notice, message, "Copied",
     /// the question about a movie, who did what.
     passing: [bool; 7],
@@ -251,6 +256,7 @@ impl Ui {
             done: None,
             tries: 0,
             noticed: Instant::now(),
+            pictured: Instant::now(),
             passing: [false; 7],
             flash: None,
             tab: Tab::default(),
@@ -1021,7 +1027,7 @@ impl Ui {
         } else if browse.open.is_some() {
             browse.open = None;
         } else if !browse.search.text.is_empty() {
-            browse.search.replace_text("");
+            browse.clear_search();
         } else if browse.category != Category::Home {
             browse.show(Category::Home);
         } else {
@@ -1226,27 +1232,38 @@ fn take_in_browsing(ui: &mut Ui, tx: &mut Tx) -> bool {
     ui.browse.scale = tx.scale();
     let has_details = |ui: &Ui| ui.browse.open.as_ref().is_some_and(|o| o.details.is_some());
     let had_details = has_details(ui);
-    let mut in_place = false;
-    if let Some(left) = ui.browse.sources_wait() {
-        in_place = left.is_zero();
-        if in_place {
-            tx.animated();
-        } else {
-            tx.wake_after(left + Duration::from_millis(5));
-        }
+    let has_sources = |ui: &Ui| {
+        ui.browse
+            .sources
+            .as_ref()
+            .is_some_and(|s| s.addons.is_some())
+    };
+    let had_sources = has_sources(ui);
+    let shows = |ui: &Ui| ui.browse.results().map(|(query, _)| query.to_string());
+    let showed = shows(ui);
+    let arrived = ui.browse.take_in();
+    // After that, which hands over those that came.
+    let left = TOGETHER.saturating_sub(ui.pictured.elapsed());
+    let pictures = left.is_zero() && ui.browse.pictures_came();
+    if pictures {
+        ui.pictured = Instant::now();
+    } else if !left.is_zero() {
+        tx.wake_after(left + Duration::from_millis(5));
     }
-    let pictures = ui.browse.pictures_came();
-    let arrived = ui.browse.take_in() || pictures || in_place;
     ui.play_found();
-    if pictures || has_details(ui) != had_details {
-        // Pictures fade in, and details ease in under the title's name.
+    if pictures || has_details(ui) != had_details || has_sources(ui) != had_sources {
+        // Pictures and the list of sources fade in, and details ease in under the title's name.
         tx.animated();
+    }
+    if shows(ui) != showed {
+        // The last search's titles were there until now, scrolled to anywhere.
+        tx.scroll_to_instant(format!("page-{SEARCH}"), 0.0, 0.0);
     }
     let searched = ui.browse.found.0.clone();
     if let Some(wait) = ui.browse.search_when_rested() {
         tx.wake_after(wait + Duration::from_millis(5));
     }
-    arrived || searched != ui.browse.found.0
+    arrived || pictures || searched != ui.browse.found.0
 }
 
 /// Moves between browsing and the movie as the player says.

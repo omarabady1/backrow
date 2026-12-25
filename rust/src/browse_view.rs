@@ -34,6 +34,11 @@ const POSTER: f32 = 176.0;
 const POSTER_TEXT: f32 = 52.0;
 /// Rows load this far before they come on screen.
 const AHEAD: f32 = 400.0;
+/// About how tall a row of posters is, with its heading.
+const SHELF: f32 = 26.0 + 43.0 + POSTER * 1.5 + POSTER_TEXT;
+/// How much of a long list is laid out on each side of what's in sight, in times that. The less, the
+/// quicker the window is drawn again.
+const BESIDE_SIGHT: f32 = 0.75;
 /// The page for joining a party.
 const JOIN: &str = "join";
 /// About how tall an episode is, with the space under it.
@@ -83,7 +88,7 @@ fn scrolling(name: &'static str, width: f32, height: f32, content: El) -> El {
         })
 }
 
-/// Puts every page and row back where it was, once they're on screen again.
+/// Puts every page back where it was, once they're on screen again. The rows do that themselves.
 pub fn return_to_place(browse: &Browse, tx: &mut Tx) {
     let name = if browse.query().is_empty() {
         browse.category.name()
@@ -98,12 +103,6 @@ pub fn return_to_place(browse: &Browse, tx: &mut Tx) {
     back(name);
     if browse.open.is_some() {
         back(TITLE);
-    }
-    for row in &browse.rows {
-        let key = row_key(row);
-        if let Some(shelf) = browse.shelves.get(&key).filter(|shelf| shelf.left > 0.0) {
-            tx.scroll_to_instant(format!("strip-{key}"), shelf.left, 0.0);
-        }
     }
 }
 
@@ -139,7 +138,7 @@ fn bar(ui: &Ui, width: f32) -> El {
         "Clear search",
         false,
         |ui: &mut Ui, tx: &mut Tx| {
-            ui.browse.search.replace_text("");
+            ui.browse.clear_search();
             tx.focus("search", false);
         },
     );
@@ -181,7 +180,7 @@ fn bar(ui: &Ui, width: f32) -> El {
             .on_input_key(|ui: &mut Ui, e: &KeyEvent, _: &mut Tx| {
                 let clears = e.key == Key::Escape && !ui.browse.search.text.is_empty();
                 if clears {
-                    ui.browse.search.replace_text("");
+                    ui.browse.clear_search();
                 }
                 clears
             })
@@ -284,12 +283,7 @@ fn category(ui: &Ui, width: f32, height: f32) -> El {
     };
     let first = browse.rows.first().map(|row| &row.addon_id);
     let several = browse.rows.iter().any(|row| Some(&row.addon_id) != first);
-    let mut page = page.children(
-        browse
-            .rows
-            .iter()
-            .filter_map(|row| shelf(browse, row, several, width)),
-    );
+    let mut page = page.child(shelves(browse, several, width));
     if !lists.failed.is_empty() {
         let line = format!("Couldn't reach {}.", lists.failed.join(" and "));
         page = page.child(note("unreachable", &line, Some(again())));
@@ -556,13 +550,32 @@ fn featured(browse: &Browse, card: &Card, width: f32, height: f32) -> El {
         )
 }
 
+/// The addons' lists. Only those in sight and a few more are laid out: Movies has more than twenty,
+/// and the window is laid out again for every picture that comes.
+fn shelves(browse: &Browse, name_addon: bool, width: f32) -> El {
+    let is_empty = |row: &&Arc<Row>| {
+        let shelf = browse.shelves.get(&row_key(row));
+        shelf.is_some_and(|shelf| shelf.is_empty())
+    };
+    let rows = browse.rows.iter().filter(|row| !is_empty(row));
+    let rows: Rc<[(String, Arc<Row>)]> = rows.map(|row| (row_key(row), row.clone())).collect();
+    let keys = rows.clone();
+    col()
+        .key(format!("shelves-{}", browse.category.name()))
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            rows.len(),
+            SHELF,
+            move |_: &Ui, i| keys[i].0.clone().into(),
+            move |ui: &Ui, i| shelf(&ui.browse, &rows[i].1, name_addon, width),
+        )
+        .virtual_overscan(BESIDE_SIGHT, BESIDE_SIGHT / 2.0)
+}
+
 /// A row of posters. It loads when it nears the screen, and brings more as it's scrolled.
-fn shelf(browse: &Browse, row_: &Arc<Row>, name_addon: bool, width: f32) -> Option<El> {
+fn shelf(browse: &Browse, row_: &Arc<Row>, name_addon: bool, width: f32) -> El {
     let key = row_key(row_);
     let shelf = browse.shelves.get(&key);
-    if shelf.is_some_and(|shelf| shelf.is_empty()) {
-        return None;
-    }
     let titles = shelf.map_or(0, |shelf| shelf.titles.len());
     let failed = shelf.is_some_and(|shelf| shelf.failed);
     let overflows = titles as f32 * (POSTER + GAP) - GAP > width - 2.0 * PAD;
@@ -630,7 +643,8 @@ fn shelf(browse: &Browse, row_: &Arc<Row>, name_addon: bool, width: f32) -> Opti
         }
     } else {
         let (keys, build) = (key.clone(), key.clone());
-        let (shown, scrolled) = (row_.clone(), key.clone());
+        let (shown, scrolled, returns) = (row_.clone(), key.clone(), key.clone());
+        let strip = strip_key.clone();
         let posters = row()
             .key("posters")
             .h_full()
@@ -660,6 +674,7 @@ fn shelf(browse: &Browse, row_: &Arc<Row>, name_addon: bool, width: f32) -> Opti
                 },
             )
             .virtual_rows_append_only()
+            .virtual_overscan(BESIDE_SIGHT, BESIDE_SIGHT / 2.0)
             .on_visible_rows(move |ui: &mut Ui, range| {
                 ui.browse.row_shows(&shown, range.end);
                 false
@@ -670,6 +685,14 @@ fn shelf(browse: &Browse, row_: &Arc<Row>, name_addon: bool, width: f32) -> Opti
             .px(PAD)
             .scroll_x()
             .child(posters)
+            // It isn't there while it's out of sight, and comes back where it was.
+            .on_mount(move |ui: &mut Ui, tx: &mut Tx| {
+                let left = ui.browse.shelves.get(&returns).map_or(0.0, |s| s.left);
+                if left > 0.0 {
+                    tx.scroll_to_instant(strip.clone(), left, 0.0);
+                }
+                tx.live_only();
+            })
             .on_scroll_offset_state(move |ui: &mut Ui, at, tx| {
                 if let Some(shelf) = ui.browse.shelves.get_mut(&scrolled) {
                     shelf.left = at.offset[0];
@@ -685,7 +708,7 @@ fn shelf(browse: &Browse, row_: &Arc<Row>, name_addon: bool, width: f32) -> Opti
         .pt(26.0)
         .child(head)
         .child(strip);
-    Some(if started {
+    if started {
         shelf
     } else {
         let near = IntersectionSpec::new().root_margin([AHEAD, 0.0, AHEAD, 0.0]);
@@ -694,7 +717,7 @@ fn shelf(browse: &Browse, row_: &Arc<Row>, name_addon: bool, width: f32) -> Opti
                 ui.browse.more(&load);
             }
         })
-    })
+    }
 }
 
 /// `place`: the row it's in, since a title can be in several.
@@ -777,7 +800,7 @@ fn is_covered(ui: &Ui) -> bool {
 
 /// The titles found of one kind.
 fn the_found(ui: &Ui, group: usize) -> &[Card] {
-    let groups = ui.browse.found.1.as_ref().map(|found| &found.groups);
+    let groups = ui.browse.results().map(|(_, found)| &found.groups);
     groups
         .and_then(|groups| groups.get(group))
         .map_or(&[], |(_, titles)| titles)
@@ -785,10 +808,7 @@ fn the_found(ui: &Ui, group: usize) -> &[Card] {
 
 fn search_results(browse: &Browse, width: f32) -> El {
     let page = col().pt(BAR).pb(48.0);
-    let query = browse.query();
-    let Some(Found { groups, failed }) =
-        browse.found.1.as_ref().filter(|_| browse.found.0 == query)
-    else {
+    let Some((query, Found { groups, failed })) = browse.results() else {
         return page.child(note("searching", "Searching…", None).enter_delay(0.3));
     };
     let room = width - 2.0 * PAD;
@@ -1397,15 +1417,15 @@ fn sources_panel(sources: &Sources, wide: f32) -> El {
         )
         .child(words(what, ink::muted()).font(style(15.0, 400.0)));
     let inside = col().px(pad).pb(pad).transition(Transition::opacity());
-    let list = match sources.addons.as_ref().filter(|_| sources.in_place) {
+    let list = match sources.addons.as_ref() {
         None => inside
             .key("looking")
             .child(words("Looking for sources…", ink::muted()).font(style(15.0, 400.0))),
         Some(addons) if addons.is_empty() => inside
             .key("none")
             .child(no_sources(sources.playing.is_some())),
-        // Only the ones in sight are laid out: a popular movie has hundreds, and with all of them
-        // there the panel would stutter on its way in and out.
+        // Only the ones in sight and a few more are laid out: a popular movie has hundreds, and with
+        // all of them there the panel would stutter on its way in and out.
         Some(_) => inside
             .key("source-list")
             .gap(8.0)
@@ -1421,7 +1441,8 @@ fn sources_panel(sources: &Sources, wide: f32) -> El {
                     Some(sources) => source_row(sources, i),
                     None => el(),
                 },
-            ),
+            )
+            .virtual_overscan(BESIDE_SIGHT, BESIDE_SIGHT / 2.0),
     };
     let any = !matches!(&sources.addons, Some(addons) if addons.is_empty());
     col()

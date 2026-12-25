@@ -78,7 +78,7 @@ struct Queue {
 }
 
 pub struct Pictures {
-    /// A picture has been decoded since `any_new` was last asked.
+    /// A picture has been decoded, or couldn't be had, since `any_new` was last asked.
     decoded: Arc<AtomicBool>,
     cache: ImageCache,
     /// Each with when it was last drawn, by `drawn`.
@@ -180,9 +180,18 @@ impl Pictures {
         let what = match bytes {
             Some(bytes) => {
                 let (points, fit) = (want.1.points(), want.1.fit());
-                Kept::Image(self.cache.load_resized(bytes, points, scale, fit), None)
+                let image = self.cache.load_resized(bytes, points, scale, fit);
+                // Otherwise the cache says when it is.
+                if image.size().is_some() || image.error().is_some() {
+                    self.decoded.store(true, Ordering::Release);
+                }
+                Kept::Image(image, None)
             }
-            None => Kept::Failed(Instant::now()),
+            None => {
+                // Its name shows instead.
+                self.decoded.store(true, Ordering::Release);
+                Kept::Failed(Instant::now())
+            }
         };
         kept.insert(want, (what, drawn));
         make_room(&mut kept);

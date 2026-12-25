@@ -26,7 +26,8 @@ const FEATURED_FROM: usize = 10;
 /// A row brings more once this few titles are left to scroll to.
 const KEEP_AHEAD: usize = 8;
 
-type Update = Box<dyn FnOnce(&mut Browse) + Send>;
+/// What another thread finished. It says whether there's something new to show.
+type Update = Box<dyn FnOnce(&mut Browse) -> bool + Send>;
 
 pub struct Browse {
     addons: Arc<Addons>,
@@ -48,6 +49,8 @@ pub struct Browse {
     typed: Option<Instant>,
     /// What was searched for last, and what came of it.
     pub found: (String, Option<Found>),
+    /// What the search before that found, while this one's answer is on its way.
+    found_before: Option<(String, Found)>,
     pub open: Option<OpenTitle>,
     pub sources: Option<Sources>,
     /// How many times sources were looked for. Each time gets a panel of its own.
@@ -126,9 +129,6 @@ pub struct Sources {
     pub trying: Option<u32>,
     pub problem: Option<String>,
     pub opened: Instant,
-    /// The panel is in its place. Until then the list waits: laying out hundreds of sources while
-    /// it slides in would make it stutter.
-    pub in_place: bool,
 }
 
 /// A line in the list of sources.
@@ -190,9 +190,6 @@ impl Sources {
     }
 }
 
-/// How long the panel with the sources takes to slide in.
-const SLIDES_IN: Duration = Duration::from_millis(450);
-
 pub struct SourceAddon {
     id: String,
     pub name: String,
@@ -247,11 +244,14 @@ pub fn row_key(row: &Row) -> String {
 
 impl Browse {
     pub fn new() -> Browse {
-        let folder = crate::folders::data();
-        let remembered = Remembered::open_in(&folder);
-        let watching = Watching::open_in(&folder, &remembered.titles, crate::parties::all);
+        Browse::open_in(&crate::folders::data())
+    }
+
+    fn open_in(folder: &Path) -> Browse {
+        let remembered = Remembered::open_in(folder);
+        let watching = Watching::open_in(folder, &remembered.titles, crate::parties::all);
         Browse {
-            addons: Arc::new(Addons::open(&folder, crate::web::fetcher())),
+            addons: Arc::new(Addons::open(folder, crate::web::fetcher())),
             updates: channel(),
             waker: None,
             pictures: None,
@@ -265,6 +265,7 @@ impl Browse {
             search: TextEdit::new(""),
             typed: None,
             found: (String::new(), None),
+            found_before: None,
             open: None,
             sources: None,
             sources_shown: 0,
@@ -290,6 +291,8 @@ impl Browse {
                 if let Some(pictures) = &browse.pictures {
                     pictures.arrived(arrived, browse.scale);
                 }
+                // There's nothing to see until it's decoded: `pictures_came` says when.
+                false
             });
             updates.send(update).ok();
             wake();
@@ -313,7 +316,10 @@ impl Browse {
         };
         std::thread::spawn(move || {
             let result = work(&addons);
-            let update: Update = Box::new(move |browse| then(browse, result));
+            let update: Update = Box::new(move |browse| {
+                then(browse, result);
+                true
+            });
             updates.send(update).ok();
             waker();
         });
@@ -322,20 +328,11 @@ impl Browse {
     /// Takes in what other threads have finished. Whether there was anything.
     pub fn take_in(&mut self) -> bool {
         let updates: Vec<Update> = self.updates.1.try_iter().collect();
-        let any = !updates.is_empty();
+        let mut any = false;
         for update in updates {
-            update(self);
+            any |= update(self);
         }
         any
-    }
-
-    /// Lets the list of sources show once its panel is in its place. How long that still takes, or
-    /// None when there's nothing to wait for.
-    pub fn sources_wait(&mut self) -> Option<Duration> {
-        let sources = self.sources.as_mut().filter(|s| !s.in_place)?;
-        let left = SLIDES_IN.saturating_sub(sources.opened.elapsed());
-        sources.in_place = left.is_zero();
-        Some(left)
     }
 
     /// Whether pictures came since the last time this was asked.
@@ -362,7 +359,7 @@ impl Browse {
     }
 
     pub fn show(&mut self, category: Category) {
-        self.search.replace_text("");
+        self.clear_search();
         self.category = category;
         self.tops.insert(category.name(), 0.0);
         self.lay_out();
@@ -459,6 +456,30 @@ impl Browse {
 
     pub fn typed(&mut self) {
         self.typed = Some(Instant::now());
+        if self.query().is_empty() {
+            self.forget_found();
+        }
+    }
+
+    pub fn clear_search(&mut self) {
+        self.search.replace_text("");
+        self.forget_found();
+    }
+
+    /// The next search starts from an empty page.
+    fn forget_found(&mut self) {
+        (self.found, self.found_before) = Default::default();
+    }
+
+    /// What the search shows, and what was typed for it. The last letters' titles stay until the
+    /// next ones' are here.
+    pub fn results(&self) -> Option<(&str, &Found)> {
+        let (query, found) = &self.found;
+        let now = found.as_ref().map(|found| (query.as_str(), found));
+        now.or_else(|| {
+            let (query, found) = self.found_before.as_ref()?;
+            Some((query.as_str(), found))
+        })
     }
 
     /// Searches once typing has rested. Returns how long to wait until then.
@@ -475,7 +496,10 @@ impl Browse {
         if query.is_empty() || query == self.found.0 {
             return None;
         }
-        self.found = (query.clone(), None);
+        let (before, found) = std::mem::replace(&mut self.found, (query.clone(), None));
+        if let Some(found) = found {
+            self.found_before = Some((before, found));
+        }
         self.tops.insert(SEARCH, 0.0);
         self.ask(
             {
@@ -485,6 +509,7 @@ impl Browse {
             move |browse, found| {
                 if browse.found.0 == query {
                     browse.found.1 = Some(found);
+                    browse.found_before = None;
                 }
             },
         );
@@ -682,7 +707,6 @@ impl Browse {
             trying: None,
             problem: None,
             opened: Instant::now(),
-            in_place: false,
         });
         let asked = watch.clone();
         self.ask(
@@ -1072,7 +1096,6 @@ mod tests {
             trying: None,
             problem: None,
             opened: Instant::now(),
-            in_place: false,
         };
         let keys: Vec<_> = (0..sources.rows()).map(|i| sources.row_key(i)).collect();
         assert_eq!(
@@ -1093,6 +1116,32 @@ mod tests {
             ]
         );
         assert!(sources.row(sources.rows()).is_none());
+    }
+
+    #[test]
+    fn search_results_stay_until_the_next_ones_are_here() {
+        let shown = |browse: &Browse| browse.results().map(|(query, _)| query.to_string());
+        let folder = tempfile::tempdir().unwrap();
+        // Otherwise it's made from this PC's parties.
+        Watching::default().save_in(folder.path());
+        let mut browse = Browse::open_in(folder.path());
+        let search = |browse: &mut Browse, query: &str| {
+            browse.search.replace_text(query);
+            browse.typed = Instant::now().checked_sub(SEARCH_WAIT);
+            browse.search_when_rested();
+        };
+        search(&mut browse, "dune");
+        assert_eq!(shown(&browse), None);
+        browse.found.1 = Some(Found::default());
+        assert_eq!(shown(&browse).as_deref(), Some("dune"));
+        search(&mut browse, "dune p");
+        search(&mut browse, "dune part");
+        assert_eq!(shown(&browse).as_deref(), Some("dune"));
+        browse.found.1 = Some(Found::default());
+        assert_eq!(shown(&browse).as_deref(), Some("dune part"));
+        search(&mut browse, "alien");
+        browse.clear_search();
+        assert_eq!(shown(&browse), None);
     }
 
     #[test]
@@ -1140,7 +1189,6 @@ mod tests {
             trying: None,
             problem: None,
             opened: Instant::now(),
-            in_place: false,
         };
         let mut sources = looking();
         sources.answered("other", answer("720p"));
