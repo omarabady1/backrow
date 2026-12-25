@@ -17,7 +17,7 @@ use crate::player_panels::{
     update_card,
 };
 use crate::playing::{PlayingTitle, Watch};
-use crate::protocol::{Invited, TitleRef, spaced};
+use crate::protocol::{Invited, TitleRef, code_digits, spaced};
 use crate::settings_view::settings_page;
 use crate::sound::Sound;
 use crate::subtitles::{self, Choice, Look, OFFSET_STEP_SEC};
@@ -26,6 +26,7 @@ use crate::updates::{self, Updates};
 use crate::video::Video;
 use crate::watching::{Offer, Watched};
 use crate::widgets::*;
+use crate::{room, server};
 use rune::{
     Color, Cursor, Cx, El, FileDialogOptions, Key, KeyEvent, PointerEvent, ScrollSpec, TextEdit,
     Tx, Waker, col, el, row, text,
@@ -35,6 +36,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// How long the secret in an invite link is. One that's typed by hand isn't whole before that.
+const TOKEN_LENGTH: usize = 22;
 /// The controls fade this long after the mouse last moved.
 const HIDE_AFTER: Duration = Duration::from_millis(2500);
 /// How long a problem shows while browsing.
@@ -86,12 +89,38 @@ pub enum Question {
     JoinOther(String),
 }
 
+/// An invite link that someone joins with on the ticket, which has its code on it instead.
+#[derive(Default)]
+pub struct TicketLink {
+    link: String,
+    /// The 8 digits that stand for the same party, once the room server said.
+    code: Option<String>,
+    /// There's no code to be had for it, but the link still works.
+    pub has_no_code: bool,
+}
+
+impl TicketLink {
+    /// What gets someone in who has this on the ticket. For the link's own code that's the link: it
+    /// says which room it is, and the room server needn't be asked.
+    fn way_in(&self, typed: &str) -> String {
+        let digits = code_digits(typed).filter(|digits| !digits.is_empty());
+        if typed.trim().is_empty() || (digits.is_some() && digits == self.code) {
+            self.link.clone()
+        } else {
+            typed.trim().into()
+        }
+    }
+}
+
 /// Which kind of invite was copied.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Copied {
     Code,
     Link,
 }
+
+/// The link on the ticket, and the code the room server gave for it, if it has.
+type LinkCode = Arc<Mutex<Option<(String, Option<String>)>>>;
 
 pub struct Ui {
     engine: Option<Engine>,
@@ -103,6 +132,10 @@ pub struct Ui {
     pub s: Snapshot,
     pub name: TextEdit,
     pub invite: TextEdit,
+    /// The invite link that `invite` stands for.
+    pub ticket_link: Option<TicketLink>,
+    /// A link and its code, just in from the room server.
+    link_code: LinkCode,
     /// A magnet link, or a link to a video.
     pub address: TextEdit,
     pub draft: TextEdit,
@@ -233,6 +266,8 @@ impl Ui {
             s: Snapshot::default(),
             name: TextEdit::new(name),
             invite: TextEdit::new(""),
+            ticket_link: None,
+            link_code: Arc::default(),
             address: TextEdit::new(""),
             draft: TextEdit::new(""),
             browse,
@@ -793,9 +828,60 @@ impl Ui {
 
     pub fn join_party(&mut self, tx: &mut Tx) {
         if let Some(name) = self.name_for_party(tx) {
-            let invite = self.invite.text.trim().to_string();
+            let typed = &self.invite.text;
+            let invite = match &self.ticket_link {
+                Some(link) => link.way_in(typed),
+                None => typed.trim().to_string(),
+            };
             self.send(Command::JoinRoom { name, invite });
         }
+    }
+
+    /// The code field may have been given an invite link. When it was, that goes on the ticket.
+    pub fn read_link(&mut self) -> bool {
+        let typed = self.invite.text.clone();
+        let is_whole = matches!(Invited::parse(&typed),
+            Ok(Invited::Link(invite)) if invite.invite_token.len() >= TOKEN_LENGTH);
+        if is_whole {
+            self.invite.amend_text(String::new());
+            self.put_on_ticket(&typed);
+        }
+        is_whole
+    }
+
+    /// Puts an invite link on the ticket: friends know its code, so that's what it shows.
+    fn put_on_ticket(&mut self, link: &str) {
+        let Ok(Invited::Link(invite)) = Invited::parse(link) else {
+            return;
+        };
+        self.ticket_link = Some(TicketLink {
+            link: link.trim().into(),
+            ..TicketLink::default()
+        });
+        let (answer, waker) = (self.link_code.clone(), self.waker.clone());
+        let link = link.trim().to_string();
+        std::thread::spawn(move || {
+            let code = room::invite_code(&server::address(), &invite);
+            *answer.lock().unwrap() = Some((link, code));
+            if let Some(waker) = waker {
+                waker();
+            }
+        });
+    }
+
+    /// Whether the code came of the link that's on the ticket.
+    fn take_in_link_code(&mut self) -> bool {
+        let Some((link, code)) = self.link_code.lock().unwrap().take() else {
+            return false;
+        };
+        let Some(on_ticket) = self.ticket_link.as_mut().filter(|l| l.link == link) else {
+            return false;
+        };
+        if let Some(code) = &code {
+            self.invite.replace_text(spaced(code));
+        }
+        (on_ticket.has_no_code, on_ticket.code) = (code.is_none(), code);
+        true
     }
 
     /// An invite link opened outside the app, from the website. With friends here, it asks first.
@@ -824,7 +910,8 @@ impl Ui {
         if self.browse.remembered.name.trim().is_empty() {
             // Friends see the name, so someone new to BackRow has to write it first.
             self.show_joining();
-            self.invite.replace_text(&link);
+            self.invite.replace_text("");
+            self.put_on_ticket(&link);
             return;
         }
         let name = self.take_name();
@@ -1201,8 +1288,12 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
         tx.animated();
         ui.update = update;
     }
-    let news =
-        take_in_browsing(ui, tx) || library_changed || not_deleted.is_some() || update_changed;
+    let link_code = ui.take_in_link_code();
+    let news = take_in_browsing(ui, tx)
+        || library_changed
+        || not_deleted.is_some()
+        || update_changed
+        || link_code;
     ui.settings_problem = not_deleted.or(ui.settings_problem.take());
     place_episodes(ui, tx);
     ui.take_press(tx);
@@ -1783,4 +1874,24 @@ fn finding_card(ui: &Ui, finding: &Finding, height: f32) -> El {
     }))
     .child(rights)
     .child(row().gap(8.0).child(play).child(cancel))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_links_code_on_the_ticket_is_as_good_as_the_link() {
+        let mut link = TicketLink {
+            link: "backrow://r/ABC234#t=token".into(),
+            code: Some("48217390".into()),
+            has_no_code: false,
+        };
+        assert_eq!(link.way_in("4821 7390"), link.link);
+        assert_eq!(link.way_in(" 1111 2222"), "1111 2222");
+        // The code hasn't come yet, or there is none.
+        link.code = None;
+        assert_eq!(link.way_in(" "), link.link);
+        assert_eq!(link.way_in("nonsense"), "nonsense");
+    }
 }

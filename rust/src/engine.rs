@@ -2290,7 +2290,7 @@ fn magnet_name(magnet: &str) -> String {
 }
 
 /// Said to someone who wants to join a party without a name.
-pub const NO_NAME: &str = "Write your name first, so your friends know it's you.";
+pub const NO_NAME: &str = "Write your name, so friends know it's you.";
 
 /// A room that someone watches alone in opens without asking for a name.
 fn tidy_name(name: &str) -> String {

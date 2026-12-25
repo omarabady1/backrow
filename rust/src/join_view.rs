@@ -72,13 +72,21 @@ fn ticket(ui: &Ui, wide: f32) -> El {
     };
     let lines = if two { 2.0 } else { 1.0 };
     let size = loud_size(question, left - edge - 2.0 * side, lines, 54.0);
-    let code = on_ticket(&ui.invite, "0000 0000", 24.0, |ui| &mut ui.invite)
+    let hint = match &ui.ticket_link {
+        Some(link) if link.has_no_code => "Your invite",
+        _ => "0000 0000",
+    };
+    let code = on_ticket(&ui.invite, hint, 24.0, |ui| &mut ui.invite)
         .key("invite")
         .label("Invite code")
         .on_input_change(|ui: &mut Ui, _: &mut Tx| {
             // What was wrong with the last one says nothing about this one.
             if ui.s.notice.is_some() {
                 ui.send(Command::ForgetNotice);
+            }
+            ui.ticket_link = None;
+            if ui.read_link() {
+                return;
             }
             if let Some((code, caret)) = typed_code(&ui.invite.text, ui.invite.focus) {
                 ui.invite.amend_text(code);

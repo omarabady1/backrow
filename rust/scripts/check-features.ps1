@@ -226,6 +226,12 @@ function Press-Key($app, $keys) {
   [System.Windows.Forms.SendKeys]::SendWait($keys)
 }
 
+# What's in a box to type in.
+function Read-Field($app, $name) {
+  $field = Get-Part $app $name
+  $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+}
+
 # Where the movie is, in seconds, by the seek bar.
 $Length = 180
 function Get-Place($app) {
@@ -499,20 +505,25 @@ try {
 
   Part "Joining asks for a name" {
     $link = Get-Clipboard
+    # While this window is in front: over the movie it shows only then.
+    Focus-App $me
+    $code = (Get-Part $me "Code *").Cached.Name -replace "^Code "
     # A second name counts, and this one is only a space.
     $script:friend = Open-App "Nameless" "--name", '" "'
     Press $friend "Join a party"
     Press $friend "Invite code"
     Press-Key $friend $link
+    # The ticket has the link's code on it, not the link.
+    Wait-For "the ticket shows the code $code" 10 { (Read-Field $friend "Invite code") -eq $code }
     Press $friend "Join them"
-    Get-Part $friend "Write your name first*" | Out-Null
+    Get-Part $friend "Write your name*" | Out-Null
     Picture "no-name"
     Start-Sleep 3
-    Check "nobody gets in without a name" ((Find-Part $friend "Join them") -and (Get-Part $me "*1 here"))
+    Check "nobody gets in without a name" ((Find-Part $friend "Join them") -and (Get-Part $me "1 in the row"))
     # The name's field has the keys already.
     Press-Key $friend "Sam"
     Press $friend "Join them"
-    Get-Part $me "*2 here" | Out-Null
+    Get-Part $me "2 in the row" | Out-Null
     Wait-ForMovie $friend "the movie of who has a name now" 1 0
     Close-App $friend
     Start-Sleep 5
