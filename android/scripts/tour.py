@@ -330,6 +330,8 @@ def starts():
         phone.tap("Leave")
         time.sleep(2)
         close_app()
+        # The movie turned it, and it stays that way.
+        usual()
         open_app()
     phone.picture("20-after-many-starts")
 
