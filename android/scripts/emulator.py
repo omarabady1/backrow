@@ -63,6 +63,12 @@ class Phone:
         filming.wait()
         with tempfile.TemporaryDirectory() as folder:
             adb("pull", "/sdcard/film.mp4", f"{folder}/film.mp4")
+            # The film itself too, small enough for the log.
+            subprocess.run(["ffmpeg", "-v", "error", "-i", f"{folder}/film.mp4", "-vf",
+                            "scale=720:720:force_original_aspect_ratio=decrease:force_divisible_by=2",
+                            "-crf", "27", "-movflags", "+faststart", f"{folder}/small.mp4"])
+            film = Path(folder, "small.mp4").read_bytes()
+            print(f"FILM {name} {base64.b64encode(film).decode()}", flush=True)
             subprocess.run(["ffmpeg", "-v", "error", "-i", f"{folder}/film.mp4", "-vf",
                             "mpdecimate,scale=-2:560", "-fps_mode", "vfr", f"{folder}/%03d.jpg"])
             frames = [Image.open(at) for at in sorted(Path(folder).glob("*.jpg"))]
