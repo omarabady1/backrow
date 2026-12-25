@@ -250,6 +250,11 @@ impl RoomView {
         self.members.iter().find(|m| m.id == self.member_id)
     }
 
+    /// This person has pressed play, for when everyone has.
+    pub fn is_ready(&self) -> bool {
+        self.me().is_some_and(|me| me.ready == Some(true))
+    }
+
     /// Whether this room resumes only together. Room servers from before that say nothing of it.
     pub fn waits_for_all(&self) -> bool {
         self.members.len() > 1 && self.members.iter().any(|m| m.ready.is_some())

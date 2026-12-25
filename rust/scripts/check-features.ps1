@@ -480,9 +480,14 @@ try {
     $mine = Get-Place $me
     Focus-App $friend
     Check-Place $friend "The friend is at the same spot" ($mine - 1) ($mine + 1)
-    Press-Key $me " "
+    Press $me "I'm ready"
     Get-Part $me "1 of 2 ready" | Out-Null
     Picture "ready"
+    Press $me "You're ready. Press to take it back"
+    Get-Part $me "0 of 2 ready" | Out-Null
+    Start-Sleep 2
+    Press $me "I'm ready"
+    Get-Part $me "1 of 2 ready" | Out-Null
     Start-Sleep 4
     Check "nobody watches before the friend is ready" (-not (Is-Playing $me) -and -not (Is-Playing $friend))
     Press-Key $friend " "

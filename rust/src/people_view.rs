@@ -1,7 +1,7 @@
 //! Who's in the room: their seats at the top, and the panel at the side with how everyone is doing
 //! and the chat.
 
-use crate::engine::{Command, RoomView};
+use crate::engine::RoomView;
 use crate::player::{UNDER_TOP, chat_part, heard, side_pad};
 use crate::protocol::{Member, Source, Status};
 use crate::seats::{SEAT_TALL, heads, seat};
@@ -324,9 +324,9 @@ fn person(room: &RoomView, member: &Member, head: usize, (wide, tall): (f32, f32
 
 const READY_SEAT: f32 = 52.0;
 
-/// While the movie is paused: who has pressed play, and who the others still wait for.
-pub fn who_is_ready(room: &RoomView) -> El {
-    let mine = room.me().is_some_and(|me| me.ready == Some(true));
+/// While the movie is paused: who has pressed play, and who the others still wait for. `loading`:
+/// what this PC is still busy with.
+pub fn who_is_ready(room: &RoomView, loading: Option<String>) -> El {
     let ready = |m: &Member| m.connected && m.ready == Some(true);
     let count = room.members.iter().filter(|m| ready(m)).count();
     let gone: Vec<&Member> = room.members.iter().filter(|m| !m.connected).collect();
@@ -386,43 +386,39 @@ pub fn who_is_ready(room: &RoomView) -> El {
         [one] => format!("Waiting for {} to come back", one.name),
         more => format!("Waiting for {} people to come back", more.len()),
     };
-    let button = if mine {
-        pill("Not yet", false, |ui: &mut Ui| ui.send(Command::NotReady))
-            .help("Take back that you're ready")
-    } else {
-        pill("I'm ready", true, |ui: &mut Ui| {
-            ui.send(Command::TogglePlay);
-        })
-    };
     // Someone who can't come back holds everyone up, so the way out is right here.
     let remove = gone
         .first()
         .filter(|_| room.can_remove())
         .map(|gone| remove_button(gone));
-    col()
+    row()
         .key("who-is-ready")
-        .padding(14.0)
-        .gap(12.0)
+        .max_w_full()
+        .flex_wrap()
+        .justify_center()
+        .center_y()
+        .gaps(14.0, 8.0)
+        .px(16.0)
+        .py(10.0)
         .radius(12.0)
         .fill(ink::glass())
         // The movie under it isn't there to press.
         .on_background_press(|_: &mut Ui| ())
-        .items_start()
-        .child(row().flex_wrap().gaps(6.0, 8.0).children(places))
         .child(
             row()
                 .flex_wrap()
-                .gaps(12.0, 8.0)
-                .center_y()
-                .child(button)
-                .children(remove)
-                .child(
-                    text(how)
-                        .key("how-many")
-                        .font(style(14.0, 600.0))
-                        .color(ink::text()),
-                ),
+                .justify_center()
+                .gaps(6.0, 8.0)
+                .children(places),
         )
+        .child(
+            text(loading.unwrap_or(how))
+                .key("how-many")
+                .font(style(14.0, 600.0))
+                .color(ink::text()),
+        )
+        .children(remove)
+        .transition(Transition::opacity())
 }
 
 /// Asks before it removes them.

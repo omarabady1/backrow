@@ -373,6 +373,22 @@ impl Ui {
         }
     }
 
+    /// A press on the button in the middle: ready for the movie to go on, or not after all. It comes
+    /// up where a press on the movie just paused it, so a second one in a row isn't meant for it.
+    pub fn press_ready(&mut self) {
+        let again = self.pressed.is_some_and(|at| at.elapsed() < SECOND_PRESS);
+        self.pass_over_press();
+        if again {
+            return;
+        }
+        let ready = self.s.room.as_ref().is_some_and(|room| room.is_ready());
+        self.send(if ready {
+            Command::NotReady
+        } else {
+            Command::TogglePlay
+        });
+    }
+
     /// Closes what the player's buttons opened, by a press beside it.
     fn close_menus(&mut self) {
         (self.tracks_open, self.download_open) = (false, false);
@@ -1505,6 +1521,13 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     if ui.at_start() {
         return root.children(question);
     }
+    let flashes = |(_, at): &&(Flash, Instant)| at.elapsed() < FLASH_SHOWS;
+    if ui.flash.as_ref().filter(flashes).is_some() {
+        root = root.children(flash_line(ui, width));
+    } else {
+        let lately = ui.done.is_some_and(|at| at.elapsed() < DONE_SHOWS);
+        root = root.children(done_by(ui, lately, free_width(ui, width)));
+    }
     if let Some(message) = middle(ui) {
         root = root.child(
             el().key("middle")
@@ -1514,13 +1537,6 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
                 .center()
                 .child(message),
         );
-    }
-    let flashes = |(_, at): &&(Flash, Instant)| at.elapsed() < FLASH_SHOWS;
-    if ui.flash.as_ref().filter(flashes).is_some() {
-        root = root.children(flash_line(ui, width));
-    } else {
-        let lately = ui.done.is_some_and(|at| at.elapsed() < DONE_SHOWS);
-        root = root.children(done_by(ui, lately, free_width(ui, width)));
     }
     if ui.browse.panel.is_none() {
         // The episodes open in the same place.

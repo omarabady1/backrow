@@ -20,9 +20,71 @@ pub const MESSAGE_SHOWS: Duration = Duration::from_millis(3400);
 pub const BAR_HEIGHT: f32 = 124.0;
 /// How long finding people for a torrent is nothing unusual.
 const STILL_LOOKING: Duration = Duration::from_secs(90);
+const READY_BUTTON: f32 = 76.0;
 
-/// What the person should know or do, in the middle of the picture.
+/// The middle of the picture: what the person should know or do, and while the movie waits for
+/// everyone to press play, the button for that and who has.
 pub fn middle(ui: &Ui) -> Option<El> {
+    let s = &ui.s;
+    let asks = s.room.as_ref().filter(|room| room.asks_everyone());
+    let loading = (s.loading || s.buffering).then(|| {
+        let how = s.download.as_ref().filter(|download| download.part < 1.0);
+        how.map_or("Loading…".into(), |how| {
+            format!("Loading… {}", speed(how))
+        })
+    });
+    let (main, seats) = match (needs(ui), asks) {
+        (Some(notice), asks) => (Some(notice), asks.map(|room| who_is_ready(room, None))),
+        (None, Some(room)) => (Some(ready_button(room)), Some(who_is_ready(room, loading))),
+        (None, None) => (loading.map(loading_line), None),
+    };
+    main.map(|main| {
+        col()
+            .key("middle-column")
+            .max_w_full()
+            .gap(14.0)
+            .items_center()
+            .child(main)
+            .children(seats)
+    })
+}
+
+fn loading_line(line: String) -> El {
+    text(line)
+        .key("loading")
+        .font(style(14.0, 500.0))
+        .color(ink::text())
+        .px(16.0)
+        .py(8.0)
+        .radius(ROUND)
+        .fill(ink::glass())
+        .enter_delay(0.4)
+}
+
+/// Plays the movie once everyone has pressed it. Until then it's a check mark, and another press
+/// takes it back.
+fn ready_button(room: &RoomView) -> El {
+    let ready = room.is_ready();
+    let (what, face) = if ready {
+        ("You're ready. Press to take it back", icon::CHECK)
+    } else {
+        ("I'm ready", icon::PLAY)
+    };
+    el().key("ready-button")
+        .size(READY_BUTTON, READY_BUTTON)
+        .center()
+        .radius(READY_BUTTON / 2.0)
+        .fill(if ready { ink::pink() } else { ink::text() })
+        .hover_fill(ink::pink())
+        .label(what)
+        .help(what)
+        .child(draw(face, 36.0, !ready, ink::page()))
+        .on_press(|ui: &mut Ui| ui.press_ready())
+        .transition(Transition::scale(0.8).combined(Transition::opacity()))
+}
+
+/// What keeps the movie from playing, and what to do about it.
+fn needs(ui: &Ui) -> Option<El> {
     let s = &ui.s;
     if let Some(file) = &s.needs_file {
         return Some(notice(
@@ -123,23 +185,7 @@ pub fn middle(ui: &Ui) -> Option<El> {
         let playback = room.playback.as_ref();
         playback.is_some_and(|playback| playback.status == Status::Waiting)
     });
-    if let Some(room) = waiting {
-        return Some(waiting_for(room));
-    }
-    (s.loading || s.buffering).then(|| {
-        let how = s.download.as_ref().filter(|download| download.part < 1.0);
-        text(how.map_or("Loading…".into(), |how| {
-            format!("Loading… {}", speed(how))
-        }))
-        .key("loading")
-        .font(style(14.0, 500.0))
-        .color(ink::text())
-        .px(16.0)
-        .py(8.0)
-        .radius(ROUND)
-        .fill(ink::glass())
-        .enter_delay(0.4)
-    })
+    waiting.map(waiting_for)
 }
 
 /// The movie waits, for everyone, until each person can watch it.
@@ -376,13 +422,14 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
     let tight = width < TIGHT;
     let pad = side_pad(width);
     let around = if tight { 48.0 } else { 56.0 };
-    // Pressed, and the others haven't all yet.
-    let ready = s.room.as_ref().is_some_and(|room| {
-        room.asks_everyone() && room.me().is_some_and(|me| me.ready == Some(true))
-    });
+    // Pressed, and the others haven't all yet. The check mark for it is in the middle.
+    let ready = s
+        .room
+        .as_ref()
+        .is_some_and(|room| room.asks_everyone() && room.is_ready());
     let (what, face) = match (playing, ready) {
         (true, _) => ("Pause", icon::PAUSE),
-        (false, true) => ("You're ready. Waiting for the others", icon::CHECK),
+        (false, true) => ("Waiting for the others", icon::PLAY),
         (false, false) => ("Play", icon::PLAY),
     };
     let play = el()
@@ -390,11 +437,12 @@ pub fn bottom_bar(ui: &Ui, width: f32, height: f32) -> El {
         .size(around, around)
         .center()
         .radius(around / 2.0)
-        .fill(if ready { ink::pink() } else { ink::text() })
+        .fill(ink::text())
         .hover_fill(ink::pink())
+        .opacity(if ready { 0.45 } else { 1.0 })
         .label(what)
         .help(what)
-        .child(draw(face, 26.0, !ready, ink::page()))
+        .child(draw(face, 26.0, true, ink::page()))
         .on_press(|ui: &mut Ui| ui.send(Command::TogglePlay));
     let time = row()
         .center_y()
@@ -756,7 +804,7 @@ pub fn done_by(ui: &Ui, lately: bool, width: f32) -> Option<El> {
     Some(
         el().key("done")
             .absolute(0.0, 0.0)
-            .size(width, top + if asks { 300.0 } else { 150.0 })
+            .size(width, top + 150.0)
             // Without the controls there's nothing dark behind it yet.
             .children((asks || !ui.controls).then(|| {
                 el().absolute(0.0, 0.0)
@@ -779,8 +827,7 @@ pub fn done_by(ui: &Ui, lately: bool, width: f32) -> Option<El> {
                             .max_w(most_wide)
                             .max_lines(2)
                             .text_shadow(0.0, 2.0, 10.0, ink::night().alpha(0.8)),
-                    )
-                    .children(asks.then(|| who_is_ready(room))),
+                    ),
             )
             .transition(Transition::opacity()),
     )
