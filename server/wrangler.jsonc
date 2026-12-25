@@ -5,6 +5,10 @@
   "compatibility_date": "2026-12-01",
   // 8787, wrangler's default, is taken on Omar's PC.
   "dev": { "port": 8790 },
+  // Said here too, because a deploy without this turns off the logs switched on in the dashboard.
+  "observability": {
+    "logs": { "enabled": true, "invocation_logs": true }
+  },
   "assets": {
     "directory": "../client/dist",
     "not_found_handling": "single-page-application",
