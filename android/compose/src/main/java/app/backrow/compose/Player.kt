@@ -53,9 +53,9 @@ import kotlinx.coroutines.delay
 private const val HIDE_AFTER_MS = 4000L
 private const val JUMP_SEC = 10.0
 
-/** How far up from the bottom the seek bar and the buttons below it reach. More would push subtitles
- *  behind the big button in the middle. */
-private const val CONTROLS_TAKE = 96f
+/** How far up subtitles go while the controls show: just over the seek bar, and not behind the big
+ *  button in the middle. They keep a little space of their own besides. */
+private const val CONTROLS_TAKE = 72f
 
 /** What a window is that a phone is held upright in, or that shares the screen with another. */
 private val NARROW = 440.dp
