@@ -216,7 +216,7 @@ if any("#t=" in said for said, _ in phone.words()):
     wrong("the ticket shows the link")
 tap("Join them")
 phone.picture("4-no-name")
-shows("Write your name first, so your friends know it's you.", "Join them")
+shows("Write your name, so friends know it's you.", "Join them")
 if "here=2" in friend.said():
     wrong("someone got in without a name")
 # The name's box has the keyboard already.
