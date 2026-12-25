@@ -122,6 +122,18 @@ class Phone:
         """By how far across and down the screen it is, 0 to 1."""
         shell(f"input tap {int(self.size[0] * across)} {int(self.size[1] * down)}")
 
+    def where_it_froze(self):
+        """What the app's main thread was doing when Android said that it doesn't answer."""
+        adb("root")
+        adb("wait-for-device")
+        newest = shell("ls -t /data/anr").split()[:1]
+        if not newest:
+            return "Android kept no record"
+        trace = shell(f"cat /data/anr/{newest[0]}")
+        threads = trace.split("\n\n")
+        return "\n\n".join([each for each in threads if each.startswith('"main"')][:1]
+                           + [each[:1500] for each in threads if "mpv" in each[:60]][:6])
+
     def finish(self, problem=None):
         """Prints what the app said and what went wrong, and ends."""
         if problem:
@@ -135,6 +147,10 @@ class Phone:
             if re.search(r"BackRow|AndroidRuntime|DEBUG", line) and "s_gl" not in line
         ]
         print("LOG\n" + "\n".join(ours[-250:]))
-        print("ENDED", shell(f"dumpsys activity exit-info {PACKAGE}")[:1000])
+        ended = shell(f"dumpsys activity exit-info {PACKAGE}")
+        print("ENDED", ended[:1000])
+        if "(ANR)" in ended:
+            self.problems.append("the app froze")
+            print("FROZE", self.where_it_froze())
         print("PROBLEMS", self.problems)
         sys.exit(bool(self.problems))
