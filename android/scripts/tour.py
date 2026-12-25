@@ -330,8 +330,6 @@ def leaving():
     time.sleep(2)
     open_app(12)
     phone.picture("8-opened-again")
-    # It opens where the person was, which was the search.
-    phone.tap("Home")
     phone.expect("what was playing can be carried on with", "Continue watching|Carry on.*")
 
 

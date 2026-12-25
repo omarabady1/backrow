@@ -81,6 +81,11 @@ fun BackRow(stage: Stage, problem: String) {
     val places = rememberSaveableStateHolder()
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var joining by rememberSaveable { mutableStateOf(false) }
+    // When Android closes the app in the middle of a movie, it opens at Home the next time, where
+    // the movie is the first thing to carry on with.
+    var watching by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (watching && !movie.isOpen) tab = Tab.Home }
+    LaunchedEffect(movie.isOpen) { watching = movie.isOpen }
     // Someone new says their name first, on the ticket.
     LaunchedEffect(party.invited) {
         if (party.invited?.asks != false) return@LaunchedEffect
