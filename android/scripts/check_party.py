@@ -137,6 +137,10 @@ def choose(name):
         tap("Show roots")
         tap("Downloads")
     tap(name)
+    # The list doesn't always hear the first touch.
+    time.sleep(3)
+    if "documentsui" in shell("dumpsys activity activities | grep ResumedActivity"):
+        tap(name)
 
 
 if tap("Open a file"):

@@ -226,14 +226,17 @@ phone.picture("5-named")
 # Reading the screen takes seconds that aren't to be on the film.
 _, (x, y) = phone.wait_for("Join them")
 frames = phone.film("5-torn", lambda: shell(f"input tap {x} {y}"), seconds=8)
-# The stub comes off and falls before the phone turns for the movie, so there's ever less paper.
-paper = []
+# The stub comes off before the phone turns for the movie: a line down the ticket's right margin,
+# where nothing's printed, then has a gap in it, larger than the holes at the ticket's sides.
+torn = 0
 for frame in frames:
-    small = frame.convert("RGB").resize((40, 90))
-    pink = [r > 235 and 185 < g < 230 and 180 < b < 225 for r, g, b in small.getdata()]
-    paper.append(sum(pink) / len(pink))
-print("PAPER", [round(share, 2) for share in paper])
-if sum(0.1 < share / max(paper) < 0.85 for share in paper) < 3:
+    wide, tall = frame.size
+    margin = frame.convert("RGB").crop((int(wide * 0.92), 0, int(wide * 0.935), tall)).resize((1, 140))
+    pixels = [margin.getpixel((0, y)) for y in range(140)]
+    paper = "".join("#" if r > 215 and 165 < g < 230 and 160 < b < 225 else " " for r, g, b in pixels)
+    torn += bool(re.search("#{9} {6,30}#{9}", paper))
+print("TORN in", torn, "of", len(frames), "frames")
+if not torn:
     wrong("the ticket wasn't seen being torn")
 friend.says(r"(here=2 playing=true)", 40)
 time.sleep(4)
