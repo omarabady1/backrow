@@ -1,7 +1,7 @@
 //! Joining a party: the ticket for a friend's code, the parties this PC was in, and starting one.
 
 use crate::browse_view::{PAD, heading, known_name, line_across, sheet, words};
-use crate::engine::Command;
+use crate::engine::{Command, NO_NAME};
 use crate::parties::Party;
 use crate::player::{address_field, message};
 use crate::protocol::{MAX_NAME_LENGTH, typed_code};
@@ -18,6 +18,9 @@ const TOP: f32 = 68.0 + 26.0;
 const PARTIES_SHOWN: usize = 4;
 /// Narrower than this, the parts go under each other.
 const SIDE_BY_SIDE: f32 = 900.0;
+
+/// The ticket's field for the person's name.
+pub const NAME_FIELD: &str = "name";
 
 /// Joining friends, going back to a party, or playing something of your own.
 pub fn join_page(ui: &Ui, width: f32, height: f32) -> El {
@@ -49,7 +52,7 @@ pub fn join_page(ui: &Ui, width: f32, height: f32) -> El {
 
 /// The ticket: a friend's code and your name go on it.
 fn ticket(ui: &Ui, wide: f32) -> El {
-    let join = |ui: &mut Ui, _: &mut Tx| ui.join_party();
+    let join = |ui: &mut Ui, tx: &mut Tx| ui.join_party(tx);
     let two = wide >= SIDE_BY_SIDE - 2.0 * PAD;
     let label = |line: &str| {
         text(line.to_string())
@@ -136,25 +139,20 @@ fn ticket(ui: &Ui, wide: f32) -> El {
                     .px(20.0),
             ),
         )
-        .children(ui.s.notice.as_ref().map(|problem| {
-            text(problem.clone())
-                .key("problem")
-                .font(style(14.5, 600.0))
-                .color(ink::deep())
-                .dir_by_paragraph()
-                .wrap()
-        }))
+        .children(ui.s.notice.as_ref().map(|line| problem("problem", line)))
         .child(label("Your name").pt(6.0))
         .child(
             row().child(boxed(
                 on_ticket(&ui.name, "What friends call you", 16.0, |ui| &mut ui.name)
-                    .key("name")
+                    .key(NAME_FIELD)
                     .label("Your name")
                     .max_len(MAX_NAME_LENGTH)
+                    .on_input_change(|ui: &mut Ui, _: &mut Tx| ui.nameless = false)
                     .dir_by_paragraph(),
                 46.0,
             )),
         )
+        .children(ui.nameless.then(|| problem("no-name", NO_NAME)))
         .child(el().grow(1.0).min_h(8.0))
         .child(ticket::barcode(&ui.invite.text));
     let whole = if two { row() } else { col() };
@@ -165,6 +163,16 @@ fn ticket(ui: &Ui, wide: f32) -> El {
         .rotate(if two { -0.021 } else { -0.012 })
         .child(main)
         .child(stub)
+}
+
+/// What's wrong with a field, under it.
+fn problem(key: &'static str, line: &str) -> El {
+    text(line.to_string())
+        .key(key)
+        .font(style(14.5, 600.0))
+        .color(ink::deep())
+        .dir_by_paragraph()
+        .wrap()
 }
 
 /// A field in ink on the ticket's white boxes.
@@ -241,8 +249,8 @@ fn start_your_own(ui: &Ui) -> El {
                     .h(46.0),
                 )
                 .child(
-                    pill(empty, false, |ui: &mut Ui| {
-                        ui.start_room();
+                    pill(empty, false, |ui: &mut Ui, tx: &mut Tx| {
+                        ui.start_party(tx);
                     })
                     .h(46.0),
                 ),
@@ -299,17 +307,17 @@ fn party_name(ui: &Ui, party: &Party) -> String {
 fn way_back(party: &Party, primary: bool) -> Option<El> {
     let code = party.code.clone();
     if party.is_open() {
-        return Some(pill("Rejoin", primary, move |ui: &mut Ui| {
-            ui.rejoin(code.clone());
+        return Some(pill("Rejoin", primary, move |ui: &mut Ui, tx: &mut Tx| {
+            ui.rejoin(code.clone(), tx);
         }));
     }
     party.source.as_ref()?;
     let asks = party.needs_rights() && !primary;
-    let again = pill("Start again", primary, move |ui: &mut Ui| {
+    let again = pill("Start again", primary, move |ui: &mut Ui, tx: &mut Tx| {
         if asks {
             ui.read_party(&code);
         } else {
-            ui.start_again(code.clone());
+            ui.start_again(code.clone(), tx);
         }
     });
     Some(again)

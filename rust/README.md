@@ -30,11 +30,12 @@ party on one PC.
   before it play the previous and the next one, from a source like this one's. The first time in a
   show it asks about the rights; if nothing like this source is found, you choose. The arrows beside
   them change the source, and carry on from the same spot. All of these are for the host.
-- **With friends:** every movie gets a room of its own, with an 8-digit invite code at the top; a click
-  copies it. The seats beside it open the row of who's here, which also has the link, for friends on
-  BackRow 0.2.0. Join a party takes either, and lists the parties you were in: rejoin one, start a
-  closed one again, or read its chat. The room is a normal one, so friends can be in this app or in
-  BackRow 0.2.0. Host tools ends the party; the cross by a name removes them.
+- **With friends:** every movie gets a room of its own, with an 8-digit invite code at the top; a
+  click copies it. The seats beside it open the row of who's here, which also has the link, for
+  friends on BackRow 0.2.0. Join a party takes either, and lists the parties you were in: rejoin
+  one, start a closed one again, or read its chat. It asks for your name first, and nobody gets in
+  without one. The room is a normal one, so friends can be in this app or in BackRow 0.2.0. Host
+  tools ends the party; the cross by a name removes them.
 - **Together:** nobody watches without the others. Anyone can pause, and the movie goes on once
   everyone has pressed play; the paused screen shows who has. BackRow 0.2.0 says it in words, and
   its play button counts too. When someone's copy is loading, or their connection drops, the movie

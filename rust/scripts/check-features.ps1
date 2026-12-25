@@ -497,6 +497,28 @@ try {
     Check "the movie goes on when the friend leaves" (Is-Playing $me)
   }
 
+  Part "Joining asks for a name" {
+    $link = Get-Clipboard
+    # A second name counts, and this one is only a space.
+    $script:friend = Open-App "Nameless" "--name", '" "'
+    Press $friend "Join a party"
+    Press $friend "Invite code"
+    Press-Key $friend $link
+    Press $friend "Join them"
+    Get-Part $friend "Write your name first*" | Out-Null
+    Picture "no-name"
+    Start-Sleep 3
+    Check "nobody gets in without a name" ((Find-Part $friend "Join them") -and (Get-Part $me "*1 here"))
+    # The name's field has the keys already.
+    Press-Key $friend "Sam"
+    Press $friend "Join them"
+    Get-Part $me "*2 here" | Out-Null
+    Wait-ForMovie $friend "the movie of who has a name now" 1 0
+    Close-App $friend
+    Start-Sleep 5
+    Check "the movie goes on when they leave" (Is-Playing $me)
+  }
+
   Part "Taking something off Continue watching" {
     Seek-To $me 70
     Start-Sleep 4
