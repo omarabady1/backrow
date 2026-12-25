@@ -75,6 +75,8 @@ button:disabled { cursor: default; opacity: 0.6; }
 .site-headline :is(h1, h2) { font-size: clamp(64px, min(7.4vw, 12.6svh), 150px); line-height: 0.98; letter-spacing: -0.012em; }
 .site-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px; }
 .site-actions > div { display: flex; flex-wrap: wrap; gap: 12px; }
+/* The two downloads are the same size, whatever the system is called. */
+:is(.site-actions, .site-install) .site-btn { width: 15em; max-width: 100%; padding-inline: 0; }
 .site-actions p { flex: 1 1 220px; max-width: 34em; color: var(--soft); }
 
 .site-room { position: relative; display: block; min-width: 0; padding: 0; overflow: hidden; border-radius: 6px; background: #12060a; text-align: left; }
