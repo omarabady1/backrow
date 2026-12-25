@@ -67,7 +67,8 @@ fun Player(s: Movie, room: Room?, panels: Panels, stage: Stage) {
     var touches by remember { mutableIntStateOf(0) }
     var tracksOpen by remember { mutableStateOf(false) }
     var scrub by remember { mutableStateOf<Double?>(null) }
-    val busy = !s.playing || tracksOpen || scrub != null
+    // Who the movie waits for is said among the controls, so they stay until it goes on.
+    val busy = !s.playing || room?.waits != null || tracksOpen || scrub != null
     LaunchedEffect(busy, touches, controls) {
         if (busy) {
             controls = true

@@ -110,11 +110,14 @@ fn main() {
             .flat_map(|tab| tab["rows"].as_array().into_iter().flatten())
             .find(|row| row["on"] == true)
             .and_then(|row| row["name"].as_str());
+        // It doesn't move then, though it goes on by itself.
+        let waits = !room["waits"].is_null();
         let line = format!(
-            "code={} here={} playing={} at={:.0} drift={:?} subtitles={} {}{notice}",
+            "code={} here={} playing={}{} at={:.0} drift={:?} subtitles={} {}{notice}",
             room["code"].as_str().unwrap_or("-").replace(' ', ""),
             people.len(),
-            movie_now["playing"],
+            movie_now["playing"] == true && !waits,
+            if waits { " waits" } else { "" },
             clock["time"].as_f64().unwrap_or(0.0),
             room["drift_ms"].as_i64(),
             on.unwrap_or("-"),

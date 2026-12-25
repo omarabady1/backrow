@@ -327,7 +327,7 @@ def movie():
     if not code:
         problems.append("no code for friends")
     else:
-        with_friend = start(f"{tools}/friend", f"http://127.0.0.1:{ports['room server']}", code, sample, "50",
+        with_friend = start(f"{tools}/friend", f"http://127.0.0.1:{ports['room server']}", code, sample, "80",
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         time.sleep(20)
         expect("the movie doesn't show in a party", has_movie("10-with-friend"))
@@ -346,6 +346,7 @@ def movie():
         along = [line for line in lines if "here=2 playing=true" in line and "drift=Some" in line]
         expect("the friend never watched along", along)
         expect("the friend didn't get the torrent", any(re.search(r"from \d|Downloaded", line) for line in lines))
+        # While the room waits for someone, the friend says so.
         paused = [i for i, line in enumerate(lines) if re.search(r"here=2 playing=false at=[1-9]", line)]
         expect("a pause on the phone didn't reach the friend", paused)
         if paused:
