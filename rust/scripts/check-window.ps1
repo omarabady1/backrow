@@ -4,6 +4,23 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 New-Item -ItemType Directory -Force $Pictures | Out-Null
 
+# If the player closed by itself, its log and Windows say more about it.
+$began = Get-Date
+$dumps = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\backrow-player.exe"
+New-Item $dumps -Force | Out-Null
+Set-ItemProperty $dumps DumpFolder "$((Resolve-Path $Pictures).Path)\dumps"
+trap {
+  $last = Get-ChildItem $Pictures -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 1
+  if ($last) { Get-Content $last.FullName | Select-Object -Last 60 | ForEach-Object { Write-Host "$($last.BaseName) $_" } }
+  $said = @{ LogName = "Application"; ProviderName = "Application Error", "Windows Error Reporting"; StartTime = $began }
+  Get-WinEvent -FilterHashtable $said -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "Windows says: $($_.Message)" }
+  $debugger = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+  Get-ChildItem "$Pictures\dumps" -Filter *.dmp -ErrorAction SilentlyContinue | ForEach-Object {
+    if (Test-Path $debugger) { & $debugger -z $_.FullName -c ".ecxr; kn 40; ~*kn 12; q" | ForEach-Object { Write-Host "dump: $_" } }
+  }
+  break
+}
+
 Add-Type -Name Window -Namespace Check -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr w, int x, int y, int width, int height, bool repaint);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
