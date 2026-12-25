@@ -416,7 +416,8 @@ fun typedCode(typed: String, caret: Int): Pair<String, Int>? {
     return spaced(digits) to before + if (before > CODE / 2) 1 else 0
 }
 
-private val InviteLink = Regex("""/r/([0-9A-Z]{6})/?#t=([\w-]+)""")
+/** A link that's typed by hand isn't whole before its secret has its 22 letters. */
+private val InviteLink = Regex("""/r/([0-9A-Z]{6})/?#t=([\w-]{22,})""")
 
 /** The invite link in what was pasted, which may have a friend's words around it. */
 fun inviteLink(pasted: String): String? =
