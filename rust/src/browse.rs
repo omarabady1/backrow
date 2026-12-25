@@ -10,8 +10,8 @@ use crate::catalog::{
 use crate::pictures::Pictures;
 use crate::playing::{PickedFrom, PlayingTitle, Show, Titles, Used, Watch, info_hash, similar};
 use crate::protocol::Source;
+use crate::shell::{TextEdit, Waker};
 use crate::watching::{Offer, Watched, Watching};
-use rune::{TextEdit, Waker};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -1059,6 +1059,7 @@ mod tests {
             name: name.into(),
             description: None,
             group: None,
+            size: None,
             from: StreamSource::Url(format!("https://films.test/{name}")),
         };
         let addon = |id: &str, answer| SourceAddon {
@@ -1152,6 +1153,7 @@ mod tests {
                     name: name.into(),
                     description: None,
                     group: None,
+                    size: None,
                     from: StreamSource::Url(format!("https://films.test/{name}")),
                 }],
                 unplayable: 0,

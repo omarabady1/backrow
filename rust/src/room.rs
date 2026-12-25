@@ -20,6 +20,8 @@ const PING_INTERVAL: Duration = Duration::from_secs(10);
 const QUICK_PINGS: [u64; 4] = [0, 300, 600, 900];
 /// A connection can die without closing: this many unanswered pings mean it has.
 const MAX_UNANSWERED_PINGS: u32 = 2;
+/// How long the room gets to answer when there's reason to think the connection is gone.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(10);
 const LEAVE_TIMEOUT: Duration = Duration::from_millis(1500);
 
@@ -41,8 +43,14 @@ pub enum RoomEvent {
     Message(Box<ServerMessage>),
 }
 
+enum Out {
+    Say(ClientMessage),
+    /// The connection may have gone without a word: finds out now, or connects again now.
+    Check,
+}
+
 pub struct Room {
-    out: Sender<ClientMessage>,
+    out: Sender<Out>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -63,7 +71,12 @@ impl Room {
     }
 
     pub fn send(&self, message: ClientMessage) {
-        self.out.send(message).ok();
+        self.out.send(Out::Say(message)).ok();
+    }
+
+    /// Something happened that connections often don't survive, such as another network or sleep.
+    pub fn check(&self) {
+        self.out.send(Out::Check).ok();
     }
 
     /// Leaves for good, so the room lets this person go at once. Waits briefly for that.
@@ -102,7 +115,10 @@ pub fn create(server: &str) -> Result<CreatedRoom, String> {
         .post(format!("{server}/api/rooms"))
         .send_empty()
         .and_then(|mut answer| answer.body_mut().read_to_string())
-        .map_err(|e| format!("Couldn't open a room: {e}"))?;
+        .map_err(|e| {
+            eprintln!("Couldn't open a room: {e}");
+            "Couldn't open a room. Check your internet, and try again."
+        })?;
     read(&body)
 }
 
@@ -124,12 +140,15 @@ pub fn find_invite(server: &str, code: &str) -> Result<Invite, String> {
     let body = answer.and_then(|mut answer| answer.body_mut().read_to_string());
     let body = body.map_err(|e| match e {
         ureq::Error::StatusCode(404) => {
-            "No party has that code. Check the digits, or ask for it again.".into()
+            "No party has that code. Check the digits, or ask for it again."
         }
         ureq::Error::StatusCode(429) => {
-            "Too many wrong codes. Wait 10 minutes, or use the invite link.".into()
+            "Too many wrong codes. Wait 10 minutes, or use the invite link."
         }
-        e => format!("Couldn't reach the room server: {e}"),
+        e => {
+            eprintln!("Couldn't reach the room server: {e}");
+            "Couldn't reach the party. Check your internet, and try again."
+        }
     })?;
     read(&body)
 }
@@ -142,12 +161,7 @@ enum End {
     Done,
 }
 
-fn run(
-    url: &str,
-    who: &Identity,
-    outgoing: &Receiver<ClientMessage>,
-    on_event: &dyn Fn(RoomEvent),
-) {
+fn run(url: &str, who: &Identity, outgoing: &Receiver<Out>, on_event: &dyn Fn(RoomEvent)) {
     let mut delay = Duration::from_secs(1);
     loop {
         if let Ok(socket) = connect(url) {
@@ -162,7 +176,11 @@ fn run(
         let retry = Instant::now() + delay;
         while let Some(left) = retry.checked_duration_since(Instant::now()) {
             match outgoing.recv_timeout(left) {
-                Ok(ClientMessage::Leave) => return,
+                Ok(Out::Say(ClientMessage::Leave)) => return,
+                Ok(Out::Check) => {
+                    delay = Duration::from_secs(1);
+                    break;
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
                 _ => {}
             }
@@ -212,7 +230,7 @@ fn send(socket: &mut Socket, message: &ClientMessage) -> Result<(), Error> {
 fn talk(
     mut socket: Socket,
     who: &Identity,
-    outgoing: &Receiver<ClientMessage>,
+    outgoing: &Receiver<Out>,
     on_event: &dyn Fn(RoomEvent),
 ) -> End {
     let join = ClientMessage::Join {
@@ -232,11 +250,16 @@ fn talk(
     let mut regular_ping = opened + PING_INTERVAL;
     let mut unanswered = 0;
     let mut leaving = false;
+    let mut answer_by = None;
 
     loop {
         loop {
             match outgoing.try_recv() {
-                Ok(message) => {
+                Ok(Out::Check) => {
+                    next_ping = Some(Instant::now());
+                    answer_by = Some(Instant::now() + CHECK_TIMEOUT);
+                }
+                Ok(Out::Say(message)) => {
                     leaving |= message == ClientMessage::Leave;
                     if send(&mut socket, &message).is_err() {
                         return if leaving { End::Done } else { End::Dropped };
@@ -248,6 +271,9 @@ fn talk(
         }
 
         let now = Instant::now();
+        if answer_by.is_some_and(|by| now >= by) {
+            return End::Dropped;
+        }
         let mut ping = false;
         if next_ping.is_some_and(|at| now >= at) {
             next_ping = quick.next().map(|after| opened + after);
@@ -272,7 +298,7 @@ fn talk(
 
         match socket.read() {
             Ok(Message::Text(text)) => {
-                unanswered = 0;
+                (unanswered, answer_by) = (0, None);
                 // A message this player doesn't know the shape of isn't a reason to stop.
                 let message = match serde_json::from_str::<ServerMessage>(&text) {
                     Ok(message) => message,

@@ -5,6 +5,7 @@ use super::{Input, Track, Worker};
 use crate::align::Alignment;
 use crate::copies::Timing;
 use crate::mpv::ByteStream;
+use crate::own_files;
 use crate::protocol::{
     ClientMessage, HostPick, HostShift, MAX_SUBTITLE_CHARS, SharedSubtitle, Source, SubtitlePick,
 };
@@ -699,8 +700,37 @@ impl Worker {
         }
         match text {
             Ok(text) => self.show_text(&text),
+            Err(_) if self.pick_another() => self.show_subtitles(),
             Err(problem) => self.view.subtitles.showing = Showing::Failed(problem),
         }
+    }
+
+    /// Goes on with the next best when BackRow picked these for the episode and they can't be
+    /// had. False when there are no more, or the person picked them.
+    fn pick_another(&mut self) -> bool {
+        let subtitles = &mut self.view.subtitles;
+        let (true, Choice::Online { id, .. }) = (subtitles.movie.carried, &subtitles.movie.choice)
+        else {
+            return false;
+        };
+        let id = id.clone();
+        // Without internet, the others wouldn't come either.
+        let Search::Done(found) = &mut subtitles.search else {
+            return false;
+        };
+        if !self.captions.search.is_unusable(&id) {
+            return false;
+        }
+        let before = found.len();
+        found.retain(|found| found.id != id);
+        if found.len() == before {
+            return false;
+        }
+        let like = self
+            .picks_for_show()
+            .and_then(|picks| picks.subtitles.clone());
+        self.captions.wanted = like;
+        self.pick_found()
     }
 
     /// The room's answer to `GetSubtitle`.
@@ -832,7 +862,7 @@ impl Worker {
             Some(path) => {
                 let path = path.clone();
                 Arc::new(move || {
-                    let size = std::fs::metadata(&path).ok()?.len();
+                    let size = own_files::about(&path).ok()?.len();
                     Some(Parts {
                         path: path.clone(),
                         size,
@@ -1163,9 +1193,8 @@ impl Worker {
 
     /// The name that says most about the open movie.
     fn movie_file_name(&self, own_file: Option<&Path>) -> String {
-        let own = own_file.and_then(Path::file_name);
-        if let Some(own) = own {
-            return own.to_string_lossy().into_owned();
+        if let Some(own) = own_file {
+            return own_files::name(own);
         }
         let link = self.link.lock().unwrap();
         let link = link.as_ref().and_then(|link| link.name.clone());
@@ -1183,7 +1212,7 @@ impl Worker {
     ) -> Box<dyn FnOnce() -> Option<crate::mpv::Opened> + Send> {
         if let Some(path) = own_file {
             return Box::new(move || {
-                let file = std::fs::File::open(path).ok()?;
+                let file = own_files::open(&path).ok()?;
                 let size = file.metadata().ok()?.len();
                 let stream: Box<dyn ByteStream> = Box::new(OwnFile(file, size));
                 Some((stream, Box::new(|| ())))

@@ -1,0 +1,14 @@
+[workspace]
+resolver = "3"
+members = ["engine"]
+
+[profile.dev]
+opt-level = 1
+debug = 0
+
+[profile.release]
+strip = true
+
+# librqbit with one change, so that movies start sooner: see ../rust/librqbit/README.md.
+[patch.crates-io]
+librqbit = { path = "../rust/librqbit" }

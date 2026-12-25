@@ -205,6 +205,10 @@ impl Work {
                 if self.stop.load(Ordering::Relaxed) {
                     return None;
                 }
+                // Others were picked: what's been heard may tell about those already.
+                if let Ok(next) = asked.try_recv() {
+                    return Some(next);
+                }
             }
             if !look && !told_waiting && last.is_none() {
                 (self.tell)(*number, Outcome::Waiting);
@@ -355,7 +359,7 @@ struct PartStream {
 impl PartStream {
     fn open(parts: Parts) -> Option<PartStream> {
         Some(PartStream {
-            file: std::fs::File::open(&parts.path).ok()?,
+            file: crate::own_files::open(&parts.path).ok()?,
             parts,
             at: 0,
         })

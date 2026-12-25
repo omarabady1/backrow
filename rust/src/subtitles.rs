@@ -3,9 +3,12 @@
 
 use crate::addons::write_whole;
 use crate::align::Alignment;
+use crate::own_files;
 use crate::show_picks::ForShow;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -63,17 +66,23 @@ macro_rules! patterns {
 }
 
 patterns! {
-    TIMING = r"((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})";
-    AT_TOP = r"\{[^}]*\\an[789][^}]*\}";
-    OVERRIDE = r"\{\\[^}]*\}";
-    ITALIC = r"(?i)<(/?)i>";
+    TIMING = r"((?:\d+:)?\d{1,2}:\d{1,2}[.,]\d{1,3})\s*-->\s*((?:\d+:)?\d{1,2}:\d{1,2}[.,]\d{1,3})";
+    AT_TOP = r"\{[^}]*\\(?:an[789]|a[567]\b)[^}]*\}";
+    // The second kind is MicroDVD's: "{Y:i}".
+    OVERRIDE = r"\{(?:\\|[YyCcSsFfPp]:)[^}]*\}";
+    ITALIC = r"(?i)<\s*(/?)\s*i\s*>";
     TAG = r"<[^>]*>";
-    PUNCTUATION_FIRST = "^[\\s.!?,،؟:;\"'…-]+([\u{0600}-\u{06ff}\u{0750}-\u{077f}\u{fb50}-\u{fdff}\u{fe70}-\u{fefc}])";
+    PLACED = r"\\(?:pos|move)\(\s*(\d+)[^,)]*,\s*(\d+)";
+    // Of a sentence, but not "...", which can be at both ends of a line.
+    ENDS_FIRST = "^[\\s\\-–]*(?:[!?,،:;]|\\.(?:[^.]|$))[^\\w.…]*[\u{0600}-\u{06ff}\u{fb50}-\u{fdff}\u{fe70}-\u{fefc}]";
+    ENDS_LAST = "[\u{0600}-\u{06ff}\u{fb50}-\u{fdff}\u{fe70}-\u{fefc}][\"'»)\\]\\s]*[.!?,،:;]\\s*$";
+    DASH_FIRST = r"^\s*[-–]\s*[^\s\-–]";
+    DASH_LAST = r"\s[-–]\s*$";
 }
 
 /// Reads SRT, WebVTT or ASS. Styling other than italics is dropped; cues come back sorted by start.
 pub fn parse(text: &str) -> Vec<Cue> {
-    let text = text.trim_start_matches('\u{feff}');
+    let text = mended(text.trim_start_matches('\u{feff}'));
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut cues = if text.contains("\n[Events]") {
         ass_cues(&text)
@@ -81,37 +90,72 @@ pub fn parse(text: &str) -> Vec<Cue> {
         plain_cues(&text)
     };
     cues.sort_by(|a, b| a.start.total_cmp(&b.start));
-    cues
+    // Signs were drawn many times over for a glow. Without that, they'd fill the screen.
+    let mut from = 0;
+    let mut kept: Vec<Cue> = Vec::with_capacity(cues.len());
+    for cue in cues {
+        if kept.get(from).is_some_and(|first| first.start < cue.start) {
+            from = kept.len();
+        }
+        if !kept[from..].contains(&cue) {
+            kept.push(cue);
+        }
+    }
+    kept
 }
 
 fn plain_cues(text: &str) -> Vec<Cue> {
-    let cue = |block: &str| {
-        let mut lines = block.split('\n').skip_while(|line| !TIMING.is_match(line));
-        let times = TIMING.captures(lines.next()?)?;
-        make_cue(
-            seconds(&times[1]),
-            seconds(&times[2]),
-            lines.map(clean_line).collect(),
-            AT_TOP.is_match(block),
-        )
-    };
-    let mut cues = Vec::new();
+    let is_vtt = text.trim_start().starts_with("WEBVTT");
+    let mut cues: Vec<Cue> = Vec::new();
+    // Which of them are signs from an ASS file: only there are there places this far out.
+    let mut signs = Vec::new();
     let mut block = String::new();
     // An empty line, or the end, closes a block.
     for line in text.split('\n').chain([""]) {
-        if line.is_empty() {
-            cues.extend(cue(&block));
-            block.clear();
-        } else {
+        if !line.is_empty() {
             block.push_str(line);
             block.push('\n');
+            continue;
         }
+        let mut lines = block.split('\n').skip_while(|line| !TIMING.is_match(line));
+        if let Some(times) = lines.next().and_then(|line| TIMING.captures(line)) {
+            let said = lines.collect::<Vec<_>>().join("\n");
+            let (start, end) = (seconds(&times[1]), seconds(&times[2]));
+            let top = AT_TOP.is_match(&block);
+            if let Some(cue) = make_cue(start, end, clean_lines(&said), top) {
+                cues.push(cue);
+                signs.push(is_sign(&said));
+            }
+        } else if let Some(cue) = cues.last_mut().filter(|_| !is_vtt)
+            && !block.trim().bytes().all(|b| b.is_ascii_digit())
+        {
+            // Some files have an empty line within what's said.
+            cue.lines.extend(with_words(clean_lines(&block)));
+        }
+        block.clear();
+    }
+    if signs.iter().filter(|sign| **sign).count() * 2 < cues.len() {
+        let mut signs = signs.into_iter();
+        cues.retain(|_| signs.next() != Some(true));
     }
     cues
 }
 
-fn make_cue(start: f64, end: f64, mut lines: Vec<Vec<Run>>, top: bool) -> Option<Cue> {
+/// Whether it's placed on the picture by the size of a video: SRT files go by 384 by 288.
+fn is_sign(said: &str) -> bool {
+    PLACED.captures(said).is_some_and(|place| {
+        let far = |i: usize, most: u32| place[i].parse().is_ok_and(|at: u32| at > most);
+        far(1, 384) || far(2, 288)
+    })
+}
+
+fn with_words(mut lines: Vec<Vec<Run>>) -> Vec<Vec<Run>> {
     lines.retain(|runs| runs.iter().any(|run| !run.text.trim().is_empty()));
+    lines
+}
+
+fn make_cue(start: f64, end: f64, lines: Vec<Vec<Run>>, top: bool) -> Option<Cue> {
+    let lines = with_words(lines);
     (!lines.is_empty() && end > start).then_some(Cue {
         start,
         end,
@@ -127,11 +171,24 @@ fn seconds(stamp: &str) -> f64 {
     parts.fold(0.0, |total, part: f64| total * 60.0 + part)
 }
 
-/// One line as runs, keeping italics and dropping other tags ({\an8}, <font>, <b>).
-fn clean_line(line: &str) -> Vec<Run> {
+/// What's said as lines of runs, keeping italics and dropping other tags ({\an8}, <font>, <b>).
+fn clean_lines(said: &str) -> Vec<Vec<Run>> {
+    let said = said
+        .replace("{\\i1}", "<i>")
+        .replace("{\\i0}", "</i>")
+        .replace("\\h", " ")
+        .replace("\\n", "\n")
+        .replace("\\N", "\n");
+    // Italics go on over the end of a line.
+    let mut italic = false;
+    let lines = said.split('\n');
+    lines.map(|line| clean_line(line, &mut italic)).collect()
+}
+
+fn clean_line(line: &str, italic: &mut bool) -> Vec<Run> {
     let line = OVERRIDE.replace_all(line, "");
     let mut runs = Vec::new();
-    let (mut italic, mut from) = (false, 0);
+    let mut from = 0;
     let mut add = |piece: &str, italic: bool| {
         let text = decode_entities(&TAG.replace_all(piece, ""));
         if !text.is_empty() {
@@ -140,11 +197,11 @@ fn clean_line(line: &str) -> Vec<Run> {
     };
     for tag in ITALIC.captures_iter(&line) {
         let whole = tag.get_match();
-        add(&line[from..whole.start()], italic);
-        italic = tag[1].is_empty();
+        add(&line[from..whole.start()], *italic);
+        *italic = tag[1].is_empty();
         from = whole.end();
     }
-    add(&line[from..], italic);
+    add(&line[from..], *italic);
     runs
 }
 
@@ -186,17 +243,10 @@ fn ass_cues(text: &str) -> Vec<Cue> {
         {
             continue;
         }
-        let lines = said
-            .replace("{\\i1}", "<i>")
-            .replace("{\\i0}", "</i>")
-            .replace("\\h", " ")
-            .replace("\\n", "\\N");
-        // Notes for the people making the file are in braces without a backslash.
-        let lines = lines.split("\\N").map(clean_line).collect();
         cues.extend(make_cue(
             seconds(start),
             seconds(end),
-            lines,
+            clean_lines(said),
             AT_TOP.is_match(said),
         ));
     }
@@ -205,23 +255,60 @@ fn ass_cues(text: &str) -> Vec<Cue> {
 
 /// The cues as a plain SRT file, which every BackRow reads.
 pub fn write(cues: &[Cue]) -> String {
-    srt(cues, |_| "")
+    srt(cues, |_| ("", ""))
 }
 
-/// The same for mpv to draw. Many Arabic files put the closing punctuation first
-/// (".سجل الإمبراطورية"), written for players that lay every line out left to right. Those lines
-/// only look right that way, so a mark in front keeps them so.
+/// The same for mpv to draw, with each Arabic line saying from which side it's laid out: what draws
+/// them goes left to right otherwise. Many files were written for players that do that with every
+/// line, so they have the end of a sentence first (".سجل الإمبراطورية") and the dash of who speaks
+/// last. Those only look right that way. Others are written as they're said.
 pub fn write_for_player(cues: &[Cue]) -> String {
+    let (mut backwards, mut as_said) = (0, 0);
+    for line in cues.iter().flat_map(|cue| &cue.lines) {
+        match is_backwards(&plain(line)) {
+            Some(true) => backwards += 1,
+            Some(false) => as_said += 1,
+            None => {}
+        }
+    }
+    let usually = backwards > as_said;
     srt(cues, |line| {
-        if PUNCTUATION_FIRST.is_match(line) {
-            "\u{200e}"
+        let says_itself = ['\u{202a}', '\u{202b}', '\u{202d}', '\u{202e}'];
+        if !line.chars().any(is_arabic_letter) || line.trim_start().starts_with(says_itself) {
+            ("", "")
+        } else if is_backwards(line).unwrap_or(usually) {
+            ("\u{202a}", "\u{202c}")
         } else {
-            ""
+            ("\u{202b}", "\u{202c}")
         }
     })
 }
 
-fn srt(cues: &[Cue], before_line: impl Fn(&str) -> &'static str) -> String {
+fn plain(line: &[Run]) -> String {
+    line.iter().map(|run| run.text.as_str()).collect()
+}
+
+fn is_arabic_letter(letter: char) -> bool {
+    matches!(letter, '\u{0620}'..='\u{06ff}' | '\u{fb50}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}')
+}
+
+/// Whether an Arabic line is written for laying out left to right, when it tells.
+fn is_backwards(line: &str) -> Option<bool> {
+    let line = line.trim();
+    if line.starts_with(['\u{200f}', '\u{202b}']) || !line.chars().any(is_arabic_letter) {
+        return None;
+    }
+    let line = line.trim_matches(['\u{200e}', '\u{200f}', '\u{202a}', '\u{202c}']);
+    if ENDS_FIRST.is_match(line) {
+        Some(true)
+    } else if DASH_FIRST.is_match(line) || ENDS_LAST.is_match(line) {
+        Some(false)
+    } else {
+        DASH_LAST.is_match(line).then_some(true)
+    }
+}
+
+fn srt(cues: &[Cue], around: impl Fn(&str) -> (&'static str, &'static str)) -> String {
     let stamp = |seconds: f64| {
         let ms = (seconds * 1000.0).round() as u64;
         let (h, m, s) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60);
@@ -235,8 +322,8 @@ fn srt(cues: &[Cue], before_line: impl Fn(&str) -> &'static str) -> String {
             out += "{\\an8}";
         }
         for line in &cue.lines {
-            let said: String = line.iter().map(|run| run.text.as_str()).collect();
-            out += before_line(&said);
+            let (before, after) = around(&plain(line));
+            out += before;
             for run in line {
                 if run.italic {
                     out += &format!("<i>{}</i>", run.text);
@@ -244,6 +331,7 @@ fn srt(cues: &[Cue], before_line: impl Fn(&str) -> &'static str) -> String {
                     out += &run.text;
                 }
             }
+            out += after;
             out.push('\n');
         }
         out.push('\n');
@@ -251,22 +339,35 @@ fn srt(cues: &[Cue], before_line: impl Fn(&str) -> &'static str) -> String {
     out
 }
 
+/// How many letters are Arabic, and how many Latin.
+fn letters(cues: &[Cue]) -> (usize, usize) {
+    let runs = cues.iter().flat_map(|cue| cue.lines.iter().flatten());
+    let (mut arabic, mut latin) = (0, 0);
+    for letter in runs.flat_map(|run| run.text.chars()) {
+        arabic += usize::from(is_arabic_letter(letter));
+        latin += usize::from(letter.is_ascii_alphabetic());
+    }
+    (arabic, latin)
+}
+
 /// Arabic or English, by which script most of the text is in (a file from a PC doesn't say).
 pub fn guess_language(cues: &[Cue]) -> Language {
-    let (mut arabic, mut latin) = (0, 0);
-    let runs = cues.iter().flat_map(|cue| cue.lines.iter().flatten());
-    for letter in runs.flat_map(|run| run.text.chars()) {
-        match letter {
-            '\u{0600}'..='\u{06ff}' => arabic += 1,
-            'a'..='z' | 'A'..='Z' => latin += 1,
-            _ => {}
-        }
-    }
+    let (arabic, latin) = letters(cues);
     if arabic > latin {
         Language::Arabic
     } else {
         Language::English
     }
+}
+
+/// Whether there's enough in this language: some files have two.
+pub fn has_language(cues: &[Cue], language: Language) -> bool {
+    let (arabic, latin) = letters(cues);
+    let of_it = match language {
+        Language::Arabic => arabic,
+        Language::English => latin,
+    };
+    of_it * 10 > arabic + latin
 }
 
 /// Subtitle files are usually UTF-8; older Arabic ones are often Windows-1256, and some are UTF-16.
@@ -280,16 +381,57 @@ pub fn decode(bytes: &[u8]) -> String {
             encoding_rs::WINDOWS_1256
         }
     });
-    encoding.decode(bytes).0.into_owned()
+    mended(&encoding.decode(bytes).0).into_owned()
+}
+
+/// Some Arabic files were once read as if they were in a Western encoding, and saved like that:
+/// "Ù…Ø±Ø­Ø¨Ø§" and "ãÑÍÈÇ" for "مرحبا". This turns them back.
+fn mended(text: &str) -> Cow<'_, str> {
+    let (mut arabic, mut accented, mut latin) = (0, 0, 0);
+    for letter in text.chars() {
+        match letter {
+            'a'..='z' | 'A'..='Z' => latin += 1,
+            '\u{00c0}'..='\u{00ff}' => accented += 1,
+            _ if is_arabic_letter(letter) => arabic += 1,
+            _ => {}
+        }
+    }
+    // Languages that have accents don't have this many.
+    if arabic > accented || accented < 50 || accented < latin / 2 {
+        return text.into();
+    }
+    let western = |line: &str| encoding_rs::WINDOWS_1252.encode(line).0.into_owned();
+    let as_utf8 = |line: &str| String::from_utf8(western(line)).ok();
+    let as_old = |line: &str| {
+        encoding_rs::WINDOWS_1256
+            .decode(&western(line))
+            .0
+            .into_owned()
+    };
+    let lines = || text.split('\n').filter(|line| !line.is_ascii());
+    let is_utf8 = lines().filter(|line| as_utf8(line).is_some()).count() * 2 > lines().count();
+    let mend = |line: &str| {
+        let mended = if is_utf8 {
+            as_utf8(line)
+        } else {
+            Some(as_old(line))
+        };
+        mended.unwrap_or_else(|| line.into())
+    };
+    let mended: Vec<String> = text.split('\n').map(mend).collect();
+    mended.join("\n").into()
 }
 
 /// Reads a subtitle file from this PC: what the room's other apps can read, and its language.
 pub fn read_file(path: &Path) -> Result<(String, Language), String> {
-    let size = std::fs::metadata(path).map_or(0, |file| file.len());
+    let size = own_files::about(path).map_or(0, |file| file.len());
     if size > MAX_FILE_BYTES as u64 {
         return Err("That file is too big to be subtitles".into());
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("Couldn't open that file: {e}"))?;
+    let mut bytes = Vec::new();
+    own_files::open(path)
+        .and_then(|mut file| file.read_to_end(&mut bytes))
+        .map_err(|e| format!("Couldn't open that file: {e}"))?;
     let text = decode(&bytes);
     let cues = parse(&text);
     if cues.is_empty() {
@@ -301,7 +443,7 @@ pub fn read_file(path: &Path) -> Result<(String, Language), String> {
 }
 
 fn ending(path: &Path) -> Option<String> {
-    Some(path.extension()?.to_string_lossy().to_lowercase())
+    Some(own_files::name(path).rsplit_once('.')?.1.to_lowercase())
 }
 
 pub fn is_subtitle_file(path: &Path) -> bool {
@@ -594,13 +736,93 @@ Comment: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,not shown
     fn keeps_arabic_that_starts_with_its_punctuation_left_to_right() {
         let shown = |line: &str| {
             let text = format!("1\n00:00:01,000 --> 00:00:02,000\n{line}\n");
-            write_for_player(&parse(&text)).contains('\u{200e}')
+            write_for_player(&parse(&text)).contains('\u{202a}')
         };
         assert!(shown(".سجل الإمبراطورية"));
+        assert!(shown(".\"سجل\" الإمبراطورية"));
         assert!(shown("- !مرحبا"));
+        assert!(shown("أين هو ؟ -"));
         assert!(!shown("سجل الإمبراطورية."));
+        assert!(!shown("- سجل الإمبراطورية."));
+        assert!(!shown("...ثم رحل"));
+        assert!(!shown("\u{202b}.سجل"));
         assert!(!shown("...and then"));
         assert!(!shown("Hello"));
+    }
+
+    fn srt_of(lines: &[&str]) -> String {
+        let cue = |(i, line): (usize, &&str)| {
+            format!("{i}\n00:00:{i:02},000 --> 00:00:{i:02},900\n{line}\n\n")
+        };
+        lines.iter().enumerate().map(cue).collect()
+    }
+
+    #[test]
+    fn lines_that_do_not_tell_go_as_the_file_does() {
+        let sides = |lines: &[&str]| -> String {
+            let text = write_for_player(&parse(&srt_of(lines)));
+            let marks = text.chars().filter_map(|c| match c {
+                '\u{202a}' => Some('L'),
+                '\u{202b}' => Some('R'),
+                _ => None,
+            });
+            marks.collect()
+        };
+        assert_eq!(sides(&[".مرحبا", "!هيا", "(هذا (بول", "...ثم رحل"]), "LLLL");
+        assert_eq!(sides(&["مرحبا.", "- هيا", "Paul قال", "...ثم رحل"]), "RRRR");
+        // One that tells goes its own way.
+        assert_eq!(sides(&["مرحبا.", "هيا!", "،لذا"]), "RRL");
+        assert_eq!(sides(&["Hello.", "\u{202b}مرحبا"]), "R");
+        assert_eq!(sides(&["\u{200f}.مرحبا"]), "R");
+    }
+
+    #[test]
+    fn mends_text_that_was_read_in_the_wrong_encoding() {
+        let good = srt_of(&["- مرحبا يا (بول)، كيف حالك اليوم؟"; 5]);
+        for encoding in [encoding_rs::UTF_8, encoding_rs::WINDOWS_1256] {
+            let bytes = encoding.encode(&good).0;
+            let bad = encoding_rs::WINDOWS_1252.decode(&bytes).0.into_owned();
+            assert_ne!(bad, good);
+            assert_eq!(decode(bad.as_bytes()), good);
+            assert_eq!(parse(&bad), parse(&good));
+        }
+        for fine in ["¿Qué pasó? Está allí, señor.", "Ça, où êtes-vous né?"] {
+            let fine = srt_of(&[fine; 40]);
+            assert_eq!(decode(fine.as_bytes()), fine);
+        }
+    }
+
+    #[test]
+    fn reads_untidy_files() {
+        let cues = parse(
+            "1\n00:00:0,500 --> 00:00:2,00\n<i>One\ntwo</ i> three\n\nfour\n\n2\n\
+             00:00:03,000 --> 00:00:04,000\n{\\a6}{\\i1}Up{\\i0} here\\Nand on\n\n\
+             3\n00:00:05,000 --> 00:00:06,000\n{\\pos(1091.9,135.6)}A sign\n",
+        );
+        let shown: Vec<_> = cues.iter().map(said).collect();
+        assert_eq!(shown, ["One|two three|four", "Up here|and on"]);
+        assert!(cues[0].lines[1][0].italic && !cues[0].lines[1][1].italic);
+        assert_eq!(
+            (cues[0].start, cues[0].top, cues[1].top),
+            (0.5, false, true)
+        );
+        assert!(cues[1].lines[0][0].italic && !cues[1].lines[1][0].italic);
+        let twice = srt_of(&["Glow"]).repeat(3) + &srt_of(&["Other", "Glow"]);
+        assert_eq!(parse(&twice).len(), 3);
+        // One in the usual place is said.
+        let cues = parse(&srt_of(&["{\\pos(190,230)}Said", "Too", "And this"]));
+        assert_eq!(cues.len(), 3);
+    }
+
+    #[test]
+    fn knows_a_file_in_another_language() {
+        let of = |line: &str| {
+            let cues = parse(&srt_of(&[line]));
+            Language::ALL.map(|language| has_language(&cues, language))
+        };
+        assert_eq!(of("Hello there"), [false, true]);
+        assert_eq!(of("مرحبا بك"), [true, false]);
+        assert_eq!(of("مرحبا بك\nHello there"), [true, true]);
     }
 
     #[test]

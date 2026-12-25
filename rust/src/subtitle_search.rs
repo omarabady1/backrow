@@ -5,6 +5,7 @@
 use crate::addon_parse::{Card, Details, Episode};
 use crate::addons::{Addons, at_once, write_whole};
 use crate::mpv::ByteStream;
+use crate::own_files;
 use crate::protocol::TitleRef;
 use crate::release::{self, ReleaseName};
 use crate::subtitles::{self, Language, MAX_FILE_BYTES};
@@ -93,8 +94,10 @@ pub struct SubtitleSearch {
     titles: Arc<dyn Titles>,
     folder: PathBuf,
     fetch: Fetch,
-    /// Where the results found so far are, by id.
-    links: Mutex<HashMap<String, String>>,
+    /// Where the results found so far are, by id, and the language they're listed under.
+    links: Mutex<HashMap<String, (String, Language)>>,
+    /// Ids of files that came, but can't be read or are in another language.
+    unusable: Mutex<HashSet<String>>,
 }
 
 impl SubtitleSearch {
@@ -104,6 +107,7 @@ impl SubtitleSearch {
             folder: folder.join("cache/subtitles"),
             fetch,
             links: Mutex::default(),
+            unusable: Mutex::default(),
         }
     }
 
@@ -148,18 +152,33 @@ impl SubtitleSearch {
             return Ok(kept);
         }
         if id.starts_with('u') {
-            return Err("That subtitle file isn't on this PC anymore. Add it again.".into());
+            return Err("That subtitle file isn't here anymore. Add it again.".into());
         }
         let link = self.links.lock().unwrap().get(id).cloned();
-        let link = link.ok_or("Pick those subtitles again from the list")?;
+        let (link, language) = link.ok_or("Pick those subtitles again from the list")?;
         let bytes = web::fetch(&link, limits(MAX_FILE_BYTES), &self.fetch)
             .map_err(|e| format!("Couldn't download that subtitle file: {e}"))?;
         let text = subtitles::decode(&bytes);
-        if subtitles::parse(&text).is_empty() {
+        let cues = subtitles::parse(&text);
+        if !subtitles::has_language(&cues, language) {
+            self.unusable.lock().unwrap().insert(id.into());
+        }
+        if cues.is_empty() {
             return Err("BackRow can't read that subtitle file. Try another one.".into());
+        }
+        if !subtitles::has_language(&cues, language) {
+            let language = language.name();
+            return Err(format!(
+                "Those aren't in {language}, though they're listed as that. Try others."
+            ));
         }
         self.keep(id, &text)?;
         Ok(text)
+    }
+
+    /// Whether trying it again is of no use.
+    pub fn is_unusable(&self, id: &str) -> bool {
+        self.unusable.lock().unwrap().contains(id)
     }
 
     /// Takes in a file from this PC: its id, language and name.
@@ -167,7 +186,8 @@ impl SubtitleSearch {
         let (text, language) = subtitles::read_file(path)?;
         let id = id_of(&text);
         self.keep(&id, &text)?;
-        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        let name = own_files::name(path);
+        let name = name.rsplit_once('.').map_or(&*name, |(name, _)| name);
         let name = cut(name.trim());
         let name = if name.is_empty() {
             "Subtitle file".into()
@@ -363,6 +383,20 @@ fn identify(titles: &dyn Titles, name: &ReleaseName, about: Option<&TitleRef>) -
     }
     cards.truncate(MAX_CANDIDATES);
     let shows = at_once(&cards, |card| titles.details(kind, &card.id));
+    let is_named = |card: &Card| plain(&card.name) == plain(&name.title);
+    // The very show, when its details couldn't be had: better than another one with details.
+    let unknown = cards.iter().zip(&shows).find(|(card, _)| is_named(card));
+    if let Some((card, Err(_))) = unknown
+        && let (Some(season), Some(episode)) = (name.season, name.episode)
+    {
+        let episode = Number { season, episode };
+        let numbers = Numbers {
+            episode,
+            other: None,
+            counted_names: None,
+        };
+        return Some(numbers.of(card.id.clone()));
+    }
     let fits: Vec<(Details, Numbers)> = shows
         .into_iter()
         .flatten()
@@ -376,10 +410,13 @@ fn identify(titles: &dyn Titles, name: &ReleaseName, about: Option<&TitleRef>) -
         let mut genres = show.genres.iter();
         genres.any(|genre| genre.to_lowercase().contains("anim"))
     };
+    // "Money Heist" isn't "Money Heist: Korea".
+    let named = |(show, _): &&(Details, Numbers)| is_named(&show.card);
     let best = fits
         .iter()
         .find(animated)
         .filter(|_| name.is_anime)
+        .or_else(|| fits.iter().find(named))
         .or(fits.first())?;
     Some(best.1.clone().of(best.0.card.id.clone()))
 }
@@ -467,16 +504,23 @@ fn by_season(all: &[Episode], number: Number, name: &ReleaseName) -> Numbers {
 /// The episode a file name's numbers mean in this show; None when the show has no such episode.
 fn by_name(all: &[Episode], name: &ReleaseName) -> Option<Numbers> {
     let episode = name.episode?;
-    if let Some(season) = name.season {
+    let episodes = regular(all);
+    let last = || episodes.iter().map(|e| e.season).max();
+    let season = name.season.or_else(|| last().filter(|_| name.is_final));
+    if let Some(season) = season {
         let has = |e: &Episode| e.season == season && e.episode == episode;
         if all.iter().any(has) {
             return Some(by_season(all, Number { season, episode }, name));
         }
-        if season != 1 {
+        // "S08E167" goes on counting from the seasons before it.
+        let own = episodes.iter().filter(|e| e.season == season).count() as u32;
+        let counted = episodes.get((episode as usize).wrapping_sub(1));
+        let counts_on = episode > own + NEW_EPISODES
+            && counted.is_some_and(|counted| counted.season.abs_diff(season) <= 1);
+        if season != 1 && !counts_on {
             return None;
         }
     }
-    let episodes = regular(all);
     if episode == 0 || episode > episodes.len() as u32 + NEW_EPISODES {
         return None;
     }
@@ -534,8 +578,8 @@ fn counting_shift(filed: &[(i64, Vec<String>)], episode_names: &[String]) -> i64
 #[derive(Default)]
 struct Answer {
     results: Vec<Found>,
-    /// Where each result's file is, by its id.
-    links: Vec<(String, String)>,
+    /// Where each result's file is, by its id, and its language.
+    links: Vec<(String, (String, Language))>,
     /// What the files in every language are called.
     names: Vec<String>,
 }
@@ -561,7 +605,7 @@ fn read_answer(json: &Value) -> Answer {
         if answer.links.iter().any(|(known, _)| *known == id) {
             continue;
         }
-        answer.links.push((id.clone(), url.into()));
+        answer.links.push((id.clone(), (url.into(), language)));
         let release = release.split_whitespace().collect::<Vec<_>>().join(" ");
         let plain_name = [".srt", ".vtt"]
             .iter()
@@ -742,11 +786,14 @@ mod tests {
                     card("tt0000002", "Charade", "1953", kind),
                 ],
                 _ => vec![
+                    card("tt0000005", "Dark", "2017", kind),
+                    card("tt0000004", "Money Heist: Korea", "2022", kind),
+                    card("tt0000003", "Money Heist", "2017", kind),
                     card(LIVE, "One Piece", "2023", kind),
                     card(ANIME, "One Piece", "1999", kind),
                 ],
             };
-            let same = |card: &Card| card.name.eq_ignore_ascii_case(name);
+            let same = |card: &Card| card.name.to_lowercase().starts_with(&name.to_lowercase());
             cards.into_iter().filter(same).collect()
         }
 
@@ -756,6 +803,18 @@ mod tests {
                     card(id, "One Piece", "2023", kind),
                     "Adventure",
                     &[8, 8],
+                    &[],
+                )),
+                "tt0000003" => Ok(show(
+                    card(id, "Money Heist", "2017", kind),
+                    "Crime",
+                    &[9],
+                    &[],
+                )),
+                "tt0000004" => Ok(show(
+                    card(id, "Money Heist: Korea", "2022", kind),
+                    "Crime",
+                    &[12],
                     &[],
                 )),
                 // 100 episodes in all; the site's own count is one ahead from season 2 on.
@@ -839,6 +898,51 @@ mod tests {
         assert_eq!(id("[X] One Piece - 05.mkv").as_deref(), Some(ANIME));
         assert_eq!(id("One.Piece.S01E05.mkv").as_deref(), Some(LIVE));
         assert_eq!(id("Unheard Of S01E01.mkv"), None);
+        // One whose name goes on is another show.
+        assert_eq!(id("Money.Heist.S01E02.mkv").as_deref(), Some("tt0000003"));
+        assert_eq!(id("Money.Heist.S01E16.mkv").as_deref(), Some("tt0000004"));
+        // Its details can't be had.
+        assert_eq!(find("Dark.S02E03.mkv", None), is("tt0000005", "2:3", "-"));
+    }
+
+    #[test]
+    fn understands_episodes_counted_in_other_ways() {
+        // Within a season, but counted over the whole show.
+        assert_eq!(
+            find("One.Piece.S02E60.mkv", None),
+            is(ANIME, "1:60", "3:30")
+        );
+        // One that's just too new to be known.
+        assert_eq!(find("One.Piece.S02E24.mkv", None), None);
+        let last = find("[X] One Piece - The Final Season - 05.mkv", None);
+        assert_eq!(last, is(ANIME, "3:5", "1:35"));
+    }
+
+    #[test]
+    fn a_file_in_another_language_than_listed_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let address = at("movie/tt0056923");
+        let files = [file(1, "ara", "Charade"), file(2, "eng", "Charade")];
+        let srt = "1\n00:00:01,000 --> 00:00:02,000\nHello there\n";
+        let (search, _) = search(
+            folder.path(),
+            &[
+                (&address, page(&files)),
+                ("https://files.test/1", srt.into()),
+                ("https://files.test/2", srt.into()),
+            ],
+        );
+        let found = search
+            .search("Charade.1963.mkv", None, None, || None)
+            .unwrap();
+        let get = |of: Language| {
+            let found = found.iter().find(|found| found.language == of).unwrap();
+            search.download(&found.id)
+        };
+        assert!(get(Arabic).unwrap_err().contains("aren't in Arabic"));
+        let is_unusable: Vec<_> = found.iter().map(|f| search.is_unusable(&f.id)).collect();
+        assert_eq!(is_unusable, [true, false]);
+        assert_eq!(get(English), Ok(srt.into()));
     }
 
     type Pages = HashMap<String, Vec<u8>>;

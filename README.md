@@ -1,13 +1,15 @@
 # BackRow
 
 Private watch parties for a few friends. Everyone watches the same movie at the same moment, each on
-their own PC.
+their own PC or Android phone.
 
 **[Download BackRow for Windows](https://github.com/omarabady1/backrow/releases/latest/download/BackRow-Setup.exe)**
+· **[Download BackRow for Android](https://github.com/omarabady1/backrow/releases/download/android/BackRow.apk)**
 · [Website](https://backrow.abadyapps.workers.dev) · [All versions](https://github.com/omarabady1/backrow/releases)
 
-It runs on Windows 10 and 11, is free, and updates itself. If Windows says it protected your PC,
-choose More info, then Run anyway: the installer isn't signed yet.
+It runs on Windows 10 and 11 and on Android 8 or newer, is free, and updates itself. If Windows says
+it protected your PC, choose More info, then Run anyway: the installer isn't signed yet. Android asks
+whether your browser may install apps: allow it, then press Install.
 
 ## What it does
 
@@ -18,11 +20,11 @@ choose More info, then Run anyway: the installer isn't signed yet.
 - **Subtitles.** Uses the ones in the file, finds Arabic and English ones on OpenSubtitles, or opens
   your own. What the host picks goes for everyone, and the size and position are up to each person.
 - **Subtitles that time themselves.** Ones made for another copy of the movie line up with yours, by
-  its own subtitles or by the speech in it. That's worked out on your PC, and in a party everyone
+  its own subtitles or by the speech in it. That's worked out on your PC or phone, and in a party everyone
   gets the same timing.
 - **Movies, shows and anime to browse.** The lists come from addons, and you choose which ones to use.
   Home keeps what you haven't finished, and shows have buttons for the previous and next episode.
-- **Plays what you have.** A torrent, a direct video link, or a file on your PC (each friend opens
+- **Plays what you have.** A torrent, a direct video link, or a file of your own (each friend opens
   their own copy of it). BackRow comes with no movies, and the host confirms having the rights to
   what they share.
 
@@ -41,6 +43,8 @@ people who want to read, build or run the code.
 ## Layout
 
 - `rust/` the Windows app, in Rust. Its [README](rust/README.md) says how to use, build and test it.
+- `android/` the Android app, in Kotlin with Jetpack Compose on the Windows app's Rust code. Its
+  [README](android/README.md) says how it's put together, built and released.
 - `server/` the room server, a Cloudflare Worker in TypeScript: `POST /api/rooms`, invite codes
   (`POST /api/invites` gives a room's, `GET /api/invites/<8 digits>` looks one up), the room
   WebSocket at `/ws/<CODE>`, `/healthz`, and the website. Each room is a Durable Object (`room.ts`);

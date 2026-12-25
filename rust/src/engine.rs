@@ -2,7 +2,10 @@
 //! and mpv's events in one queue, keeps the movie in step with the room, and publishes a
 //! `Snapshot` for the window to draw. The window never waits for mpv or the network.
 
+// Named in full, since the phone's app reads this file from elsewhere.
+#[path = "engine/captions.rs"]
 mod captions;
+#[path = "engine/own_copy.rs"]
 mod own_copy;
 
 pub use captions::{Flash, Search, Showing, SubtitleView, TimedState, is_same};
@@ -14,6 +17,7 @@ use crate::copies::{Copies, Copy, Timing};
 use crate::library::{Download, Library};
 use crate::links::{self, Link};
 use crate::mpv::{Kind, Mpv, MpvEvent, Value, Watcher};
+use crate::own_files;
 use crate::parties::{self, Party};
 use crate::protocol::{
     ChatMessage, ClientMessage, Invite, Invited, MAX_CHAT_LENGTH, MAX_NAME_LENGTH, Member,
@@ -21,6 +25,7 @@ use crate::protocol::{
 };
 use crate::room::{self, Identity, Room, RoomEvent};
 use crate::server;
+use crate::shell::Waker;
 use crate::sound::Sound;
 use crate::subtitle_search::{self, SubtitleSearch};
 use crate::subtitles::{self, Choice, Look};
@@ -33,8 +38,8 @@ use crate::torrents::{ADDRESS, Found, PROTOCOL, Progress, TorrentFile, Torrents,
 use crate::web::Fetch;
 use captions::Captions;
 use own_copy::file_source;
-use rune::Waker;
 use serde::Deserialize;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -120,6 +125,9 @@ pub enum Command {
         /// The party, if it's still open.
         code: Option<String>,
     },
+    /// The PC or phone was asleep, or is on another network: see `Room::check`.
+    #[allow(dead_code)]
+    CheckRoom,
     LeaveRoom,
     /// These three are the host's.
     EndRoom,
@@ -127,6 +135,9 @@ pub enum Command {
     /// Back to the start, for everyone.
     Stop,
     TogglePlay,
+    /// Whatever the movie does now, or is about to do. Only the phone's app asks for this.
+    #[allow(dead_code)]
+    Pause,
     Seek(f64),
     Jump(f64),
     Subtitles(Choice),
@@ -716,7 +727,7 @@ impl Worker {
         self.view.buffering =
             media.loaded && (media.starved || media.seeking || self.sync.gathering);
         self.view.playing = match self.playback() {
-            Some(playback) if self.follows_room() => match &self.sync.wish {
+            Some(playback) if self.follows_room() && self.is_online() => match &self.sync.wish {
                 Some(wish) => wish.play,
                 // While the room waits for someone it goes on by itself, so it can be paused.
                 None => matches!(playback.status, Status::Playing | Status::Waiting),
@@ -756,6 +767,17 @@ impl Worker {
             (Some(room), Some(mine)) => room.same(mine),
             _ => false,
         }
+    }
+
+    fn is_online(&self) -> bool {
+        self.view.room.as_ref().is_some_and(|room| room.online)
+    }
+
+    /// Whether the room can't be reached and nobody else is in it. The movie then does what this
+    /// person wants, and the room follows once it's back.
+    fn is_on_its_own(&self) -> bool {
+        let room = self.view.room.as_ref();
+        room.is_some_and(|room| !room.online && room.members.len() < 2) && self.follows_room()
     }
 
     fn send(&self, message: ClientMessage) {
@@ -851,11 +873,16 @@ impl Worker {
                     None => self.begin_again(begin),
                 }
             }
+            Command::CheckRoom => {
+                if let Some(room) = &self.room {
+                    room.check();
+                }
+            }
             Command::LeaveRoom => self.leave_room(),
             Command::EndRoom => self.send(ClientMessage::EndRoom),
             Command::Remove(member_id) => self.send(ClientMessage::Kick { member_id }),
             Command::Stop => {
-                if self.follows_room() {
+                if self.follows_room() && !self.is_on_its_own() {
                     let base_version = self.playback().map_or(0, |p| p.version);
                     self.send(ClientMessage::Stop { base_version });
                 } else if self.media.loaded {
@@ -865,7 +892,7 @@ impl Worker {
             }
             Command::TogglePlay => {
                 let play = !self.view.playing;
-                if self.follows_room() {
+                if self.follows_room() && !self.is_on_its_own() {
                     self.play_for_everyone(play);
                 } else if self.media.loaded {
                     if play && self.media.ended {
@@ -874,12 +901,22 @@ impl Worker {
                     self.pause(!play);
                 }
             }
+            Command::Pause => {
+                let status = self.playback().map(|playback| playback.status);
+                if !self.follows_room() || self.is_on_its_own() {
+                    self.pause(true);
+                } else if matches!(status, Some(Status::Paused | Status::Idle)) {
+                    self.not_ready();
+                } else {
+                    self.play_for_everyone(false);
+                }
+            }
             Command::Seek(to) => self.seek_everyone(to),
             Command::Jump(by) => {
                 let from = match (&self.sync.aim, self.playback()) {
                     // Pressed again before the room got there.
                     (Some(aim), _) => aim.to,
-                    (None, Some(playback)) if self.follows_room() => {
+                    (None, Some(playback)) if self.follows_room() && self.is_online() => {
                         expected_position(playback, self.room_now())
                     }
                     _ => self.place(),
@@ -916,16 +953,7 @@ impl Worker {
                 }
             }
             Command::LiftSubtitles(part) => self.lift_subtitles(part),
-            Command::NotReady => {
-                if let Some(playback) = self.playback() {
-                    let (position_sec, base_version) = (playback.position_sec, playback.version);
-                    self.send(ClientMessage::Pause {
-                        position_sec,
-                        base_version,
-                    });
-                    self.show_ready(false);
-                }
-            }
+            Command::NotReady => self.not_ready(),
             Command::PauseDownload(paused) => {
                 if let Some(torrents) = &self.torrents {
                     torrents.pause(paused);
@@ -943,8 +971,11 @@ impl Worker {
     /// Plays or pauses the room's movie. Like a seek, it happens here at once where it can, and the
     /// room follows.
     fn play_for_everyone(&mut self, play: bool) {
-        let is_online = self.view.room.as_ref().is_some_and(|room| room.online);
-        if is_online && self.media.loaded && (!play || self.can_start()) {
+        // Cut off from the others, it waits for them as they do.
+        if !self.is_online() {
+            return;
+        }
+        if self.media.loaded && (!play || self.can_start()) {
             self.pause(!play);
             if let Some(wish) = &mut self.sync.wish {
                 // Pressed again before the room's answer to the first, which decides what's asked.
@@ -954,9 +985,26 @@ impl Worker {
             self.sync.wish = Some(Wish::new(play));
         }
         self.ask_to_play(play);
-        if is_online && play {
+        if play {
             self.show_ready(true);
         }
+    }
+
+    /// Takes back having pressed play, while the others weren't ready yet.
+    fn not_ready(&mut self) {
+        // It may have been the last one, and the room not have said so yet.
+        if self.sync.wish.take().is_some() {
+            self.apply(false);
+        }
+        let Some(playback) = self.playback() else {
+            return;
+        };
+        let (position_sec, base_version) = (playback.position_sec, playback.version);
+        self.send(ClientMessage::Pause {
+            position_sec,
+            base_version,
+        });
+        self.show_ready(false);
     }
 
     fn ask_to_play(&self, play: bool) {
@@ -1010,8 +1058,11 @@ impl Worker {
             f64::MAX
         };
         let to = to.clamp(0.0, end);
-        if !self.follows_room() {
+        if !self.follows_room() || self.is_on_its_own() {
             return self.seek(to);
+        }
+        if !self.is_online() {
+            return;
         }
         match &mut self.sync.aim {
             // The room drops a second one that comes before its answer to the first.
@@ -1020,10 +1071,7 @@ impl Worker {
         }
         // The answer can take a while, most of all while a download fills the connection. The movie
         // goes there now, and the room and everyone else a moment later.
-        if self.view.room.as_ref().is_some_and(|room| room.online) {
-            self.seek(to);
-        }
-        self.view.time = to;
+        self.seek(to);
     }
 
     fn ask_to_seek(&mut self, to: f64) {
@@ -1053,17 +1101,16 @@ impl Worker {
 
     fn open_file(&mut self, path: &Path, playing: Playing) {
         self.view.notice = None;
-        let extension = path
-            .extension()
-            .map(|e| e.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
+        let is_torrent = own_files::name(path).to_lowercase().ends_with(".torrent");
         if subtitles::is_subtitle_file(path) {
             return self.add_subtitles(path);
         }
-        if extension == "torrent" {
-            return match std::fs::read(path)
+        if is_torrent {
+            let mut bytes = Vec::new();
+            return match own_files::open(path)
+                .and_then(|mut file| file.read_to_end(&mut bytes))
                 .map_err(|e| format!("Couldn't open that file: {e}"))
-                .and_then(|bytes| read_torrent(bytes.into(), None))
+                .and_then(|_| read_torrent(bytes.into(), None))
             {
                 Ok(found) => {
                     if self.may_pick() {
@@ -1095,7 +1142,7 @@ impl Worker {
             self.stop_search();
         }
         self.load(
-            &path.to_string_lossy(),
+            &own_files::address(path),
             Media {
                 source: Some(source),
                 own_file: Some(path.into()),
@@ -1257,7 +1304,7 @@ impl Worker {
 
     fn open_in_mpv(&mut self, address: &str) {
         // Movies that arrive as they play are read ahead, and wait while there's nothing to show.
-        let arrives = address.contains("://");
+        let arrives = address.contains("://") && !address.starts_with("fdclose:");
         self.mpv
             .set("cache", if arrives { "yes" } else { "auto" })
             .ok();
@@ -1783,6 +1830,7 @@ impl Worker {
     /// Brings this PC's copy of the party up to date and saves it.
     fn save_party(&mut self) {
         let now = self.room_now();
+        let on_its_own = self.is_on_its_own().then(|| self.place());
         let (Some(party), Some(room)) = (&mut self.party, &self.view.room) else {
             return;
         };
@@ -1797,7 +1845,7 @@ impl Worker {
         }
         if let Some(source) = &playback.source {
             party.source = Some(source.clone());
-            party.position_sec = expected_position(playback, now);
+            party.position_sec = on_its_own.unwrap_or_else(|| expected_position(playback, now));
         }
         party.take_in(&room.members, &room.chat);
         parties::save(party);
@@ -1843,7 +1891,26 @@ impl Worker {
         now_ms() + self.clock.offset()
     }
 
+    /// The room can't be reached. Nobody watches without the others, so the movie waits here as
+    /// it does there, unless nobody else is in the room.
+    fn cut_off(&mut self) {
+        let Some(room) = self.view.room.as_mut().filter(|room| room.online) else {
+            return;
+        };
+        room.online = false;
+        (self.sync.aim, self.sync.wish) = (None, None);
+        if self.follows_room() && self.media.loaded {
+            self.set_rate(1.0);
+            if !self.is_on_its_own() {
+                self.pause(true);
+            }
+        }
+    }
+
     fn room_event(&mut self, event: RoomEvent) {
+        // Where the movie got to, and whether it plays, while the room couldn't be reached.
+        let went_on = (self.is_on_its_own() && self.media.loaded)
+            .then(|| (self.place(), !self.media.paused && !self.media.ended));
         let Some(room) = self.view.room.as_mut() else {
             return;
         };
@@ -1851,7 +1918,7 @@ impl Worker {
         self.party_changed |= matches!(&event, RoomEvent::Message(message) if news(message));
         match event {
             RoomEvent::Connected => {}
-            RoomEvent::Dropped => room.online = false,
+            RoomEvent::Dropped => self.cut_off(),
             RoomEvent::Message(message) => match *message {
                 ServerMessage::Hello { protocol_version } => {
                     if protocol_version > crate::protocol::PROTOCOL_VERSION {
@@ -1886,6 +1953,12 @@ impl Worker {
                         });
                     }
                     self.captions.host_has(subtitle_pick, subtitle_shift);
+                    let alone = self.view.room.as_ref().is_some_and(|r| r.members.len() < 2);
+                    if let Some((at, plays)) = went_on.filter(|_| alone) {
+                        // The room stayed where the connection dropped, and follows now.
+                        self.sync.aim = Some(Aim::new(at));
+                        self.sync.wish = Some(Wish::new(plays));
+                    }
                     self.new_playback(playback);
                     self.offer_movie();
                     self.shared_subtitles(subtitles);

@@ -2,6 +2,7 @@
 //! movie has here, and how one of another release lines up with the room's.
 
 use crate::addons::write_whole;
+use crate::own_files;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -32,7 +33,7 @@ pub struct Copy {
 
 impl Copy {
     pub fn of(path: &Path) -> Result<Copy, String> {
-        let file = std::fs::metadata(path).map_err(|e| format!("Couldn't open that file: {e}"))?;
+        let file = own_files::about(path).map_err(|e| format!("Couldn't open that file: {e}"))?;
         if !file.is_file() {
             return Err("That's a folder. Pick the movie file inside it.".into());
         }
