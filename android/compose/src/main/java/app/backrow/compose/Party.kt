@@ -411,7 +411,7 @@ private fun Ticket(beside: Boolean, opening: Opening) {
             // The PC app's words.
             if (nameless) Problem("Write your name, so friends know it's you.")
             Spacer(if (beside) Modifier.weight(1f) else Modifier.height(4.dp))
-            Barcode(code.text, opening)
+            Barcode(code.text)
         }
     }
     // A little askew, as if put down in a hurry.

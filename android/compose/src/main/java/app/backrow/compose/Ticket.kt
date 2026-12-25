@@ -47,7 +47,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -89,17 +88,15 @@ enum class Part { Main, Stub }
 
 /**
  * How the ticket comes: it slides in as if from the box office's slot, its stub folds out along the
- * tear, the barcode is printed, and it comes to rest a little askew.
+ * tear, and it comes to rest a little askew.
  */
 class Opening {
     private val slide = Animatable(0f)
     private val fold = Animatable(0f)
-    private val print = Animatable(0f)
     private val rest = Animatable(0f)
     private val dim = Animatable(0f)
     private val rip = Animatable(0f)
     private val fall = Animatable(0f)
-    val printed get() = print.value
 
     /** How much of the page under it is dimmed, from 0 to 1. */
     val dimmed get() = dim.value
@@ -120,10 +117,6 @@ class Opening {
         launch {
             wait(420)
             rest.animateTo(1f, spring(0.45f, 160f))
-        }
-        launch {
-            wait(620)
-            print.animateTo(1f, tween(480, easing = FastOutSlowInEasing))
         }
     }
 
@@ -331,9 +324,9 @@ fun TicketDetails(tight: Boolean) = Printed {
     }
 }
 
-/** The code as a barcode, as far as it's `printed`. It's as wide for every code. */
+/** The code as a barcode. It's as wide for every code. */
 @Composable
-fun Barcode(typed: String, opening: Opening) {
+fun Barcode(typed: String) {
     val digits = ticketDigits(typed)
     val (bars, all) = remember(digits) { bars(digits) }
     Canvas(
@@ -343,10 +336,8 @@ fun Barcode(typed: String, opening: Opening) {
             .clearAndSetSemantics {},
     ) {
         val unit = size.width / all
-        clipRect(right = size.width * opening.printed) {
-            for ((at, wide) in bars) {
-                drawRect(Ink.page, Offset(at * unit, 0f), Size(wide * unit, size.height))
-            }
+        for ((at, wide) in bars) {
+            drawRect(Ink.page, Offset(at * unit, 0f), Size(wide * unit, size.height))
         }
     }
 }
