@@ -281,7 +281,7 @@ private fun Foot(sheet: SourceSheet) = Column(
         news()
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             rights(Modifier.weight(1f))
-            button(Modifier.width(190.dp))
+            button(Modifier.width(206.dp))
         }
     } else {
         rights(Modifier.padding(bottom = 10.dp))

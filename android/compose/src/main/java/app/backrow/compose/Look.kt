@@ -246,7 +246,7 @@ fun WideButton(
         .clickable(role = Role.Button, onClick = press)
         .padding(horizontal = 16.dp),
     contentAlignment = Alignment.Center,
-) { Words(label, 15, paint.words, 700) }
+) { Words(label, 15, paint.words, 700, align = TextAlign.Center) }
 
 /** A flat dark block, as the website's pages are laid out in. */
 @Composable
