@@ -268,6 +268,20 @@ button:disabled { cursor: default; opacity: 0.6; }
   .site-ticket-stub .site-ticket-paper::before { inset: -1px 24px auto; border-left: 0; border-top: 3px dashed var(--ink); }
   .site-ticket-edge { display: none; }
 }
+/* On a phone the front page's ticket goes with the finger: scrolling down brings it out and folds its
+   stub open, and scrolling up folds it again. Browsers that can't do that play it once, as above. */
+@supports (animation-timeline: view()) and (animation-range: cover) {
+  @media (max-width: 860px) {
+    #code { view-timeline: --ticket block; }
+    #code :is(.site-ticket-whole, .site-barcode) { visibility: visible; }
+    #code .site-ticket-whole { animation: site-slide linear both, site-askew linear both; animation-timeline: --ticket; animation-range: cover 6% cover 28%, cover 38% cover 48%; }
+    #code:not(.is-torn) .site-ticket-stub { animation: site-unfold linear both; animation-timeline: --ticket; animation-range: cover 25% cover 45%; }
+    #code .site-ticket-stub .site-ticket-paper::after { animation: site-lit linear both; animation-timeline: --ticket; animation-range: cover 25% cover 42%; }
+    #code .site-barcode { animation: site-print linear both; animation-timeline: --ticket; animation-range: cover 41% cover 50%; }
+    /* Someone typing the code needs it open, however little room the keyboard leaves. */
+    #code:focus-within:not(.is-torn) .site-ticket-stub { animation: none; }
+  }
+}
 @media (max-width: 380px) {
   .site-headline :is(h1, h2) { font-size: 54px; }
   .site-btn { padding: 0 20px; }
