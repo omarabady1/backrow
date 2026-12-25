@@ -337,7 +337,8 @@ def movie():
         picture("11-paused")
         # The friend presses play after 4 seconds; then it's this phone's turn.
         time.sleep(5)
-        tap_middle()
+        # Who is ready shows under the button then, so it isn't in the middle of the screen.
+        expect("there's no way to play on after a pause", tap("Play"))
         time.sleep(7)
         picture("12-again")
         said = with_friend.communicate(timeout=90)[0]
