@@ -8,3 +8,7 @@ debug = 0
 
 [profile.release]
 strip = true
+
+# librqbit with one change, so that movies start sooner: see ../rust/librqbit/README.md.
+[patch.crates-io]
+librqbit = { path = "../rust/librqbit" }

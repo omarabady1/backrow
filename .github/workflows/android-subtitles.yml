@@ -9,6 +9,7 @@ on:
     paths:
       - android/**
       - rust/src/**
+      - rust/librqbit/**
       - "!android/*.md"
       - .github/workflows/android-subtitles.yml
 
