@@ -315,8 +315,13 @@ def starts():
     waited for something else that waited for it, now and then."""
     for _ in range(12):
         play("Ticket Check", "A link")
-        time.sleep(5)
+        time.sleep(6)
         controls()
+        # They may have been there from the start, with the movie still going. Then they leave again.
+        for _ in range(3):
+            if phone.there("Play"):
+                break
+            controls()
         phone.tap("Leave")
         time.sleep(2)
         close_app()

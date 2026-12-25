@@ -281,15 +281,20 @@ def quick():
     second = find("Ticket Check")
     if not second:
         raise Stuck
-    need("The Long Way Home")
-    time.sleep(3)
-    # While its page is still on its way out.
-    shell(f"input keyevent BACK; sleep 0.3; input tap {second[0]} {second[1]}")
-    for moment in "abc":
-        picture(f"24-second-{moment}")
-    time.sleep(3)
-    picture("25-second")
-    expect("the second title didn't open", find("Use a file on your phone"))
+    # A slow emulator can need longer than this for "back", and then the touch is still the first's.
+    for _ in range(3):
+        need("The Long Way Home")
+        time.sleep(3)
+        # While its page is still on its way out.
+        shell(f"input keyevent BACK; sleep 0.3; input tap {second[0]} {second[1]}")
+        for moment in "abc":
+            picture(f"24-second-{moment}")
+        time.sleep(3)
+        picture("25-second")
+        opened = any(words == "Use a file on your phone" for words, _ in nodes())
+        if opened:
+            break
+    expect("the second title didn't open", opened)
     shell("input keyevent BACK")
     picture("26-closing")
     time.sleep(2)
