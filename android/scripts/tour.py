@@ -3,7 +3,7 @@
 several phones, the back button, leaving and coming back, bad sources, no internet, and the
 animations frame by frame.
 
-tour.py PART APK TOOLS PICTURES     PART: pages, away, trouble or motion
+tour.py PART APK TOOLS PICTURES     PART: pages, away, trouble, motion or starts
 
 The same things have to be there as for check.py.
 """
@@ -310,6 +310,20 @@ def leaving():
     phone.expect("what was playing can be carried on with", "Continue watching|Carry on.*")
 
 
+def starts():
+    """A movie opened by an app that just started, again and again: what's only set up then once
+    waited for something else that waited for it, now and then."""
+    for _ in range(12):
+        play("Ticket Check", "A link")
+        time.sleep(5)
+        controls()
+        phone.tap("Leave")
+        time.sleep(2)
+        close_app()
+        open_app(6)
+    phone.picture("20-after-many-starts")
+
+
 def turning():
     """Turned while something's typed, and in a title's page."""
     open_title("Ticket Check")
@@ -450,6 +464,7 @@ parts = {
     "away": [going_back, leaving, turning],
     "trouble": [*(partial(bad_source, source) for source in BAD), offline],
     "motion": [motion],
+    "starts": [starts],
 }[which]
 # Each from the start, so one that gets stuck doesn't keep the others from being tried.
 for part in [add_addon, *parts]:

@@ -327,9 +327,19 @@ def movie():
     if not code:
         problems.append("no code for friends")
     else:
-        with_friend = start(f"{tools}/friend", f"http://127.0.0.1:{ports['room server']}", code, sample, "80",
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        time.sleep(20)
+        heard = Path(tempfile.mkdtemp(), "friend.txt")
+        with_friend = start(f"{tools}/friend", f"http://127.0.0.1:{ports['room server']}", code, sample, "180",
+                            stdin=subprocess.PIPE, stdout=heard.open("w"), stderr=subprocess.STDOUT)
+        # The room waits while the friend's download is behind, for as long as that takes.
+        end = time.time() + 90
+        while time.time() < end and not re.search(
+                r"here=2 playing=true.* drift=Some.*Downloaded", heard.read_text(errors="replace")):
+            time.sleep(1)
+        # Back to where there's enough of this minute left for the rest.
+        with_friend.stdin.write('movie {"do":"seek","to":5}\n')
+        with_friend.stdin.flush()
+        # The controls stay while it waits, and go a little after.
+        time.sleep(8)
         expect("the movie doesn't show in a party", has_movie("10-with-friend"))
         # The first touch brings the controls, and the second pauses for both.
         tap_middle(2)
@@ -341,7 +351,9 @@ def movie():
         expect("there's no way to play on after a pause", tap("Play"))
         time.sleep(7)
         picture("12-again")
-        said = with_friend.communicate(timeout=90)[0]
+        time.sleep(3)
+        with_friend.kill()
+        said = heard.read_text(errors="replace")
         print("FRIEND\n" + said)
         lines = said.splitlines()
         along = [line for line in lines if "here=2 playing=true" in line and "drift=Some" in line]

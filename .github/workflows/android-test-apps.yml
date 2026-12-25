@@ -123,7 +123,7 @@ jobs:
       fail-fast: false
       matrix:
         # Finding and playing something, everything about a party, and pictures of everything else.
-        check: [check.py, check_party.py, check_drops.py, tour.py pages, tour.py away, tour.py trouble, tour.py motion]
+        check: [check.py, check_party.py, check_drops.py, tour.py pages, tour.py away, tour.py trouble, tour.py motion, tour.py starts]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
