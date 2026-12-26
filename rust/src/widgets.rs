@@ -474,17 +474,25 @@ pub fn steps_back(el: El) -> El {
     el.on_button(|ui: &mut Ui, button, _| button == PointerButton::Back && ui.step_back())
 }
 
+/// What's in front of all else takes every press and key. Only that one may: with a second one under
+/// it, Rune can pick the wrong one once the page under them was made anew, and then nothing on the
+/// screen can be pressed.
+pub fn in_front(el: El, is_front: bool, close: impl Fn(&mut Ui) + 'static) -> El {
+    if is_front { el.modal(false, close) } else { el }
+}
+
 /// A panel over the window, which is dimmed behind it. `outside`: a press beside it closes it too.
 /// The panel says where it is, or it's in the middle.
 pub fn over(
     key: String,
     (width, height): (f32, f32),
     outside: bool,
+    is_front: bool,
     close: impl Fn(&mut Ui) + Clone + 'static,
     panel: El,
 ) -> El {
     let press = close.clone();
-    steps_back(el().key(key))
+    let place = steps_back(el().key(key))
         .absolute(0.0, 0.0)
         .size(width, height)
         .fill(ink::dimmed())
@@ -494,8 +502,8 @@ pub fn over(
             if outside {
                 press(ui);
             }
-        })
-        .modal(false, close)
+        });
+    in_front(place, is_front, close)
         .child(panel)
         .transition(Transition::opacity())
 }
@@ -511,6 +519,7 @@ pub fn drawer(
     key: String,
     (width, height): (f32, f32),
     wide: f32,
+    is_front: bool,
     close: impl Fn(&mut Ui) + Clone + 'static,
     panel: Option<El>,
 ) -> El {
@@ -539,8 +548,7 @@ pub fn drawer(
         .fill(ink::dimmed())
         .on_background_press(close.clone())
         .transition(Transition::opacity().springs(GENTLE));
-    steps_back(place)
-        .modal(false, close)
+    in_front(steps_back(place), is_front, close)
         .child(dimmed)
         .child(panel.on_background_press(|_: &mut Ui| ()))
 }

@@ -13,7 +13,7 @@ use crate::library::State;
 use crate::pictures::Size;
 use crate::player::address_field;
 use crate::settings_view::limits;
-use crate::ui::{Question, Ui};
+use crate::ui::{Front, Question, Ui};
 use crate::updates::Status;
 use crate::widgets::*;
 use rune::{Color, El, GrowthSpec, ScrollSpec, Transition, Tx, col, el, row, text};
@@ -502,7 +502,15 @@ pub fn host_sheet(ui: &Ui, width: f32, height: f32) -> El {
         ),
     ];
     let close = |ui: &mut Ui| ui.host_tools = false;
-    sheet("host-tools", "Host tools", (width, height), close, body)
+    let is_front = ui.is_front(Front::HostTools);
+    sheet(
+        "host-tools",
+        "Host tools",
+        (width, height),
+        is_front,
+        close,
+        body,
+    )
 }
 
 // ---- after a party ----
@@ -602,7 +610,15 @@ pub fn closed_sheet(ui: &Ui, closed: &Closed, width: f32, height: f32) -> El {
     }
     let close = |ui: &mut Ui| ui.send(Command::ForgetClosed);
     body.push(row().child(pill("Back to browsing", false, close)));
-    sheet("closed-sheet", title, (width, height), close, body)
+    let is_front = ui.is_front(Front::Closed);
+    sheet(
+        "closed-sheet",
+        title,
+        (width, height),
+        is_front,
+        close,
+        body,
+    )
 }
 
 /// Asks before something that can't be taken back.

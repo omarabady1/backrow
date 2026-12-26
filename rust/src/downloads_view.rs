@@ -7,7 +7,7 @@ use crate::pictures::Size;
 use crate::playing::Watch;
 use crate::seats::seat;
 use crate::settings_view::{columns, days_left, setting};
-use crate::ui::{Question, Ui};
+use crate::ui::{Front, Question, Ui};
 use crate::widgets::*;
 use rune::{Color, El, FileDialogOptions, Tx, col, el, row, text};
 
@@ -233,6 +233,7 @@ pub fn downloads_page(ui: &Ui, width: f32, height: f32) -> El {
         "downloads-page",
         "Downloads",
         (width, height),
+        ui.is_front(Front::Downloads),
         |ui: &mut Ui| ui.downloads_open = false,
         content,
     )

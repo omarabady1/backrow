@@ -8,7 +8,7 @@ use crate::protocol::{MAX_NAME_LENGTH, typed_code};
 use crate::seats::seat;
 use crate::sync::{ago, format_time};
 use crate::ticket::{self, Part};
-use crate::ui::{Question, Ui};
+use crate::ui::{Front, Question, Ui};
 use crate::widgets::*;
 use rune::{Color, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
 
@@ -431,6 +431,7 @@ pub fn past_sheet(ui: &Ui, party: &Party, width: f32, height: f32) -> El {
         "past-sheet",
         &party_name(ui, party),
         (width, height),
+        ui.is_front(Front::PastParty),
         close,
         body,
     )

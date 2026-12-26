@@ -5,7 +5,7 @@ use crate::library::DOWNLOAD_LIMITS;
 use crate::protocol::MAX_NAME_LENGTH;
 use crate::subtitles::{Background, Look, Position, Size};
 use crate::sync::now_ms;
-use crate::ui::Ui;
+use crate::ui::{Front, Ui};
 use crate::updates::{Status, VERSION};
 use crate::widgets::*;
 use rune::{Color, El, Tx, col, el, row, text};
@@ -22,6 +22,7 @@ pub fn settings_page(ui: &Ui, width: f32, height: f32) -> El {
         "settings-page",
         "Settings",
         (width, height),
+        ui.is_front(Front::Settings),
         |ui: &mut Ui| ui.close_settings(),
         content,
     )

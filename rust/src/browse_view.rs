@@ -14,7 +14,7 @@ use crate::playing::is_playing;
 use crate::protocol::Source;
 use crate::release::sharpness;
 use crate::ticket::makes_way;
-use crate::ui::Ui;
+use crate::ui::{Front, Ui};
 use crate::updates::Status;
 use crate::watching::{Offer, Watched};
 use crate::widgets::*;
@@ -70,10 +70,10 @@ pub fn browsing(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     }
     if !ui.downloads_open {
         // That page has it over itself.
-        screen = screen.child(sources_drawer(browse, width, height));
+        screen = screen.child(sources_drawer(ui, width, height));
     }
     if browse.managing.is_some() {
-        screen = screen.child(addons_page(browse, width, height));
+        screen = screen.child(addons_page(ui, width, height));
     }
     if let Some(party) = &ui.past {
         screen = screen.child(past_sheet(ui, party, width, height));
@@ -1092,7 +1092,7 @@ fn title_page(ui: &Ui, open: &OpenTitle, width: f32, height: f32) -> El {
         ))
         .child(body);
     let close = |ui: &mut Ui| ui.browse.open = None;
-    steps_back(el().key("title-page"))
+    let page = steps_back(el().key("title-page"))
         .absolute(0.0, 0.0)
         .size(width, height)
         .fill(ink::page())
@@ -1111,8 +1111,8 @@ fn title_page(ui: &Ui, open: &OpenTitle, width: f32, height: f32) -> El {
                 .combined(Transition::opacity())
                 .removal,
             ..Transition::opacity()
-        })
-        .modal(false, close)
+        });
+    in_front(page, ui.is_front(Front::Title), close)
 }
 
 /// How the cover travels between its row and the page.
@@ -1384,6 +1384,7 @@ pub fn sheet(
     key: &'static str,
     title: &str,
     (width, height): (f32, f32),
+    is_front: bool,
     close: fn(&mut Ui),
     body: Vec<El>,
 ) -> El {
@@ -1418,7 +1419,8 @@ pub fn sheet(
             None,
         ))
         .transition(rises(48.0));
-    over(format!("{key}-over"), (width, height), true, close, panel)
+    let key = format!("{key}-over");
+    over(key, (width, height), true, is_front, close, panel)
 }
 
 pub fn words(line: impl Into<String>, color: Color) -> El {
@@ -1436,12 +1438,14 @@ const SOURCES_WIDE: f32 = 580.0;
 
 /// Where to watch a title from: a ticket for each source, in a panel that comes in from the side.
 /// The rights and the button stay in view under them.
-pub fn sources_drawer(browse: &Browse, width: f32, height: f32) -> El {
+pub fn sources_drawer(ui: &Ui, width: f32, height: f32) -> El {
+    let browse = &ui.browse;
     let wide = if width < 760.0 { width } else { SOURCES_WIDE };
     drawer(
         format!("sources-over-{}", browse.sources_shown),
         (width, height),
         wide,
+        ui.is_front(Front::Sources),
         |ui: &mut Ui| ui.press_beside_sources(),
         browse
             .sources
@@ -1745,10 +1749,11 @@ pub fn whole_page(
     key: &'static str,
     label: &'static str,
     (width, height): (f32, f32),
+    is_front: bool,
     close: fn(&mut Ui),
     content: El,
 ) -> El {
-    steps_back(el().key(key))
+    let page = steps_back(el().key(key))
         .absolute(0.0, 0.0)
         .size(width, height)
         .fill(ink::page())
@@ -1762,12 +1767,13 @@ pub fn whole_page(
                 .child(content.key(format!("{key}-content")).pt(26.0).pb(PAD)),
         )
         .child(icon_close(close).size(44.0, 44.0))
-        .transition(rises(48.0))
-        .modal(false, close)
+        .transition(rises(48.0));
+    in_front(page, is_front, close)
 }
 
 /// The addons: one to add by its link, what they are, and the ones there are.
-fn addons_page(browse: &Browse, width: f32, height: f32) -> El {
+fn addons_page(ui: &Ui, width: f32, height: f32) -> El {
+    let browse = &ui.browse;
     let close = |ui: &mut Ui| ui.browse.managing = None;
     let Some(managing) = &browse.managing else {
         return el();
@@ -1813,7 +1819,15 @@ fn addons_page(browse: &Browse, width: f32, height: f32) -> El {
                 .child(list)
                 .children((!two).then_some(about)),
         );
-    whole_page("addons-page", "Addons", (width, height), close, content)
+    let is_front = ui.is_front(Front::Addons);
+    whole_page(
+        "addons-page",
+        "Addons",
+        (width, height),
+        is_front,
+        close,
+        content,
+    )
 }
 
 /// The pink block that takes an addon's link.

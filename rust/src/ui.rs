@@ -98,6 +98,21 @@ pub enum Question {
     JoinOther(String),
 }
 
+/// What opens over the page or the movie. See `Ui::front`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Front {
+    Title,
+    Sources,
+    Addons,
+    PastParty,
+    Settings,
+    Downloads,
+    Closed,
+    HostTools,
+    /// A torrent that's being looked for, or a question.
+    Asking,
+}
+
 /// An invite link that someone joins with on the ticket, which has its code on it instead.
 #[derive(Default)]
 pub struct TicketLink {
@@ -1293,6 +1308,34 @@ impl Ui {
         true
     }
 
+    /// Which of what's open is in front of the rest.
+    fn front(&self) -> Option<Front> {
+        let (browse, at_start) = (&self.browse, self.at_start());
+        let picks_source = browse.sources.is_some();
+        let mut open = [
+            (
+                Front::Asking,
+                self.s.finding.is_some() || self.question.is_some(),
+            ),
+            (Front::HostTools, !at_start && self.host_tools),
+            (Front::Sources, !at_start && picks_source),
+            (Front::Closed, at_start && self.s.closed.is_some()),
+            (Front::Sources, self.downloads_open && picks_source),
+            (Front::Downloads, self.downloads_open),
+            (Front::Settings, self.settings_open),
+            (Front::PastParty, self.past.is_some()),
+            (Front::Addons, browse.managing.is_some()),
+            (Front::Sources, picks_source),
+            (Front::Title, browse.open.is_some()),
+        ]
+        .into_iter();
+        open.find(|(_, is_open)| *is_open).map(|(front, _)| front)
+    }
+
+    pub fn is_front(&self, front: Front) -> bool {
+        self.front() == Some(front)
+    }
+
     /// Whether there's a picture to show. Before a movie opens, mpv still has the last one's.
     fn movie_on_screen(&self) -> bool {
         self.s.title.is_some() && self.s.fetching.is_none()
@@ -1774,7 +1817,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         if ui.downloads_open {
             root = root.child(downloads_page(ui, width, height));
             // Another source for one of them.
-            root = root.child(sources_drawer(&ui.browse, width, height));
+            root = root.child(sources_drawer(ui, width, height));
         }
         if let Some(line) = ui.s.notice.as_ref().filter(|_| fresh && !ui.joining) {
             root = root.child(toast(line, width));
@@ -1790,12 +1833,13 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     if let Some(finding) = &ui.s.finding {
         let cancel = |ui: &mut Ui| ui.send(Command::CancelTorrent);
         let card = finding_card(ui, finding, height);
-        return root.child(over("finding".into(), (width, height), false, cancel, card));
+        let whole = (width, height);
+        return root.child(over("finding".into(), whole, false, true, cancel, card));
     }
     let question = ui.question.as_ref().map(|question| {
         let close = |ui: &mut Ui| ui.question = None;
         let card = question_card(ui, question);
-        over("asking".into(), (width, height), true, close, card)
+        over("asking".into(), (width, height), true, true, close, card)
     });
     if ui.at_start() {
         return root.children(question);
@@ -1838,7 +1882,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     if let Some(panel) = &ui.browse.panel {
         root = root.child(episodes_panel(panel, width, height));
     }
-    root = root.child(sources_drawer(&ui.browse, width, height));
+    root = root.child(sources_drawer(ui, width, height));
     if ui.host_tools {
         root = root.child(host_sheet(ui, width, height));
     }
