@@ -7,6 +7,7 @@ use crate::addons::{AddonInfo, Addons, Found, Row, Rows, write_whole};
 use crate::catalog::{
     Category, category_rows, episode_after, episode_before, episode_to_play, seasons,
 };
+use crate::engine::Command;
 use crate::pictures::Pictures;
 use crate::playing::{PickedFrom, PlayingTitle, Show, Titles, Used, Watch, info_hash, similar};
 use crate::protocol::Source;
@@ -129,6 +130,8 @@ pub struct Sources {
     pub trying: Option<u32>,
     pub problem: Option<String>,
     pub opened: Instant,
+    /// The source is to be downloaded, not played, with this poster in the list.
+    pub download: Option<Option<String>>,
 }
 
 /// A line in the list of sources.
@@ -707,6 +710,7 @@ impl Browse {
             trying: None,
             problem: None,
             opened: Instant::now(),
+            download: None,
         });
         let asked = watch.clone();
         self.ask(
@@ -785,14 +789,42 @@ impl Browse {
         }
     }
 
+    /// Looks for sources of something to download. It's of the title that's open, unless it has a
+    /// poster already.
+    pub fn find_to_download(&mut self, watch: Watch, poster: Option<String>) {
+        let open = self.open.as_ref().map(OpenTitle::shown);
+        let poster = poster.or(open.and_then(|card| card.poster));
+        self.find_sources(watch, None, None);
+        if let Some(sources) = &mut self.sources {
+            sources.download = Some(poster);
+        }
+    }
+
+    /// Downloads the chosen source, if the person has the rights to it.
+    pub fn download_chosen(&mut self) -> Option<Command> {
+        let sources = self.sources.as_ref().filter(|sources| sources.rights)?;
+        let download = Command::Download {
+            watch: sources.watch.clone(),
+            poster: sources.download.clone()?,
+            from: sources.chosen_source()?.clone(),
+            picked: sources.picked_from(),
+        };
+        self.keep_rights();
+        self.sources = None;
+        Some(download)
+    }
+
     /// The chosen source is what's playing now.
     pub fn plays(&mut self, source: &Source) {
-        let Some(sources) = self.sources.take() else {
-            return;
-        };
+        if let Some(sources) = self.sources.take() {
+            let from = sources.picked_from();
+            self.plays_from(source, sources.watch, from);
+        }
+    }
+
+    /// The same for one that was chosen before.
+    pub fn plays_from(&mut self, source: &Source, watch: Watch, from: Option<PickedFrom>) {
         self.panel = None;
-        let from = sources.picked_from();
-        let watch = sources.watch;
         if let Some(show) = &watch.show {
             let episodes = &mut self.remembered.episodes;
             episodes.insert(show.id.clone(), watch.id.clone());
@@ -845,6 +877,14 @@ impl Browse {
     pub fn forget_watching(&mut self, key: &str) {
         self.watching.remove(key);
         self.watching.save_in(&crate::folders::data());
+    }
+
+    /// The next episode of a show that was started.
+    pub fn next_of(&self, key: &str) -> Option<Watch> {
+        match self.watching.get(key)?.offer() {
+            Some(Offer::Next(next)) => Some(next.watch.clone()),
+            _ => None,
+        }
     }
 
     /// Looks for sources of the next episode, one like the last chosen to begin with.
@@ -1097,6 +1137,7 @@ mod tests {
             trying: None,
             problem: None,
             opened: Instant::now(),
+            download: None,
         };
         let keys: Vec<_> = (0..sources.rows()).map(|i| sources.row_key(i)).collect();
         assert_eq!(
@@ -1191,6 +1232,7 @@ mod tests {
             trying: None,
             problem: None,
             opened: Instant::now(),
+            download: None,
         };
         let mut sources = looking();
         sources.answered("other", answer("720p"));

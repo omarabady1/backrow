@@ -4,6 +4,8 @@ use crate::browse::{Browse, SEARCH};
 use crate::browse_view::{browsing, return_to_place, sources_drawer, torn_page};
 use crate::captions_view::{Tab, first_tab, flash_line, track_menu};
 use crate::catalog::Category;
+use crate::downloads::{Item, find};
+use crate::downloads_view::downloads_page;
 use crate::engine::{Command, Engine, Finding, Flash, Playing, Snapshot};
 use crate::full_screen;
 use crate::join_view::NAME_FIELD;
@@ -86,6 +88,12 @@ pub enum Question {
         info_hash: String,
         name: String,
     },
+    /// One the person asked to download, by its key.
+    DeleteOne {
+        key: String,
+        name: String,
+        done: bool,
+    },
     /// An invite link was opened while friends are here.
     JoinOther(String),
 }
@@ -162,6 +170,10 @@ pub struct Ui {
     /// The one that's being read.
     pub past: Option<Party>,
     pub settings_open: bool,
+    /// The page of what's downloaded.
+    pub downloads_open: bool,
+    /// The download that's about to play, by its key, with the number of the try.
+    opening_download: Option<(u32, Item)>,
     pub settings_problem: Option<String>,
     /// What came of a deletion that ran on another thread.
     not_deleted: Arc<Mutex<Option<String>>>,
@@ -292,6 +304,8 @@ impl Ui {
             all_parties: false,
             past: None,
             settings_open: false,
+            downloads_open: false,
+            opening_download: None,
             settings_problem: None,
             not_deleted: Arc::default(),
             upload: TextEdit::new(upload),
@@ -615,7 +629,11 @@ impl Ui {
             return;
         }
         if let Some(Offer::Next(_)) = watched.offer() {
-            return self.browse.watch_next(key);
+            let next = self.browse.next_of(key);
+            if !next.is_some_and(|next| self.play_download(&next)) {
+                self.browse.watch_next(key);
+            }
+            return;
         }
         self.browse.carrying_on = Some(key.into());
         let party = watched.party.as_deref().and_then(parties::get);
@@ -646,6 +664,61 @@ impl Ui {
     }
 
     // ---- downloads and settings ----
+
+    pub fn open_downloads(&mut self) {
+        (self.downloads_open, self.settings_problem) = (true, None);
+    }
+
+    /// Looks for a source to download this from.
+    pub fn choose_download(&mut self, watch: Watch) {
+        let known = find(&self.s.downloads, &watch);
+        let poster = known.and_then(|shown| shown.item.poster.clone());
+        self.browse.find_to_download(watch, poster);
+    }
+
+    pub fn pause_one(&mut self, key: &str, paused: bool) {
+        self.send(Command::PauseOne(key.into(), paused));
+    }
+
+    pub fn delete_one(&mut self, key: &str) {
+        self.send(Command::DeleteOne(key.into()));
+    }
+
+    /// Plays a movie or episode from its download, whether that's whole or not. False if there's
+    /// none to play from.
+    pub fn play_download(&mut self, watch: &Watch) -> bool {
+        let shown = find(&self.s.downloads, watch).filter(|shown| shown.can_play());
+        let Some(item) = shown.map(|shown| shown.item.clone()) else {
+            return false;
+        };
+        self.tries += 1;
+        let number = self.tries;
+        self.close_sources();
+        let carries_on = self
+            .playing_title()
+            .is_some_and(|title| title.id.as_ref() == Some(&watch.id));
+        let playing = self.playing(watch, carries_on);
+        let from = item.from.clone();
+        self.opening_download = Some((number, item));
+        self.send(Command::PlayTitle {
+            number,
+            from,
+            playing,
+        });
+        true
+    }
+
+    pub fn is_opening(&self, key: &str) -> bool {
+        let opening = self.opening_download.as_ref();
+        opening.is_some_and(|(_, item)| item.key() == key)
+    }
+
+    /// Plays a movie or episode from its download, or looks for a source to play.
+    pub fn watch(&mut self, watch: Watch) {
+        if !self.play_download(&watch) {
+            self.browse.find_sources(watch, None, None);
+        }
+    }
 
     pub fn open_settings(&mut self) {
         (self.settings_open, self.settings_problem) = (true, None);
@@ -726,6 +799,7 @@ impl Ui {
                 self.past = None;
             }
             Some(Question::DeleteDownload { info_hash, .. }) => self.delete_download(&info_hash),
+            Some(Question::DeleteOne { key, .. }) => self.delete_one(&key),
             Some(Question::JoinOther(link)) => self.join_by_link(link),
         }
     }
@@ -778,6 +852,9 @@ impl Ui {
     pub fn play_beside(&mut self, watch: Watch) {
         (self.tracks_open, self.download_open) = (false, false);
         self.browse.panel = None;
+        if self.play_download(&watch) {
+            return;
+        }
         self.change_to(watch);
         self.browse.play_at_once();
     }
@@ -1132,13 +1209,16 @@ impl Ui {
     }
 
     pub fn play_source(&mut self) {
+        if let Some(download) = self.browse.download_chosen() {
+            return self.send(download);
+        }
         let Some(sources) = &self.browse.sources else {
             return;
         };
         let Some(from) = sources.chosen_source().cloned() else {
             return;
         };
-        if !sources.rights || sources.trying.is_some() {
+        if !sources.rights || sources.trying.is_some() || sources.download.is_some() {
             return;
         }
         let watch = sources.watch.clone();
@@ -1149,21 +1229,26 @@ impl Ui {
             (sources.trying, sources.problem) = (Some(number), None);
         }
         self.browse.keep_rights();
-        let playing = Playing {
-            party: Some(self.take_name()),
-            title: Some(watch.title),
-            about: Some(TitleRef {
-                kind: watch.kind,
-                id: watch.id,
-            }),
-            carries_on,
-            own_copy: None,
-        };
+        let playing = self.playing(&watch, carries_on);
         self.send(Command::PlayTitle {
             number,
             from,
             playing,
         });
+    }
+
+    /// A title to play, in a room of its own.
+    fn playing(&mut self, watch: &Watch, carries_on: bool) -> Playing {
+        Playing {
+            party: Some(self.take_name()),
+            title: Some(watch.title.clone()),
+            about: Some(TitleRef {
+                kind: watch.kind.clone(),
+                id: watch.id.clone(),
+            }),
+            carries_on,
+            own_copy: None,
+        }
     }
 
     /// One step back: out of a sheet, a title, the search or the movie. Whether there was one.
@@ -1194,6 +1279,8 @@ impl Ui {
             self.leave();
         } else if self.settings_open {
             self.close_settings();
+        } else if self.downloads_open {
+            self.downloads_open = false;
         } else if browse.open.is_some() {
             browse.open = None;
         } else if !browse.search.text.is_empty() {
@@ -1464,6 +1551,20 @@ fn follow_player(ui: &mut Ui, before: &Snapshot, tx: &mut Tx) {
             (Err(_), None) => {}
         }
     }
+    if let Some((number, answer)) = ui.s.answer.clone()
+        && let Some((_, item)) = ui.opening_download.take_if(|(own, _)| *own == number)
+    {
+        match answer {
+            Ok(source) => ui.browse.plays_from(&source, item.watch, item.picked),
+            Err(problem) => {
+                // Another source may work.
+                ui.browse.find_sources(item.watch, None, None);
+                if let Some(sources) = &mut ui.browse.sources {
+                    sources.problem = Some(problem);
+                }
+            }
+        }
+    }
     // A file of their own for a title: the player can offer the title's other sources.
     if ui.s.source != before.source
         && let Some(source @ crate::protocol::Source::File { .. }) = &ui.s.source
@@ -1666,17 +1767,23 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     if ui.at_start() {
         root = root.child(browsing(ui, cx));
         let fresh = ui.noticed.elapsed() < NOTICE_SHOWS;
+        let covered = ui.settings_open || ui.downloads_open;
         if ui.settings_open {
             root = root.child(settings_page(ui, width, height));
+        }
+        if ui.downloads_open {
+            root = root.child(downloads_page(ui, width, height));
+            // Another source for one of them.
+            root = root.child(sources_drawer(&ui.browse, width, height));
         }
         if let Some(line) = ui.s.notice.as_ref().filter(|_| fresh && !ui.joining) {
             root = root.child(toast(line, width));
         }
         if let Some(closed) = &ui.s.closed {
             root = root.child(closed_sheet(ui, closed, width, height));
-        } else if ui.ended.is_some_and(|at| at.elapsed() < ENDED_SHOWS) && !ui.settings_open {
+        } else if ui.ended.is_some_and(|at| at.elapsed() < ENDED_SHOWS) && !covered {
             root = root.children(ended_card(ui, width));
-        } else if !ui.settings_open && !ui.joining {
+        } else if !covered && !ui.joining {
             root = root.children(update_card(ui, width));
         }
     }

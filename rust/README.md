@@ -55,10 +55,14 @@ party on one PC.
   or open one, a magnet link or a direct link under Join a party. Host tools does the same for
   everyone in the room, who download a torrent by themselves. Pressing how much is here opens the
   download: pause it, limit its speed, or use a copy that's on your PC already instead.
-- A torrent only runs while its movie is open. Leaving the movie or closing the app stops it, and
-  the next time carries on from what's there. Each movie has its own folder in `Videos\BackRow`
-  (`Videos\BackRow player test` for a copy that wasn't installed), and is deleted 7 days after its
-  party unless you keep it. The button in the top corner has the downloads and the settings.
+- **Downloads:** a title's page and each episode have a Download button. It shows how far it is, and
+  can be paused or cancelled. It goes on while you browse or watch, also after closing the app and
+  opening it again, and what's here so far can be played meanwhile. The Downloads page, from the top
+  corner, has everything that's on this PC, to play or delete.
+- A torrent that you only watch, without downloading it, runs while its movie is open. Leaving the
+  movie or closing the app stops it, and the next time carries on from what's there. Each movie has
+  its own folder in `Videos\BackRow` (`Videos\BackRow player test` for a copy that wasn't
+  installed), and is deleted 7 days after its party unless you keep it.
 - A movie file isn't sent to anyone: when the host opens one, friends open their own copy.
 
 Keys: Space or K play and pause, ← → (J L) jump 10 seconds, for everyone. Just for you: ↑ ↓
@@ -80,8 +84,8 @@ many people.
   chain (`d3d11-output-mode=composition`) and the window shows it in a DirectComposition layer
   under Rune's, so no frame is copied. Elsewhere, or if that fails, mpv draws into memory and Rune
   uploads each frame.
-- `torrents.rs` downloads one torrent at a time with [librqbit](https://github.com/ikatson/rqbit),
-  what's being watched first. mpv reads it through a stream of its own (`backrow://torrent`), so
+- `torrents.rs` downloads torrents with [librqbit](https://github.com/ikatson/rqbit), what's being
+  watched first. mpv reads it through a stream of its own (`backrow://torrent`), so
   there's no web server in between. It only connects outwards, so Windows' firewall doesn't ask.
 - `room.rs` and `protocol.rs` speak to the room server, unchanged. `sync.rs` keeps the movie where
   the room is.
@@ -96,6 +100,8 @@ many people.
   goes by other subtitles for the movie that fit it already.
 - `library.rs` keeps the list of downloads and the settings, and `parties.rs` the parties this PC was
   in, both in the released app's formats. `playing.rs` knows which title a source was picked for.
+- `downloads.rs` keeps the movies and episodes that were asked for, and saves the ones that come from
+  a direct link. `engine/saved.rs` starts, pauses and deletes them.
 - `engine.rs` runs all of that on a thread of its own and hands the window a snapshot to draw, with
   the subtitles in `engine/captions.rs` and own copies in `engine/own_copy.rs`.
 - `addons.rs` asks the addons, with `addon_parse.rs` reading their answers, `web.rs` fetching and
@@ -112,8 +118,8 @@ many people.
   the ticket on it, and how it moves.
 - `ui.rs` is the window, `player.rs` what's over the movie, `player_panels.rs` what opens over it
   (episodes, the download, the host's tools), `people_view.rs` who's in the room, the chat and the
-  invite, `captions_view.rs` the subtitle menu, `settings_view.rs` the downloads and settings, and
-  `widgets.rs` the pieces they use.
+  invite, `captions_view.rs` the subtitle menu, `downloads_view.rs` the download buttons and
+  the page of downloads, `settings_view.rs` the settings, and `widgets.rs` the pieces they use.
 - The look is the website's at night: its red, pink and dark wine, all named in `widgets.rs`, and the
   fonts in `fonts/` (Schibsted Grotesk, Anton, and Lalezar for Arabic headings; SIL Open Font
   License).

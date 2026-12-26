@@ -3,6 +3,8 @@
 import { createReadStream, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { connect, createServer as listen } from "node:net";
+import { Readable, pipeline } from "node:stream";
+import { setTimeout as wait } from "node:timers/promises";
 
 const [movie, serverPort] = process.argv.slice(2);
 const ADDON_PORT = 8791;
@@ -25,6 +27,10 @@ const episodes = [
   // Not out yet, so nothing offers it.
   episode(3, "Third", "2099-01-01"),
 ];
+
+/** What a download is tried with: slow enough to pause it, and to watch it meanwhile. */
+const SLOW_QUALITY = "2160p";
+const SLOW_BYTES_PER_SEC = 15_000;
 
 let links = 0;
 /** Many addons make a new link each time they're asked, and so does this one. */
@@ -51,7 +57,14 @@ function answer(path) {
   if (resource === "catalog") return { metas: [SHOW] };
   if (resource === "meta") return { meta: { ...SHOW, videos: episodes } };
   if (resource === "stream") {
-    return { streams: ["720p", "1080p", "2160p"].map((quality) => stream(id, quality)) };
+    return { streams: ["720p", "1080p", SLOW_QUALITY].map((quality) => stream(id, quality)) };
+  }
+}
+
+async function* slowed(chunks) {
+  for await (const chunk of chunks) {
+    yield chunk;
+    await wait((chunk.length / SLOW_BYTES_PER_SEC) * 1000);
   }
 }
 
@@ -67,9 +80,10 @@ function video(request, response) {
     "content-type": "video/x-matroska",
     ...(range && { "content-range": `bytes ${start}-${end}/${size}` }),
   });
-  createReadStream(movie, { start, end })
-    .on("error", () => response.destroy())
-    .pipe(response);
+  const slow = request.url.includes(SLOW_QUALITY);
+  const file = createReadStream(movie, { start, end, highWaterMark: slow ? 4096 : undefined });
+  // Whoever asked may leave before it's all sent.
+  pipeline(slow ? Readable.from(slowed(file)) : file, response, () => {});
 }
 
 createServer((request, response) => {

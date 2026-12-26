@@ -891,7 +891,7 @@ impl Worker {
     }
 
     fn movie_beside_mpv(&self) -> Movie {
-        let own_file = self.media.own_file.clone();
+        let own_file = self.media.on_disk();
         let parts: Arc<dyn Fn() -> Option<Parts> + Send + Sync> = match &own_file {
             Some(path) => {
                 let path = path.clone();
@@ -1308,7 +1308,7 @@ impl Worker {
         let about = about
             .or(self.media.stands_for.as_ref().and_then(Source::about))
             .cloned();
-        let open = self.open_again(own_file);
+        let open = self.open_again(self.media.on_disk());
         let (number, input) = (self.captions.searches, self.input.clone());
         let search = self.captions.search.clone();
         std::thread::spawn(move || {

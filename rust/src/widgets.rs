@@ -98,6 +98,9 @@ pub mod icon {
     pub const NEXT: &str = "M6 6.5v11l9-5.5zM18.5 6v12";
     pub const MINUS: &str = "M6 12h12";
     pub const PLUS: &str = "M6 12h12M12 6v12";
+    pub const DOWNLOAD: &str = "M12 4v11.5M7 10.5l5 5 5-5M5 20h14";
+    /// Play, in lines, beside others that are.
+    pub const PLAY_ON: &str = "M8.5 6v12l9.5-6z";
     pub const OPEN: &str =
         "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z";
 }

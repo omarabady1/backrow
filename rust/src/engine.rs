@@ -7,6 +7,8 @@
 mod captions;
 #[path = "engine/own_copy.rs"]
 mod own_copy;
+#[path = "engine/saved.rs"]
+mod saved;
 
 pub use captions::{Flash, Search, Showing, SubtitleView, TimedState, is_same};
 pub use own_copy::{CopyView, Sharing};
@@ -14,12 +16,14 @@ pub use own_copy::{CopyView, Sharing};
 use crate::addon_parse::StreamSource;
 use crate::addons::Addons;
 use crate::copies::{Copies, Copy, Timing};
+use crate::downloads::{Downloads, Shown};
 use crate::library::{Download, Library};
 use crate::links::{self, Link};
 use crate::mpv::{Kind, Mpv, MpvEvent, Value, Watcher};
 use crate::others::Other;
 use crate::own_files;
 use crate::parties::{self, Party};
+use crate::playing::{PickedFrom, Watch};
 use crate::protocol::{
     ChatMessage, ClientMessage, Invite, Invited, MAX_CHAT_LENGTH, MAX_NAME_LENGTH, Member,
     MemberCopy, MemberStats, Playback, ServerMessage, Source, Status, TitleRef,
@@ -61,6 +65,8 @@ const NEXT_SEC: f64 = 5.0;
 const RESEND_TICKS: u32 = 10;
 /// Friends hear how the download is doing this often.
 const STATS_TICKS: u32 = 4;
+/// A download that's a link plays after this long, whether its link could be checked or not.
+const LINK_WAITS: Duration = Duration::from_secs(4);
 /// A party is saved this soon after something happens in it, and else this often.
 const SAVE_SOON: Duration = Duration::from_secs(1);
 const SAVE_EVERY: Duration = Duration::from_secs(15);
@@ -168,6 +174,24 @@ pub enum Command {
     /// Takes back having pressed play while the others weren't ready yet.
     NotReady,
     PauseDownload(bool),
+    /// The same, but it only waits: for the app to be on screen, say. The download that the person
+    /// asked for isn't paused by it.
+    #[allow(dead_code)]
+    HoldDownload(bool),
+    /// Downloads a title, to have it here. The person has confirmed they may.
+    Download {
+        watch: Watch,
+        poster: Option<String>,
+        from: StreamSource,
+        picked: Option<PickedFrom>,
+    },
+    /// Pauses one of `Snapshot::downloads`, by its key, or goes on with it.
+    PauseOne(String, bool),
+    /// Cancels one of them, or deletes it.
+    DeleteOne(String),
+    /// Whether they may use the connection there is.
+    #[allow(dead_code)]
+    AllowDownloads(bool),
     /// The speed limits have changed.
     ApplyLimits,
     Quit,
@@ -349,6 +373,8 @@ pub struct Snapshot {
     /// Since when the open movie, a torrent, has been waiting for people who share it.
     pub fetching: Option<Instant>,
     pub download: Option<Progress>,
+    /// What the person asked to download, newest first.
+    pub downloads: Arc<Vec<Shown>>,
     pub loaded: bool,
     /// It can't be played here.
     pub failed: bool,
@@ -384,6 +410,8 @@ enum Input {
     CopyChecked(u32, bool),
     DownloadEnded(Download),
     LinkOpened(u32, Result<Link, String>),
+    /// A download that's a link is about to be played. The addon may have given a new link.
+    LinkChecked(u32, String, Option<String>),
     SubtitleText(u32, Result<String, String>),
     SubtitlesFound(u32, Result<subtitle_search::Results, String>),
     /// Other subtitles to time the chosen ones through, by the search's number, and whether there
@@ -446,6 +474,7 @@ impl Engine {
                 events.send(Input::Mpv(event)).ok();
             },
         );
+        let downloads = Downloads::open(library.clone(), addons.clone(), fetch.clone());
         let worker = Worker {
             mpv,
             _watcher: watcher,
@@ -465,6 +494,9 @@ impl Engine {
             party_changed: false,
             party_saved: Instant::now(),
             download_noted: Instant::now(),
+            downloads,
+            downloads_seen: Instant::now(),
+            downloads_wait: false,
             sound_saved: sound.unwrap_or_default(),
             told_stats: false,
             clock: ClockSync::default(),
@@ -516,6 +548,8 @@ struct Media {
     /// The room's source this copy stands for; None for a file opened outside a room.
     stands_for: Option<Source>,
     own_file: Option<PathBuf>,
+    /// It was downloaded before, whole, and plays from there.
+    saved: Option<PathBuf>,
     /// What to give the room instead of `source`: this is a copy of it.
     offer: Option<Source>,
     /// How this file's time goes with the room's.
@@ -587,6 +621,11 @@ struct Worker {
     party_saved: Instant,
     /// When the list of downloads last heard how much of the movie is here.
     download_noted: Instant,
+    /// What the person asked to download, when it was last looked at, and whether it waits for the
+    /// movie that's playing.
+    downloads: Downloads,
+    downloads_seen: Instant,
+    downloads_wait: bool,
     sound_saved: Sound,
     /// Whether friends see how this PC's download is doing.
     told_stats: bool,
@@ -641,6 +680,8 @@ struct Begin {
 impl Worker {
     fn run(mut self, inputs: &Receiver<Input>) {
         let mut next_tick = Instant::now() + TICK;
+        self.show_downloads();
+        self.publish();
         loop {
             let wait = next_tick.saturating_duration_since(Instant::now());
             match inputs.recv_timeout(wait) {
@@ -688,6 +729,10 @@ impl Worker {
                     self.link_opened(link);
                 }
                 Ok(Input::LinkOpened(..)) => {}
+                Ok(Input::LinkChecked(number, key, url)) if number == self.link_number => {
+                    self.link_checked(&key, url);
+                }
+                Ok(Input::LinkChecked(..)) => {}
                 Ok(Input::SubtitleText(number, text)) => self.subtitle_text(number, text),
                 Ok(Input::SubtitlesFound(number, found)) => self.subtitles_found(number, found),
                 Ok(Input::OtherSubtitles(number, others, more)) => {
@@ -696,11 +741,15 @@ impl Worker {
                 Ok(Input::SubtitlesTimed(number, outcome)) => self.subtitles_timed(number, outcome),
                 Err(RecvTimeoutError::Timeout) => {
                     next_tick = Instant::now() + TICK;
+                    let news = self.follow_downloads();
                     if self.media.source.is_none()
                         && self.room.is_none()
                         && self.view.finding.is_none()
                     {
-                        // Nothing changes by itself while browsing.
+                        // Nothing else changes by itself while browsing.
+                        if news {
+                            self.publish();
+                        }
                         continue;
                     }
                     self.save_sound();
@@ -711,6 +760,7 @@ impl Worker {
         }
         self.save_sound();
         self.save_party();
+        self.downloads.close();
         if let Some(room) = self.room.take() {
             room.leave();
         }
@@ -965,6 +1015,43 @@ impl Worker {
                 if let Some(torrents) = &self.torrents {
                     torrents.pause(paused);
                 }
+                if let Some(source) = self.media.source.clone() {
+                    self.downloads
+                        .pause_playing(&source, paused, self.torrents.as_ref());
+                    self.show_downloads();
+                }
+            }
+            Command::HoldDownload(waits) => {
+                if let Some(torrents) = &self.torrents {
+                    torrents.pause(waits);
+                }
+            }
+            Command::Download {
+                watch,
+                poster,
+                from,
+                picked,
+            } => {
+                let torrents = self.torrents.as_ref();
+                let added = self.downloads.add(watch, poster, from, picked, torrents);
+                if let Err(problem) = added {
+                    self.notice(problem);
+                }
+                self.show_downloads();
+            }
+            Command::PauseOne(key, paused) => {
+                self.downloads.pause(&key, paused, self.torrents.as_ref());
+                self.show_downloads();
+            }
+            Command::DeleteOne(key) => {
+                if let Err(problem) = self.downloads.delete(&key, self.torrents.as_ref()) {
+                    self.notice(problem);
+                }
+                self.show_downloads();
+            }
+            Command::AllowDownloads(allowed) => {
+                self.downloads.allow(allowed);
+                self.follow_downloads();
             }
             Command::ApplyLimits => {
                 if let Some(torrents) = &self.torrents {
@@ -1192,6 +1279,9 @@ impl Worker {
     fn play_title(&mut self, number: u32, from: StreamSource, playing: Playing) {
         self.stop_search();
         (self.view.notice, self.view.answer) = (None, None);
+        if let Some(item) = self.downloads.whole_from(&from) {
+            return self.play_item(number, &item, playing);
+        }
         match from {
             StreamSource::Url(url) => {
                 self.play_link(url, Some(number), playing);
@@ -1252,7 +1342,7 @@ impl Worker {
                 }),
             ) => {
                 let spot = self.spot(&playing);
-                *self.link.lock().unwrap() = Some(link);
+                self.set_link(link);
                 self.load(
                     links::ADDRESS,
                     Media {
@@ -1267,7 +1357,7 @@ impl Worker {
                 }
             }
             (Ok(link), Some(LinkFor::Room)) => {
-                *self.link.lock().unwrap() = Some(link);
+                self.set_link(link);
                 self.open_in_mpv(links::ADDRESS);
             }
             (Err(problem), Some(LinkFor::Playing { number, .. })) => match number {
@@ -1406,7 +1496,8 @@ impl Worker {
             }
         };
         if let Some(wanted) = self.wanted.take() {
-            let index = wanted_file(&found.videos, &wanted);
+            let name = wanted.file_name.as_deref();
+            let index = wanted_file(&found.videos, wanted.file_index, name);
             self.play_file(found, index, wanted.playing);
             let source = self.media.source.clone();
             self.view.answer = source.map(|source| (wanted.number, Ok(source)));
@@ -1459,6 +1550,14 @@ impl Worker {
             self.begin_playing(playing, spot);
             return self.offer_movie();
         }
+        if let Some(path) = self.downloads.whole(&source) {
+            self.play_saved(source, path);
+            self.begin_playing(playing, spot);
+            return self.offer_movie();
+        }
+        // It arrives anyway while it's watched, so it isn't paused any more.
+        self.downloads
+            .pause_playing(&source, false, self.torrents.as_ref());
         let missing = self.view.copy_missing;
         self.unload();
         self.prepare(Media {
@@ -2056,9 +2155,13 @@ impl Worker {
         self.ask_to_play(play);
     }
 
-    /// Opens this PC's copy of a movie: the person's own file, or what the link or torrent gives.
+    /// Opens this PC's copy of a movie: the person's own file, one that was downloaded, or what the
+    /// link or torrent gives.
     fn open_movie(&mut self, source: Source) {
-        if let Source::Url { url, .. } = &source {
+        let own = self.copies.of(&source.key()).is_some();
+        if let Some(path) = self.downloads.whole(&source).filter(|_| !own) {
+            self.play_saved(source, path);
+        } else if let Source::Url { url, .. } = &source {
             let url = url.clone();
             self.unload();
             self.prepare(Media {
@@ -2344,13 +2447,12 @@ impl Worker {
 }
 
 /// The file an addon means: the one it numbers or names, else the biggest video.
-fn wanted_file(videos: &[TorrentFile], wanted: &Wanted) -> usize {
+pub fn wanted_file(videos: &[TorrentFile], index: Option<usize>, name: Option<&str>) -> usize {
     let named = |video: &&TorrentFile| {
-        let name = last_part(&video.name);
-        let wanted = wanted.file_name.as_deref();
-        wanted.is_some_and(|wanted| wanted.to_lowercase() == name.to_lowercase())
+        let own = last_part(&video.name).to_lowercase();
+        name.is_some_and(|name| name.to_lowercase() == own)
     };
-    let numbered = videos.iter().find(|v| Some(v.index) == wanted.file_index);
+    let numbered = videos.iter().find(|v| Some(v.index) == index);
     numbered
         .or_else(|| videos.iter().find(named))
         .or_else(|| videos.iter().max_by_key(|video| video.size))
@@ -2358,7 +2460,7 @@ fn wanted_file(videos: &[TorrentFile], wanted: &Wanted) -> usize {
 }
 
 /// The name of a file without its folders.
-fn last_part(name: &str) -> &str {
+pub fn last_part(name: &str) -> &str {
     name.rsplit(['/', '\\']).next().unwrap_or(name)
 }
 
@@ -2404,15 +2506,7 @@ mod tests {
             file(2, "Show/E02.mkv", 30),
             file(4, "Show/E03.mkv", 20),
         ];
-        let pick = |file_index, file_name: Option<&str>| {
-            let wanted = Wanted {
-                number: 0,
-                playing: Playing::default(),
-                file_index,
-                file_name: file_name.map(Into::into),
-            };
-            wanted_file(&videos, &wanted)
-        };
+        let pick = |index, name| wanted_file(&videos, index, name);
         assert_eq!(pick(Some(4), Some("E01.mkv")), 4);
         // The number is of something that isn't a video, so the name counts.
         assert_eq!(pick(Some(0), Some("e01.MKV")), 1);

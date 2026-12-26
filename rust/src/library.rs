@@ -2,7 +2,8 @@
 //!
 //! Each torrent downloads into a folder of its own in the movies folder and never moves, so the
 //! same movie always carries on from what's there. When its party ends, a download is kept (with
-//! "always keep" on) or waits for an answer, and is deleted after 7 days without one.
+//! "always keep" on) or waits for an answer, and is deleted after 7 days without one. What the
+//! person asked to download (see `downloads.rs`) is always kept.
 
 use crate::addons::write_whole;
 use crate::sync::now_ms;
@@ -104,6 +105,44 @@ fn now() -> u64 {
     now_ms() as u64
 }
 
+impl Saved {
+    /// The place in the list of a torrent that a file of is wanted from. A new one gets a folder
+    /// of its own in `folder`.
+    fn claim(&mut self, folder: &Path, info_hash: &str, name: &str, file: usize) -> usize {
+        let known = self.downloads.iter().position(|d| d.info_hash == info_hash);
+        let at = known.unwrap_or_else(|| {
+            let taken = |dir: &Path| {
+                let lower = |dir: &Path| dir.to_string_lossy().to_lowercase();
+                dir.exists() || self.downloads.iter().any(|d| lower(&d.dir) == lower(dir))
+            };
+            let name = folder_name(name);
+            let dir = std::iter::once(folder.join(&name))
+                .chain((2..).map(|n| folder.join(format!("{name} ({n})"))))
+                .find(|dir| !taken(dir))
+                .expect("some number is free");
+            self.downloads.push(Download {
+                info_hash: info_hash.into(),
+                name: String::new(),
+                state: State::Kept,
+                size_bytes: 0,
+                ended_at: None,
+                delete_at: None,
+                dir,
+                in_kept: false,
+                opened_files: Vec::new(),
+                progress: None,
+            });
+            self.downloads.len() - 1
+        });
+        let download = &mut self.downloads[at];
+        download.name = name.into();
+        if !download.opened_files.contains(&file) {
+            download.opened_files.push(file);
+        }
+        at
+    }
+}
+
 impl Library {
     pub fn open(data: &Path, suggested: PathBuf) -> Library {
         let file = file(data);
@@ -188,51 +227,55 @@ impl Library {
     pub fn start(&self, info_hash: &str, name: &str, file: usize) -> PathBuf {
         let folder = self.folder();
         let mut saved = self.lock();
-        let known = saved
-            .downloads
-            .iter()
-            .position(|d| d.info_hash == info_hash);
-        let at = known.unwrap_or_else(|| {
-            let taken = |dir: &Path| {
-                let lower = |dir: &Path| dir.to_string_lossy().to_lowercase();
-                dir.exists() || saved.downloads.iter().any(|d| lower(&d.dir) == lower(dir))
-            };
-            let name = folder_name(name);
-            let dir = std::iter::once(folder.join(&name))
-                .chain((2..).map(|n| folder.join(format!("{name} ({n})"))))
-                .find(|dir| !taken(dir))
-                .expect("some number is free");
-            saved.downloads.push(Download {
-                info_hash: info_hash.into(),
-                name: String::new(),
-                state: State::Active,
-                size_bytes: 0,
-                ended_at: None,
-                delete_at: None,
-                dir,
-                in_kept: false,
-                opened_files: Vec::new(),
-                progress: None,
-            });
-            saved.downloads.len() - 1
-        });
+        let at = saved.claim(&folder, info_hash, name, file);
         let download = &mut saved.downloads[at];
-        download.name = name.into();
         download.state = State::Active;
         (download.ended_at, download.delete_at) = (None, None);
-        if !download.opened_files.contains(&file) {
-            download.opened_files.push(file);
-        }
         let dir = download.dir.clone();
         self.save(&saved).ok();
         dir
+    }
+
+    /// The person asked to download this, so it's kept. Returns the folder for it, as `start` does.
+    /// `id` is a torrent's info hash, or stands for a link.
+    pub fn take(&self, id: &str, name: &str, file: usize) -> PathBuf {
+        let folder = self.folder();
+        let mut saved = self.lock();
+        let at = saved.claim(&folder, id, name, file);
+        let download = &mut saved.downloads[at];
+        if download.state != State::Active {
+            download.state = State::Kept;
+        }
+        (download.in_kept, download.delete_at) = (true, None);
+        let dir = download.dir.clone();
+        self.save(&saved).ok();
+        dir
+    }
+
+    /// Deletes one of a download's movies, and with the last of them its whole folder.
+    pub fn delete_movie(&self, id: &str, file: usize, path: Option<&Path>) -> Result<(), String> {
+        let Some(download) = self.download(id) else {
+            return Ok(());
+        };
+        if download.opened_files.iter().all(|opened| *opened == file) {
+            return self.delete(id);
+        }
+        if let Some(path) = path.filter(|path| path.starts_with(&download.dir)) {
+            again(|| std::fs::remove_file(path)).map_err(|e| format!("Couldn't delete it: {e}"))?;
+        }
+        let mut saved = self.lock();
+        if let Some(download) = saved.downloads.iter_mut().find(|d| d.info_hash == id) {
+            download.opened_files.retain(|opened| *opened != file);
+        }
+        self.save(&saved)
     }
 
     /// How much of a movie in use is here now, for the list to know if the PC goes off meanwhile.
     pub fn note(&self, info_hash: &str, here: Here) {
         let mut saved = self.lock();
         let mut all = saved.downloads.iter_mut();
-        let found = all.find(|d| d.info_hash == info_hash && d.state == State::Active);
+        let is_growing = |d: &Download| d.state == State::Active || d.in_kept;
+        let found = all.find(|d| d.info_hash == info_hash && is_growing(d));
         if let Some(download) = found.filter(|d| d.size_bytes != here.bytes) {
             (download.size_bytes, download.progress) = (here.bytes, Some(here.progress));
             self.save(&saved).ok();
@@ -346,11 +389,15 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
-/// The player may take a moment to let go of the movie.
 fn delete_folder(dir: &Path) -> std::io::Result<()> {
+    again(|| std::fs::remove_dir_all(dir))
+}
+
+/// Deletes something. The player may take a moment to let go of the movie.
+fn again(delete: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
     let mut tries = 0;
     loop {
-        match std::fs::remove_dir_all(dir) {
+        match delete() {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(_) if tries < 8 => {
                 tries += 1;
@@ -362,7 +409,7 @@ fn delete_folder(dir: &Path) -> std::io::Result<()> {
 }
 
 /// A folder name for a movie: its name without the video's ending, safe on Windows.
-fn folder_name(name: &str) -> String {
+pub fn folder_name(name: &str) -> String {
     let name = match name.rsplit_once('.') {
         Some((start, end)) if crate::protocol::is_video_ending(end) => start,
         _ => name,
@@ -437,6 +484,26 @@ mod tests {
         let kept = again.download("aa").unwrap();
         assert_eq!((kept.state, kept.opened_files), (State::Kept, vec![0, 1]));
         assert!(dir.exists());
+    }
+
+    #[test]
+    fn deletes_what_was_asked_for_one_movie_at_a_time() {
+        let folder = tempfile::tempdir().unwrap();
+        let library = library(folder.path());
+        let dir = library.take("aa", "Night Shift", 1);
+        assert_eq!(library.take("aa", "Night Shift", 2), dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (first, second) = (dir.join("1.mkv"), dir.join("2.mkv"));
+        std::fs::write(&first, "movie").unwrap();
+        std::fs::write(&second, "movie").unwrap();
+        // A party watches one of them, and nobody's asked about it at the end.
+        library.start("aa", "Night Shift", 1);
+        assert!(library.end("aa", SOME).is_none());
+        library.sweep_at(u64::MAX);
+        library.delete_movie("aa", 1, Some(&first)).unwrap();
+        assert!(!first.exists() && second.exists());
+        library.delete_movie("aa", 2, Some(&second)).unwrap();
+        assert!(!dir.exists() && library.downloads().is_empty());
     }
 
     #[test]

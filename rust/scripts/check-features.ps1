@@ -545,6 +545,57 @@ try {
     Wait-For "it's gone" 5 { -not (Find-Part $me "Carry on with*") }
     Close-App $me
   }
+  Part "Downloading an episode" {
+    $script:me = Open-App "Omar"
+    Press $me "Check Show" 30
+    Press $me "Download S1 E?"
+    Get-Sources $me | Out-Null
+    # The one that arrives slowly.
+    Press $me "Check 2160p"
+    Press $me "Download"
+    $far = { [int]((Get-Part $me "*% *of * MB").Cached.Name -replace "%.*") }
+    Wait-For "it arrives" 20 { (& $far) -ge 5 }
+    Press $me "Pause"
+    Get-Part $me "Resume" | Out-Null
+    Start-Sleep 1
+    $paused = & $far
+    Start-Sleep 4
+    Picture "download-paused"
+    Check "it stays at $paused% while paused" ((& $far) -eq $paused -and $paused -lt 90)
+    Press $me "Resume"
+    Wait-For "it goes on" 20 { (& $far) -gt $paused }
+    $after = Log-Length $me
+    Press $me "Play S1 E?"
+    Wait-For "it plays while it downloads" 30 { (Read-Log $me $after) -match $Jumped -and (Is-Playing $me) }
+    Press $me "Back to browsing"
+    Get-Part $me "Downloaded. Show downloads" 60 | Out-Null
+    Start-Sleep 1
+    Picture "downloaded"
+  }
+
+  Part "Playing and deleting what's downloaded" {
+    # Except for whether the link still works, for friends who join.
+    $asked = { @(Get-Content "$Pictures\stand-in.log" | Select-String "/video/.* bytes=(?!0-0$)").Count }
+    $before = & $asked
+    $after = Log-Length $me
+    Press $me "Downloaded. Show downloads"
+    Get-Part $me "1 download on this PC" | Out-Null
+    Start-Sleep 1
+    Picture "downloads-page"
+    Press $me "Play Check Show*"
+    Wait-For "it plays" 30 { (Read-Log $me $after) -match $Jumped -and (Is-Playing $me) }
+    Check "nothing is fetched again" ((& $asked) -eq $before)
+    Press $me "Back to browsing"
+    if (-not (Find-Part $me "1 download on this PC")) { Press $me "Downloads" }
+    Get-Part $me "1 download on this PC" | Out-Null
+    Press $me "Delete"
+    Get-Part $me "Delete this movie*" | Out-Null
+    Press $me "Delete"
+    Get-Part $me "Nothing downloaded yet*" | Out-Null
+    $left = @(Get-ChildItem "$folder\Omar" -Recurse -Filter *.mkv | ForEach-Object { $_.FullName })
+    Check "its file is gone: $($left -join ', ')" ($left.Count -eq 0)
+    Close-App $me
+  }
 } finally {
   foreach ($app in $me, $friend) {
     if ($app -and -not $app.Process.HasExited) { $app.Process.Kill() }

@@ -1,16 +1,14 @@
-//! Downloads and settings: the movies this PC downloaded and what happens to them, and how the
-//! app behaves.
+//! Settings: how the app behaves. What's downloaded has a page of its own, in `downloads_view.rs`.
 
 use crate::browse_view::{PAD, heading, whole_page, words};
-use crate::library::{DOWNLOAD_LIMITS, Download, State};
+use crate::library::DOWNLOAD_LIMITS;
 use crate::protocol::MAX_NAME_LENGTH;
-use crate::seats::seat;
 use crate::subtitles::{Background, Look, Position, Size};
 use crate::sync::now_ms;
-use crate::ui::{Question, Ui};
+use crate::ui::Ui;
 use crate::updates::{Status, VERSION};
 use crate::widgets::*;
-use rune::{Color, El, FileDialogOptions, Tx, col, el, row, text};
+use rune::{Color, El, Tx, col, el, row, text};
 
 pub fn settings_page(ui: &Ui, width: f32, height: f32) -> El {
     let whole = (width - 2.0 * PAD).min(1080.0);
@@ -18,13 +16,11 @@ pub fn settings_page(ui: &Ui, width: f32, height: f32) -> El {
         .w(whole)
         .gap(18.0)
         .children(ready_update(ui))
-        .child(loud("Downloads", 56.0).pr(60.0))
-        .child(downloads(ui, whole))
-        .child(loud("Settings", 56.0).pt(26.0))
+        .child(loud("Settings", 56.0).pr(60.0))
         .child(settings(ui, whole));
     whole_page(
         "settings-page",
-        "Downloads and settings",
+        "Settings",
         (width, height),
         |ui: &mut Ui| ui.close_settings(),
         content,
@@ -87,7 +83,7 @@ fn updates(ui: &Ui) -> El {
 
 /// Two columns of blocks, or one under the other when there's no room. The left one is this much
 /// of the width.
-fn columns(whole: f32, much: f32, left: impl Fn(f32) -> El, right: impl Fn(f32) -> El) -> El {
+pub fn columns(whole: f32, much: f32, left: impl Fn(f32) -> El, right: impl Fn(f32) -> El) -> El {
     let two = whole >= 840.0;
     let first = if two {
         ((whole - 8.0) * much).round()
@@ -102,119 +98,8 @@ fn columns(whole: f32, much: f32, left: impl Fn(f32) -> El, right: impl Fn(f32) 
         .child(right(second).w(second).gap(8.0))
 }
 
-// ---- downloads ----
-
-fn downloads(ui: &Ui, whole: f32) -> El {
-    let all = ui.library.downloads();
-    let left = |wide| {
-        col()
-            .key("downloads-left")
-            .child(on_this_pc(ui, &all, wide))
-            .child(always_keep(ui))
-    };
-    let right = |wide| {
-        let list = col()
-            .key("downloads")
-            .children(ui.settings_problem.as_ref().map(|problem| {
-                block("problem-block")
-                    .py(16.0)
-                    .child(words(problem.clone(), ink::warning()).key("problem"))
-            }));
-        if all.is_empty() {
-            return list.child(
-                block("no-downloads")
-                    .items_center()
-                    .pt(34.0)
-                    .pb(0.0)
-                    .child(
-                        words(
-                            "Nothing downloaded yet. Movies from your parties show up here.",
-                            ink::muted(),
-                        )
-                        .font(style(15.0, 400.0)),
-                    )
-                    .child(
-                        row()
-                            .pt(10.0)
-                            .gap(14.0)
-                            .children((0..3).map(|i| seat(None, i == 1, 84.0))),
-                    ),
-            );
-        }
-        list.children(all.iter().map(|download| download_block(download, wide)))
-    };
-    columns(whole, 0.38, left, right)
-}
-
-/// How much room the movies take, in red, and where they are.
-fn on_this_pc(ui: &Ui, all: &[Download], wide: f32) -> El {
-    let total = size(all.iter().map(|d| d.size_bytes).sum());
-    let count = match all.len() {
-        0 => "No movies on this PC".into(),
-        1 => "1 movie on this PC".into(),
-        n => format!("{n} movies on this PC"),
-    };
-    let change = button("Change folder", Paint::Pink, |_: &mut Ui, tx: &mut Tx| {
-        let options = FileDialogOptions {
-            title: "Choose the movies folder".into(),
-            ..FileDialogOptions::default()
-        };
-        tx.open_folder(options, |ui: &mut Ui, picked, _| match picked {
-            Ok(Some(folder)) => ui.settings_problem = ui.library.set_folder(folder).err(),
-            Ok(None) => {}
-            Err(_) => ui.settings_problem = Some("The folder picker didn't open".into()),
-        });
-    });
-    block("on-this-pc")
-        .fill(ink::accent())
-        .child(
-            col()
-                .child(
-                    loud(&total, loud_size(&total, wide - 48.0, 1.0, 76.0))
-                        .key("total")
-                        .role("text"),
-                )
-                .child(
-                    text(count)
-                        .key("count")
-                        .font(style(16.0, 700.0))
-                        .color(ink::text()),
-                ),
-        )
-        .child(
-            col()
-                .gap(3.0)
-                .child(
-                    text("New movies go in")
-                        .font(style(13.5, 600.0))
-                        .color(ink::muted()),
-                )
-                .child(
-                    text(ui.library.folder().display().to_string())
-                        .key("folder")
-                        .font(style(14.5, 600.0))
-                        .color(ink::text())
-                        .wrap()
-                        .wrap_anywhere(),
-                ),
-        )
-        .child(row().pt(4.0).child(change))
-}
-
-fn always_keep(ui: &Ui) -> El {
-    let on = ui.library.settings().always_keep;
-    block("always-keep").child(setting(
-        "Always keep",
-        "When a party ends you choose to keep or delete your copy. Without an answer it's deleted \
-         after 7 days. Turn this on to keep every movie without being asked.",
-        Some(switch("Always keep", on, move |ui: &mut Ui| {
-            ui.change_settings(|settings| settings.always_keep = !on);
-        })),
-    ))
-}
-
 /// "in 5 days", for something this long away.
-fn days_left(at: u64) -> String {
+pub fn days_left(at: u64) -> String {
     let hours = (at as f64 - now_ms()).max(0.0) / 3_600_000.0;
     match (hours / 24.0).round() as u64 {
         0 => "today".into(),
@@ -223,89 +108,10 @@ fn days_left(at: u64) -> String {
     }
 }
 
-/// A movie on this PC. One that waits for an answer is pink.
-fn download_block(download: &Download, wide: f32) -> El {
-    let asks = download.state == State::Pending;
-    let state = match (download.state, download.delete_at) {
-        (State::Active, _) => "In use by a party".to_string(),
-        (State::Pending, Some(at)) => format!("Deleted {} unless you keep it", days_left(at)),
-        (State::Pending, None) => "Keep or delete?".into(),
-        (State::Kept, _) => "Kept".into(),
-    };
-    let (fill, strong, soft) = if asks {
-        (ink::pink(), ink::page(), ink::deep())
-    } else {
-        (ink::waiting(), ink::text(), ink::muted())
-    };
-    let (keep, dir) = (download.info_hash.clone(), download.dir.clone());
-    let gone = (download.info_hash.clone(), download.name.clone());
-    let mut buttons = row().key("buttons").gap(8.0).flex_wrap();
-    if asks {
-        buttons = buttons.child(pill("Keep it", true, move |ui: &mut Ui| {
-            ui.keep_download(&keep);
-        }));
-    }
-    if download.state != State::Active {
-        buttons = buttons
-            .child(pill(
-                "Show in folder",
-                false,
-                move |ui: &mut Ui, tx: &mut Tx| {
-                    let shown = dir.exists() && tx.open_path(&dir).is_ok();
-                    ui.settings_problem =
-                        (!shown).then(|| format!("{} isn't there any more.", dir.display()));
-                },
-            ))
-            .child(pill("Delete", false, move |ui: &mut Ui| {
-                let (info_hash, name) = gone.clone();
-                ui.ask(Question::DeleteDownload { info_hash, name });
-            }));
-    }
-    let part = download.progress.filter(|part| *part < 1.0);
-    col()
-        .key(format!("download-{}", download.info_hash))
-        .px(24.0)
-        .py(20.0)
-        .gap(12.0)
-        .radius(ROUND)
-        .fill(fill)
-        .child(
-            // An Arabic name stays on the side the rest is on.
-            col()
-                .gap(2.0)
-                .items_start()
-                .child(
-                    text(download.name.clone())
-                        .font(style(17.0, 700.0).lh(23.0))
-                        .color(strong)
-                        .dir_by_paragraph()
-                        .wrap()
-                        .wrap_anywhere(),
-                )
-                .child(
-                    text(format!("{} · {state}", download.how_much()))
-                        .key("state")
-                        .font(style(14.0, 400.0))
-                        .color(soft)
-                        .wrap(),
-                ),
-        )
-        .children(part.map(|part| {
-            let line = |w: f32, color| el().absolute(0.0, 0.0).size(w, 4.0).radius(2.0).fill(color);
-            let long = wide - 48.0;
-            el().key("part")
-                .size(long, 4.0)
-                .a11y_hidden()
-                .child(line(long, ink::raised_hover()))
-                .child(line(long * part as f32, ink::accent()))
-        }))
-        .child(buttons)
-}
-
 // ---- settings ----
 
 /// A setting's name and what it does, with the thing that changes it beside or under them.
-fn setting(name: &str, what: &str, beside: Option<El>) -> El {
+pub fn setting(name: &str, what: &str, beside: Option<El>) -> El {
     row()
         .key(format!("setting-{name}"))
         .gap(20.0)

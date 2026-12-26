@@ -13,6 +13,8 @@ mod carry_over;
 mod catalog;
 mod copies;
 mod disk_cache;
+mod downloads;
+mod downloads_view;
 mod engine;
 mod folders;
 mod full_screen;

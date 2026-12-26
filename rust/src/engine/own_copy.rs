@@ -120,7 +120,7 @@ impl Worker {
     }
 
     /// Checks whether it's the torrent's very file, and shares it if so.
-    fn share_copy(&mut self, movie: &Source, size: u64, path: PathBuf) {
+    pub(super) fn share_copy(&mut self, movie: &Source, size: u64, path: PathBuf) {
         let Source::Torrent {
             magnet,
             file_index,

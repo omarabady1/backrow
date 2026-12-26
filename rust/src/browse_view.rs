@@ -6,6 +6,8 @@ use crate::browse::{
     Browse, Managing, OpenTitle, SEARCH, SourceRow, Sources, TITLE, WATCHING, row_key,
 };
 use crate::catalog::{Category, kind_name, row_title, season_name, seasons};
+use crate::downloads::Doing;
+use crate::downloads_view::{episode_button, title_button, title_progress};
 use crate::join_view::{join_page, past_sheet};
 use crate::pictures::{Picture, Size};
 use crate::playing::is_playing;
@@ -28,7 +30,7 @@ use std::time::Duration;
 pub const PAD: f32 = 28.0;
 const GAP: f32 = 14.0;
 /// How round posters and other pictures are.
-const PICTURE_ROUND: f32 = 4.0;
+pub const PICTURE_ROUND: f32 = 4.0;
 const BAR: f32 = 68.0;
 const POSTER: f32 = 176.0;
 /// The name and year under a poster.
@@ -64,9 +66,12 @@ pub fn browsing(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         .child(scrolling(name, width, height, content))
         .child(bar(ui, width));
     if let Some(open) = &browse.open {
-        screen = screen.child(title_page(browse, open, width, height));
+        screen = screen.child(title_page(ui, open, width, height));
     }
-    screen = screen.child(sources_drawer(browse, width, height));
+    if !ui.downloads_open {
+        // That page has it over itself.
+        screen = screen.child(sources_drawer(browse, width, height));
+    }
     if browse.managing.is_some() {
         screen = screen.child(addons_page(browse, width, height));
     }
@@ -242,17 +247,35 @@ fn bar(ui: &Ui, width: f32) -> El {
                         .h(44.0)
                         .px(if tight { 10.0 } else { 16.0 }),
                 )
+                .child(downloads_button(ui))
                 .child(settings_button(ui)),
         )
 }
 
-/// Opens the downloads and settings. A dot says that an update is ready there.
+/// The way to what's downloaded, with a dot while something arrives.
+fn downloads_button(ui: &Ui) -> El {
+    let mut all = ui.s.downloads.iter();
+    let arrives = all.any(|shown| matches!(shown.doing, Doing::Arriving { .. }));
+    let button = icon_button(icon::DOWNLOAD, "Downloads", false, |ui: &mut Ui| {
+        ui.open_downloads()
+    });
+    button.key("downloads-button").children(arrives.then(|| {
+        el().key("arriving")
+            .absolute(25.0, 3.0)
+            .size(9.0, 9.0)
+            .radius(4.5)
+            .fill(ink::accent())
+            .a11y_hidden()
+    }))
+}
+
+/// Opens the settings. A dot says that an update is ready there.
 fn settings_button(ui: &Ui) -> El {
     let ready = matches!(ui.update, Status::Ready { .. });
     let label = if ready {
-        "Downloads and settings. An update is ready"
+        "Settings. An update is ready"
     } else {
-        "Downloads and settings"
+        "Settings"
     };
     let button = icon_button(icon::SETTINGS, label, false, |ui: &mut Ui| {
         ui.open_settings()
@@ -817,6 +840,7 @@ fn is_covered(ui: &Ui) -> bool {
     ui.browse.open.is_some()
         || ui.browse.managing.is_some()
         || ui.settings_open
+        || ui.downloads_open
         || ui.past.is_some()
         || ui.question.is_some()
 }
@@ -893,7 +917,8 @@ fn search_results(browse: &Browse, width: f32) -> El {
 
 /// The page of one title: its cover and name over its picture, and what's known of it under them.
 /// The cover comes up from the poster that was pressed, and the rest rises after it.
-fn title_page(browse: &Browse, open: &OpenTitle, width: f32, height: f32) -> El {
+fn title_page(ui: &Ui, open: &OpenTitle, width: f32, height: f32) -> El {
+    let browse = &ui.browse;
     let card = open.shown();
     let details = open
         .details
@@ -974,17 +999,22 @@ fn title_page(browse: &Browse, open: &OpenTitle, width: f32, height: f32) -> El 
         big(pill(&play, true, |ui: &mut Ui| {
             let next = ui.browse.next_episode();
             if let Some(watch) = ui.browse.watch(next) {
-                ui.browse.find_sources(watch, None, None);
+                ui.watch(watch);
             }
         }))
         .key("play-title")
         .opacity(if is_ready { 1.0 } else { 0.5 })
     });
+    let number = next.map(|episode| (episode.season, episode.episode));
+    let watch = is_ready.then(|| browse.watch(next)).flatten();
+    let download = watch.clone().and_then(|w| title_button(ui, w, number));
+    let far = watch.and_then(|watch| title_progress(ui, &watch, words_wide));
     let buttons = row()
         .key("start")
         .flex_wrap()
         .gaps(8.0, 8.0)
         .children(play)
+        .children(download)
         .child(big(pill(
             "Use a file on your PC",
             false,
@@ -1005,7 +1035,8 @@ fn title_page(browse: &Browse, open: &OpenTitle, width: f32, height: f32) -> El 
                 .enter_delay(0.06),
         )
         .child(about.transition(rises(48.0)).enter_delay(0.11))
-        .child(buttons.transition(rises(48.0)).enter_delay(0.16));
+        .child(buttons.transition(rises(48.0)).enter_delay(0.16))
+        .children(far.map(|far| far.transition(rises(20.0))));
 
     let mut body = col()
         .key("title-body")
@@ -1244,7 +1275,7 @@ fn episodes(open: &OpenTitle, all: &[Episode], width: f32) -> El {
                 None => i.to_string().into(),
             },
             move |ui: &Ui, i| match the_episodes(ui).get(shown[i]) {
-                Some(episode) => el().pb(8.0).child(episode_row(&ui.browse, episode, width)),
+                Some(episode) => el().pb(8.0).child(episode_row(ui, episode, width)),
                 None => el(),
             },
         );
@@ -1271,7 +1302,8 @@ fn the_episodes(ui: &Ui) -> &[Episode] {
     }
 }
 
-fn episode_row(browse: &Browse, episode: &Episode, width: f32) -> El {
+fn episode_row(ui: &Ui, episode: &Episode, width: f32) -> El {
+    let browse = &ui.browse;
     let number = episode.episode;
     let blank = || {
         el().w_full().h_full().center().child(
@@ -1334,10 +1366,11 @@ fn episode_row(browse: &Browse, episode: &Episode, width: f32) -> El {
                         .max_lines(2)
                 })),
         )
+        .children((browse.watch(Some(episode))).map(|watch| episode_button(ui, watch, number)))
         .child(
             pill("Play", false, move |ui: &mut Ui| {
                 if let Some(watch) = ui.browse.watch(Some(&play)) {
-                    ui.browse.find_sources(watch, None, None);
+                    ui.watch(watch);
                 }
             })
             .label(format!("Play episode {number}, {name}")),
@@ -1424,6 +1457,8 @@ fn sources_panel(sources: &Sources, wide: f32) -> El {
     let title = &sources.watch.title;
     let what = if sources.playing.is_some() {
         "Another source carries on from where you are, for everyone."
+    } else if sources.download.is_some() {
+        "Choose where to download it from."
     } else {
         "Choose where to watch it from."
     };
@@ -1552,7 +1587,9 @@ fn sources_foot(sources: &Sources, wide: f32, pad: f32) -> El {
     let label = match (chosen, sources.trying, torrent) {
         (None, ..) if sources.at_once => "Looking for a similar source…",
         (None, ..) if sources.playing.is_some() => "Choose another source",
+        (None, ..) if sources.download.is_some() => "Choose a source to download",
         (None, ..) => "Choose a source to play",
+        _ if sources.download.is_some() => "Download",
         (_, None, _) => "Play",
         (_, Some(_), true) => "Finding people sharing it…",
         (_, Some(_), false) => "Opening it…",

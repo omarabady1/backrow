@@ -1,8 +1,12 @@
 //! Plays a torrent while it downloads, with librqbit.
 //!
-//! One torrent runs at a time, and only while its movie is open: leaving it stops everything, both
-//! ways. What was downloaded stays, and the next time carries on from there. mpv reads the movie
-//! through `TorrentStream`, so there's no web server in between.
+//! One torrent plays at a time, and leaving its movie stops it, both ways. What was downloaded
+//! stays, and the next time carries on from there. mpv reads the movie through `TorrentStream`, so
+//! there's no web server in between.
+//!
+//! Movies the person asked to download (see `downloads.rs`) go on beside it, each a `Job`. A
+//! torrent that's playing and also downloading is only opened once. `arrange` has each of them do
+//! what it should.
 
 use crate::library::{Download, Here, LOWEST_UPLOAD, Library, State};
 use crate::movie_files::MovieFiles;
@@ -16,6 +20,7 @@ use librqbit::{
     ManagedTorrentShared, Session, SessionOptions, TorrentMetadata,
     api::{Api, TorrentIdOrHash},
 };
+use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Seek, SeekFrom};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -86,6 +91,36 @@ impl Current {
     fn is_own(&self) -> bool {
         self.files.is_none()
     }
+
+    fn is_whole(&self) -> bool {
+        let here = self.handle.stats().file_progress.get(self.file).copied();
+        here.unwrap_or(0) >= self.size
+    }
+}
+
+/// A torrent the person asked to download movies from.
+struct Job {
+    found: Found,
+    files: MovieFiles,
+    /// The movies to get now. Without any it's paused.
+    wanted: BTreeSet<usize>,
+    /// Why it stopped.
+    problem: Option<String>,
+}
+
+/// How the download of one movie is going.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Going {
+    /// Looking through what's already on this PC.
+    pub checking: bool,
+    /// It has to wait for something else.
+    pub waits: bool,
+    pub here: u64,
+    /// Where it is, once it's whole.
+    pub path: Option<PathBuf>,
+    pub bytes_per_sec: u64,
+    pub people: usize,
+    pub problem: Option<String>,
 }
 
 struct Shared {
@@ -99,6 +134,10 @@ struct Shared {
     /// How many searches and downloads were started.
     starts: AtomicU64,
     current: Mutex<Option<Current>>,
+    /// By info hash.
+    jobs: Mutex<HashMap<String, Job>>,
+    /// The jobs wait: what's being watched needs the whole connection.
+    jobs_wait: AtomicBool,
     /// Starting and stopping torrents run one at a time.
     turn: tokio::sync::Mutex<()>,
     number: AtomicU64,
@@ -135,6 +174,8 @@ impl Torrents {
             session: tokio::sync::Mutex::new(None),
             starts: AtomicU64::new(0),
             current: Mutex::new(None),
+            jobs: Mutex::new(HashMap::new()),
+            jobs_wait: AtomicBool::new(false),
             turn: tokio::sync::Mutex::new(()),
             number: AtomicU64::new(0),
             moved_on: watch::Sender::new(Instant::now()),
@@ -316,6 +357,130 @@ impl Torrents {
         });
     }
 
+    /// Gets the file list of a magnet link beside whatever else goes on, until it's cancelled.
+    pub fn look_up(
+        &self,
+        magnet: String,
+        done: impl FnOnce(Result<Found, String>) + Send + 'static,
+    ) -> CancellationToken {
+        self.shared.starts.fetch_add(1, Ordering::Relaxed);
+        let (shared, stop) = (self.shared.clone(), CancellationToken::new());
+        let stopped = stop.clone();
+        self.runtime().spawn(async move {
+            tokio::select! {
+                biased;
+                () = stopped.cancelled() => {}
+                found = shared.find(magnet) => done(found),
+            }
+        });
+        stop
+    }
+
+    /// Downloads a movie into `folder`, whether it's watched or not, until `pause_job` or
+    /// `end_job`.
+    pub fn start_job(&self, found: Found, file: usize, folder: PathBuf) {
+        self.shared.starts.fetch_add(1, Ordering::Relaxed);
+        let mut jobs = self.shared.jobs.lock().unwrap();
+        let job = jobs.entry(found.info_hash.clone()).or_insert_with(|| Job {
+            found,
+            files: MovieFiles { folder },
+            wanted: BTreeSet::new(),
+            problem: None,
+        });
+        job.wanted.insert(file);
+        job.problem = None;
+        drop(jobs);
+        self.arrange();
+    }
+
+    /// Leaves the movie for later. The torrent stays ready, to go on at once.
+    pub fn pause_job(&self, info_hash: &str, file: usize) {
+        if let Some(job) = self.shared.jobs.lock().unwrap().get_mut(info_hash) {
+            job.wanted.remove(&file);
+        }
+        self.arrange();
+    }
+
+    /// The torrent has no more movies to download. `then` runs once its files are let go.
+    pub fn end_job(&self, info_hash: &str, then: impl FnOnce() + Send + 'static) {
+        self.shared.jobs.lock().unwrap().remove(info_hash);
+        let (shared, info_hash) = (self.shared.clone(), info_hash.to_string());
+        self.runtime().spawn(async move {
+            {
+                let _turn = shared.turn.lock().await;
+                shared.let_go(&info_hash).await;
+            }
+            tokio::task::spawn_blocking(then).await.ok();
+        });
+        self.go_quiet();
+    }
+
+    /// Whether the jobs wait for what's being watched.
+    pub fn hold_jobs(&self, wait: bool) {
+        self.shared.jobs_wait.store(wait, Ordering::Relaxed);
+    }
+
+    /// Whether this torrent is the one that's open.
+    pub fn is_current(&self, info_hash: &str) -> bool {
+        let current = self.shared.current.lock().unwrap();
+        let current = current.as_ref().filter(|current| !current.is_own());
+        current.is_some_and(|current| current.handle.info_hash().as_string() == info_hash)
+    }
+
+    /// Has every torrent do what it should.
+    pub fn arrange(&self) {
+        let shared = self.shared.clone();
+        self.runtime().spawn(async move {
+            // Another is at it, and is asked again soon.
+            if let Ok(_turn) = shared.turn.try_lock() {
+                shared.arrange().await;
+            }
+        });
+    }
+
+    /// None while the torrent hasn't been opened.
+    pub fn going(&self, info_hash: &str, file: usize) -> Option<Going> {
+        let jobs = self.shared.jobs.lock().unwrap();
+        let job = jobs.get(info_hash)?;
+        if job.problem.is_some() {
+            return Some(Going {
+                problem: job.problem.clone(),
+                ..Going::default()
+            });
+        }
+        let (wanted, files) = (job.wanted.len().max(1), job.files.clone());
+        drop(jobs);
+        let session = self.shared.session.try_lock().ok()?;
+        let Some(handle) = session.as_ref()?.get(hash_id(info_hash)?) else {
+            // It isn't opened before it's its turn.
+            return Some(Going {
+                waits: true,
+                ..Going::default()
+            });
+        };
+        let stats = handle.stats();
+        let live = stats.live.as_ref();
+        let here = stats.file_progress.get(file).copied().unwrap_or(0);
+        let path = handle.with_metadata(|torrent| {
+            let size = torrent.file_infos.get(file)?.len;
+            files.path(torrent, file).filter(|_| here >= size)
+        });
+        let is_wanted = (handle.only_files()).is_none_or(|files| files.contains(&file));
+        Some(Going {
+            checking: matches!(
+                stats.state,
+                librqbit::TorrentStatsState::Initializing { .. }
+            ),
+            waits: handle.is_paused() || !is_wanted,
+            here,
+            path: path.ok().flatten(),
+            // The torrent only knows how fast all of it comes.
+            bytes_per_sec: live.map_or(0, |live| live.download_speed.as_bytes()) / wanted as u64,
+            people: live.map_or(0, |live| live.snapshot.peer_stats.live as usize),
+            problem: stats.error,
+        })
+    }
+
     /// Lets mpv read the current torrent.
     pub fn opener(&self) -> OpenStream {
         let (shared, runtime) = (self.shared.clone(), self.runtime().handle().clone());
@@ -405,6 +570,7 @@ impl Drop for Torrents {
         // Writes what has arrived and says goodbye, within reason.
         runtime.block_on(async move {
             let goodbye = async {
+                shared.jobs.lock().unwrap().clear();
                 shared.stop(u64::MAX, None).await;
                 shared.close(shared.starts.load(Ordering::Relaxed)).await;
             };
@@ -448,28 +614,151 @@ impl Shared {
     }
 
     async fn apply_pause(&self) {
-        let now_playing = || {
+        let handle = {
             let current = self.current.lock().unwrap();
             current.as_ref().map(|current| current.handle.clone())
         };
-        let Some(handle) = now_playing() else { return };
+        let Some(handle) = handle else { return };
         if handle.wait_until_initialized().await.is_err() {
             return;
         }
         let _turn = self.turn.lock().await;
+        self.arrange().await;
+    }
+
+    /// Has every torrent do what it should: the one that's playing, and the jobs. It has to be the
+    /// caller's turn. One that's still looking through its files is left for the next time.
+    async fn arrange(&self) {
+        let session = match self.session_for_jobs().await {
+            Ok(Some(session)) => session,
+            Ok(None) => return,
+            Err(e) => {
+                let mut jobs = self.jobs.lock().unwrap();
+                for job in jobs.values_mut() {
+                    job.problem = Some(e.clone());
+                }
+                return;
+            }
+        };
+        let current = {
+            let current = self.current.lock().unwrap();
+            let current = current.as_ref().filter(|current| !current.is_own());
+            current.map(|current| {
+                let info_hash = current.handle.info_hash().as_string();
+                (info_hash, current.file, current.is_whole())
+            })
+        };
         let paused = self.paused.load(Ordering::Relaxed);
-        let still = now_playing().is_some_and(|now| Arc::ptr_eq(&now, &handle));
-        let session = self.session.lock().await.clone();
-        let Some(session) = session.filter(|_| still && handle.is_paused() != paused) else {
+        // What's being watched goes first.
+        let is_busy = matches!(&current, Some((.., false)) if !paused);
+        let jobs_wait = is_busy || self.jobs_wait.load(Ordering::Relaxed);
+        let mut all: Vec<(String, BTreeSet<usize>, bool)> = Vec::new();
+        for (info_hash, job) in self.jobs.lock().unwrap().iter() {
+            if !matches!(&current, Some((playing, ..)) if playing == info_hash) {
+                let runs = !job.wanted.is_empty() && !jobs_wait && job.problem.is_none();
+                all.push((info_hash.clone(), job.wanted.clone(), runs));
+            }
+        }
+        if let Some((info_hash, file, whole)) = current {
+            let jobs = self.jobs.lock().unwrap();
+            let mut wanted = BTreeSet::from([file]);
+            if let Some(job) = jobs.get(&info_hash).filter(|_| whole) {
+                wanted.extend(&job.wanted);
+            }
+            all.push((info_hash, wanted, !paused));
+        }
+        for (info_hash, wanted, runs) in all {
+            if let Err(e) = self.set_up(&session, &info_hash, &wanted, runs).await {
+                let mut jobs = self.jobs.lock().unwrap();
+                match jobs.get_mut(&info_hash) {
+                    Some(job) if job.problem.is_some() => {}
+                    Some(job) => job.problem = Some(e),
+                    None => eprintln!("Couldn't pause or carry on: {e}"),
+                }
+            }
+        }
+    }
+
+    async fn arrange_soon(&self) {
+        let _turn = self.turn.lock().await;
+        self.arrange().await;
+    }
+
+    /// The session, started if there's a job to do.
+    async fn session_for_jobs(&self) -> Result<Option<Arc<Session>>, String> {
+        let any = {
+            let jobs = self.jobs.lock().unwrap();
+            jobs.values().any(|job| !job.wanted.is_empty())
+        };
+        if any {
+            return self.session().await.map(Some);
+        }
+        Ok(self.session.lock().await.clone())
+    }
+
+    /// Has a torrent download these files, or wait.
+    async fn set_up(
+        &self,
+        session: &Arc<Session>,
+        info_hash: &str,
+        wanted: &BTreeSet<usize>,
+        runs: bool,
+    ) -> Result<(), String> {
+        let explain = |e: anyhow::Error| format!("{e:#}");
+        let known = hash_id(info_hash).and_then(|id| session.get(id));
+        // One that stopped with a problem is opened anew when the person tries again.
+        let known = known.filter(|handle| !(runs && handle.stats().error.is_some()));
+        let Some(handle) = known else {
+            let job = {
+                let jobs = self.jobs.lock().unwrap();
+                let job = jobs.get(info_hash).filter(|_| runs);
+                job.map(|job| (job.found.clone(), job.files.clone()))
+            };
+            if let Some((found, files)) = job {
+                add(session, found, files, wanted.iter().copied().collect()).await?;
+            }
+            return Ok(());
+        };
+        let stats = handle.stats();
+        match stats.state {
+            librqbit::TorrentStatsState::Initializing { .. } => return Ok(()),
+            librqbit::TorrentStatsState::Error => {
+                return Err(stats.error.unwrap_or_default());
+            }
+            _ => {}
+        }
+        let mut now = handle.only_files().unwrap_or_default();
+        now.sort_unstable();
+        if !wanted.is_empty() && !wanted.iter().eq(&now) {
+            // One that has all it wanted closed its files, and opens them again after a pause.
+            if stats.finished && !handle.is_paused() {
+                session.pause(&handle).await.map_err(explain)?;
+            }
+            let wanted = wanted.iter().copied().collect();
+            let changed = session.update_only_files(&handle, &wanted).await;
+            changed.map_err(explain)?;
+        }
+        match (runs, handle.is_paused()) {
+            (true, true) => session.unpause(&handle).await.map_err(explain),
+            (false, false) => session.pause(&handle).await.map_err(explain),
+            _ => Ok(()),
+        }
+    }
+
+    /// Takes a torrent out of the session, unless something still needs it. It has to be the
+    /// caller's turn.
+    async fn let_go(&self, info_hash: &str) {
+        let has_job = self.jobs.lock().unwrap().contains_key(info_hash);
+        let is_playing = {
+            let current = self.current.lock().unwrap();
+            let playing = current.as_ref().map(|current| current.handle.info_hash());
+            playing.is_some_and(|playing| playing.as_string() == info_hash)
+        };
+        if has_job || is_playing {
             return;
-        };
-        let done = if paused {
-            session.pause(&handle).await
-        } else {
-            session.unpause(&handle).await
-        };
-        if let Err(e) = done {
-            eprintln!("Couldn't pause or carry on: {e:#}");
+        }
+        if let (Some(session), Some(id)) = (&*self.session.lock().await, hash_id(info_hash)) {
+            session.delete(id, false).await.ok();
         }
     }
 
@@ -498,6 +787,7 @@ impl Shared {
         let mut session = self.session.lock().await;
         if self.starts.load(Ordering::Relaxed) == starts
             && self.current.lock().unwrap().is_none()
+            && self.jobs.lock().unwrap().is_empty()
             && let Some(session) = session.take()
         {
             session.stop().await;
@@ -550,7 +840,7 @@ impl Shared {
         stop: &CancellationToken,
     ) -> Result<(), String> {
         let session = self.session().await?;
-        let _turn = self.turn.lock().await;
+        let turn = self.turn.lock().await;
         self.stop_current(u64::MAX, None).await;
         if stop.is_cancelled() {
             return Ok(());
@@ -563,30 +853,14 @@ impl Shared {
             .size;
         self.paused.store(false, Ordering::Relaxed);
         let folder = self.library.start(&found.info_hash, &found.name, file);
-        let files = MovieFiles {
-            folder: folder.clone(),
-        };
-        let trackers = Magnet::parse(&found.magnet).map_or(Vec::new(), |magnet| magnet.trackers);
-        let options = AddTorrentOptions {
-            only_files: Some(vec![file]),
-            output_folder: Some(folder.to_string_lossy().into_owned()),
-            // Carries on with what an earlier time downloaded.
-            overwrite: true,
-            storage_factory: Some(files.clone().boxed()),
-            trackers: Some(trackers),
-            initial_peers: Some(found.peers),
-            ..Default::default()
-        };
-        let added = session
-            .add_torrent(AddTorrent::from_bytes(found.bytes), Some(options))
-            .await
-            .map(AddTorrentResponse::into_handle);
-        let handle = match added {
-            Ok(Some(handle)) => handle,
-            failed => {
-                self.library.end(&found.info_hash, None);
-                let why = failed.err().map(|e| format!(": {e:#}")).unwrap_or_default();
-                return Err(format!("Couldn't start the download{why}"));
+        let files = MovieFiles { folder };
+        let info_hash = found.info_hash.clone();
+        // One that's downloading already is only opened once.
+        let handle = match add(&session, found, files.clone(), vec![file]).await {
+            Ok(handle) => handle,
+            Err(e) => {
+                self.library.end(&info_hash, None);
+                return Err(e);
             }
         };
         *self.current.lock().unwrap() = Some(Current {
@@ -597,9 +871,12 @@ impl Shared {
             stop: stop.clone(),
             files: Some(files),
         });
+        self.arrange().await;
+        drop(turn);
         tokio::select! {
             () = stop.cancelled() => Ok(()),
             ready = handle.wait_until_initialized() => {
+                self.arrange_soon().await;
                 ready.map_err(|e| format!("Couldn't start the download: {e:#}"))
             }
         }
@@ -629,6 +906,10 @@ impl Shared {
             return Ok(false);
         }
         self.stop_current(u64::MAX, None).await;
+        if self.jobs.lock().unwrap().contains_key(&found.info_hash) {
+            // The torrent is open already, with the files it downloads.
+            return Ok(false);
+        }
         let trackers = Magnet::parse(&found.magnet).map_or(Vec::new(), |magnet| magnet.trackers);
         let options = AddTorrentOptions {
             // Nothing is wanted from anyone.
@@ -673,6 +954,7 @@ impl Shared {
     async fn stop(&self, upto: u64, for_copy: Option<(String, PathBuf)>) {
         let _turn = self.turn.lock().await;
         self.stop_current(upto, for_copy).await;
+        self.arrange().await;
     }
 
     async fn stop_current(&self, upto: u64, for_copy: Option<(String, PathBuf)>) {
@@ -706,10 +988,7 @@ impl Shared {
         let info_hash = ended.handle.info_hash().as_string();
         let here = self.how_much(&info_hash, &ended.handle);
         let own = ended.is_own();
-        if let Some(session) = &*self.session.lock().await {
-            let id = TorrentIdOrHash::Hash(ended.handle.info_hash());
-            session.delete(id, false).await.ok();
-        }
+        self.let_go(&info_hash).await;
         drop(ended);
         if own {
             return None;
@@ -735,6 +1014,47 @@ impl Shared {
             bytes: stats.file_progress.iter().sum(),
             progress: sum(&stats.file_progress) as f64 / sum(&sizes).max(1) as f64,
         })
+    }
+}
+
+fn hash_id(info_hash: &str) -> Option<TorrentIdOrHash> {
+    TorrentIdOrHash::parse(info_hash).ok()
+}
+
+/// Opens a torrent that's downloaded. One that's open already stays as it is.
+async fn add(
+    session: &Arc<Session>,
+    found: Found,
+    files: MovieFiles,
+    wanted: Vec<usize>,
+) -> Result<Arc<ManagedTorrent>, String> {
+    if let Some(id) = hash_id(&found.info_hash)
+        && (session.get(id)).is_some_and(|stopped| stopped.stats().error.is_some())
+    {
+        // It's another try, which begins anew.
+        session.delete(id, false).await.ok();
+    }
+    let trackers = Magnet::parse(&found.magnet).map_or(Vec::new(), |magnet| magnet.trackers);
+    let options = AddTorrentOptions {
+        only_files: Some(wanted),
+        output_folder: Some(files.folder.to_string_lossy().into_owned()),
+        // Carries on with what an earlier time downloaded.
+        overwrite: true,
+        storage_factory: Some(files.boxed()),
+        trackers: Some(trackers),
+        initial_peers: Some(found.peers),
+        ..Default::default()
+    };
+    let added = session
+        .add_torrent(AddTorrent::from_bytes(found.bytes), Some(options))
+        .await
+        .map(AddTorrentResponse::into_handle);
+    match added {
+        Ok(Some(handle)) => Ok(handle),
+        failed => {
+            let why = failed.err().map(|e| format!(": {e:#}")).unwrap_or_default();
+            Err(format!("Couldn't start the download{why}"))
+        }
     }
 }
 

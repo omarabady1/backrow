@@ -1,15 +1,19 @@
 //! Direct video links, read through the app rather than by mpv: every address on the way is
 //! checked, and a dropped connection picks up where it was. A room's host chooses the link, so it
 //! may not point into this PC's own network, unless that's where the person's own addon runs.
+//!
+//! One that the person asked to download is also saved, from its start to its end. What's saved
+//! already is played from there.
 
 use crate::addon_parse::is_playlist;
 use crate::mpv::{ByteStream, OpenStream};
 use crate::torrents::VIDEO_EXTENSIONS;
 use crate::web::{self, Answer, Ask, Fetch};
-use std::io::Read;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use url::Url;
 
@@ -26,6 +30,9 @@ const PIECE: usize = 64 * 1024;
 const AHEAD: usize = 32;
 /// A place this close ahead is read up to rather than asked for anew.
 const NEAR: u64 = 1024 * 1024;
+/// A download gets to a place this close ahead soon, so it's waited for, this long at most.
+const SOON: u64 = 4 * 1024 * 1024;
+const SOON_WAIT: Duration = Duration::from_secs(3);
 
 /// A link that was tried and works.
 #[derive(Clone)]
@@ -34,50 +41,129 @@ pub struct Link {
     pub size: u64,
     /// The file's name, as the server gives it or the address ends in.
     pub name: Option<String>,
+    /// Where it's being saved, if it is.
+    pub saved: Option<Arc<OnceLock<Saved>>>,
     allow_private: bool,
     fetch: Fetch,
+}
+
+/// A link's video on this PC, as far as it's here.
+#[derive(Debug)]
+pub struct Saved {
+    pub path: PathBuf,
+    /// How much of it is here, from its start.
+    pub here: AtomicU64,
+    /// More is arriving.
+    pub grows: AtomicBool,
+}
+
+impl Saved {
+    pub fn new(path: PathBuf) -> Saved {
+        let here = std::fs::metadata(&path).map_or(0, |file| file.len());
+        Saved {
+            path,
+            here: AtomicU64::new(here),
+            grows: AtomicBool::new(false),
+        }
+    }
+
+    pub fn here(&self) -> u64 {
+        self.here.load(Ordering::Acquire)
+    }
+
+    /// Forgets what's here, because the link is another file now.
+    pub fn start_over(&self) -> std::io::Result<()> {
+        std::fs::File::create(&self.path)?;
+        self.here.store(0, Ordering::Release);
+        Ok(())
+    }
+
+    fn arrives_soon(&self, at: u64) -> bool {
+        self.grows.load(Ordering::Relaxed) && at < self.here() + SOON
+    }
+
+    /// Reads what's here at a place. None if it isn't.
+    fn read(&self, at: u64, buffer: &mut [u8]) -> Option<usize> {
+        let here = self.here().saturating_sub(at).min(buffer.len() as u64) as usize;
+        if here == 0 {
+            return None;
+        }
+        let mut file = std::fs::File::open(&self.path).ok()?;
+        file.seek(SeekFrom::Start(at)).ok()?;
+        file.read(&mut buffer[..here]).ok().filter(|read| *read > 0)
+    }
+}
+
+/// Why a link couldn't be opened.
+pub enum NotOpened {
+    /// Another try may work: the server is busy, or there's no internet.
+    ForNow(String),
+    /// It won't work.
+    ForGood(String),
+}
+
+impl NotOpened {
+    pub fn why(self) -> String {
+        match self {
+            NotOpened::ForNow(why) | NotOpened::ForGood(why) => why,
+        }
+    }
 }
 
 /// Asks the link for its first byte, to learn whether it can be played. `is_own` says whether
 /// an address is where the person's own addon runs.
 pub fn open(url: &str, is_own: impl Fn(&Url) -> bool, fetch: &Fetch) -> Result<Link, String> {
+    try_open(url, is_own, fetch).map_err(NotOpened::why)
+}
+
+/// The same, and says whether another try could work.
+pub fn try_open(
+    url: &str,
+    is_own: impl Fn(&Url) -> bool,
+    fetch: &Fetch,
+) -> Result<Link, NotOpened> {
+    let for_good = |why: &str| NotOpened::ForGood(why.into());
     const PLAYLIST: &str = "BackRow can't play this kind of stream (HLS or DASH)";
-    let parsed = Url::parse(url).map_err(|_| "That isn't a web address")?;
+    let parsed = Url::parse(url).map_err(|_| for_good("That isn't a web address"))?;
     if is_playlist(&parsed) {
-        return Err(PLAYLIST.into());
+        return Err(for_good(PLAYLIST));
     }
     let is_private = web::is_private(&parsed);
     let allow_private = is_private && is_own(&parsed);
     if is_private && !allow_private {
         let why = "This video is on the host's own PC or home network, so it can't play here";
-        return Err(why.into());
+        return Err(for_good(why));
     }
     let ask = Ask {
         timeout: QUIET,
         range: Some((0, 0)),
     };
-    let answer = web::request(url, ask, allow_private, fetch)?;
+    let answer = web::request(url, ask, allow_private, fetch).map_err(NotOpened::ForNow)?;
     if !(200..300).contains(&answer.status) {
         let status = answer.status;
-        return Err(format!(
-            "The link didn't work (error {status}). It may have expired."
-        ));
+        let why = format!("The link didn't work (error {status}). It may have expired.");
+        return Err(match status {
+            429 | 500.. => NotOpened::ForNow(why),
+            _ => NotOpened::ForGood(why),
+        });
     }
     let kind = answer.kind.split(';').next().unwrap_or_default();
     let kind = kind.trim().to_lowercase();
     if kind.contains("mpegurl") || kind.contains("dash+xml") {
-        return Err(PLAYLIST.into());
+        return Err(for_good(PLAYLIST));
     }
     if kind.starts_with("text/") {
-        return Err("That link is a web page, not a video".into());
+        return Err(for_good("That link is a web page, not a video"));
     }
     let (206, Some(size)) = (answer.status, answer.whole) else {
-        return Err("That server doesn't allow skipping around in the video".into());
+        let why = "That server doesn't allow skipping around in the video";
+        return Err(for_good(why));
     };
     Ok(Link {
         url: url.into(),
         size,
         name: answer.name.or_else(|| name_in(&parsed)),
+        saved: None,
         allow_private,
         fetch: fetch.clone(),
     })
@@ -124,6 +210,73 @@ impl Link {
             Box::new(move || stop.store(true, Ordering::Relaxed)),
         )
     }
+}
+
+/// How saving a link ended.
+pub enum Ended {
+    Whole,
+    Stopped,
+    /// Another try may work.
+    Dropped,
+    /// The link is gone, or has become another file.
+    Gone,
+    /// It can't be saved here.
+    NotSaved(std::io::Error),
+}
+
+/// Saves the rest of a link's video, until `stopped`. `waits` has it take a break, and `limit` is
+/// how many bytes a second it may take, or 0.
+pub fn save(
+    link: &Link,
+    saved: &Saved,
+    stopped: &AtomicBool,
+    waits: &AtomicBool,
+    limit: impl Fn() -> u64,
+) -> Ended {
+    let from = saved.here();
+    if from >= link.size {
+        return Ended::Whole;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    let mut file = match options.create(true).append(true).open(&saved.path) {
+        Ok(file) => file,
+        Err(e) => return Ended::NotSaved(e),
+    };
+    let mut open = Connection::open(link, from);
+    saved.grows.store(true, Ordering::Relaxed);
+    let ended = loop {
+        if stopped.load(Ordering::Relaxed) {
+            break Ended::Stopped;
+        }
+        if waits.load(Ordering::Relaxed) {
+            saved.grows.store(false, Ordering::Relaxed);
+            // The server would end a connection that nothing is read from.
+            break Ended::Dropped;
+        }
+        let began = Instant::now();
+        match open.fill(stopped) {
+            Ok(false) => break Ended::Stopped,
+            Ok(true) => {}
+            Err(Problem::Dropped) => break Ended::Dropped,
+            Err(Problem::Gone) => break Ended::Gone,
+        }
+        let piece = open.take(PIECE);
+        if let Err(e) = file.write_all(piece) {
+            break Ended::NotSaved(e);
+        }
+        let size = piece.len() as u64;
+        let here = saved.here.fetch_add(size, Ordering::Release) + size;
+        if here >= link.size {
+            break Ended::Whole;
+        }
+        let limit = limit();
+        if limit > 0 {
+            let takes = Duration::from_secs_f64(size as f64 / limit as f64);
+            std::thread::sleep(takes.saturating_sub(began.elapsed()));
+        }
+    };
+    saved.grows.store(false, Ordering::Relaxed);
+    ended
 }
 
 struct LinkStream {
@@ -231,6 +384,26 @@ impl ByteStream for LinkStream {
     fn read(&mut self, buffer: &mut [u8]) -> Option<usize> {
         if self.at >= self.link.size {
             return Some(0);
+        }
+        let place = self.link.saved.clone();
+        if let Some(saved) = place.as_ref().and_then(|place| place.get()) {
+            let since = Instant::now();
+            loop {
+                if let Some(read) = saved.read(self.at, buffer) {
+                    self.open = None;
+                    self.at += read as u64;
+                    return Some(read);
+                }
+                if self.open.is_some()
+                    || !saved.arrives_soon(self.at)
+                    || since.elapsed() > SOON_WAIT
+                {
+                    break;
+                }
+                if !rest(Duration::from_millis(50), &self.stopped) {
+                    return None;
+                }
+            }
         }
         let mut tries = 0;
         loop {

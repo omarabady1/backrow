@@ -2,6 +2,7 @@
 //! into BackRow's own shapes. Anything missing or odd is dropped; text and lists are cut to size.
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 use url::Url;
@@ -93,7 +94,7 @@ pub struct Stream {
     pub from: StreamSource,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum StreamSource {
     Url(String),
     Torrent {

@@ -171,7 +171,9 @@ fn episode_row(ui: &Ui, panel: &Panel, episode: &Episode, width: f32) -> El {
         tag("Playing")
     } else {
         pill("Play", false, move |ui: &mut Ui| {
-            ui.change_to(watch.clone());
+            if !ui.play_download(&watch) {
+                ui.change_to(watch.clone());
+            }
         })
         .h(30.0)
         .px(12.0)
@@ -593,7 +595,7 @@ pub fn closed_sheet(ui: &Ui, closed: &Closed, width: f32, height: f32) -> El {
             );
         } else if download.state == State::Kept {
             body.push(words(
-                "Your copy is kept. You'll find it under Downloads and settings.",
+                "Your copy is kept. You'll find it under Downloads.",
                 ink::muted(),
             ));
         }
@@ -640,6 +642,18 @@ pub fn question_card(ui: &Ui, question: &Question) -> El {
             name.clone(),
             "Delete",
         ),
+        Question::DeleteOne {
+            name, done: true, ..
+        } => (
+            "Delete this movie from this PC?".into(),
+            name.clone(),
+            "Delete",
+        ),
+        Question::DeleteOne { name, .. } => (
+            "Cancel this download?".into(),
+            format!("{name}. What's here of it is deleted."),
+            "Cancel download",
+        ),
         Question::JoinOther(_) => (
             "Leave this party for another?".into(),
             "You opened an invite to a different party. Everyone here stays, and you can come back \
@@ -662,10 +676,10 @@ pub fn question_card(ui: &Ui, question: &Question) -> El {
                 .gap(8.0)
                 .child(pill(yes, true, |ui: &mut Ui| ui.answer_yes()))
                 .child(pill(
-                    if matches!(question, Question::Leave | Question::JoinOther(_)) {
-                        "Stay"
-                    } else {
-                        "Cancel"
+                    match question {
+                        Question::Leave | Question::JoinOther(_) => "Stay",
+                        Question::DeleteOne { done: false, .. } => "Keep downloading",
+                        _ => "Cancel",
                     },
                     false,
                     |ui: &mut Ui| ui.question = None,

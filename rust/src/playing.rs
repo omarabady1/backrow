@@ -45,6 +45,13 @@ pub struct Used {
 }
 
 impl Used {
+    pub fn of(source: &Source, from: Option<PickedFrom>) -> Used {
+        Used {
+            key: source.key(),
+            from,
+        }
+    }
+
     /// Which of an addon's sources it is.
     pub fn find(&self, addon_id: &str, streams: &[Stream]) -> Option<usize> {
         let same = streams.iter().position(|s| is_same(&s.from, &self.key));

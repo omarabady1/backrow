@@ -1,6 +1,6 @@
-//! Shares a movie as a torrent on this PC only, for trying the player's torrents without the
-//! internet: `cargo run --example share -- MOVIE [KB_PER_SEC]`. Prints the magnet link, then
-//! shares until it's stopped.
+//! Shares a movie, or a folder of them, as a torrent on this PC only, for trying the player's
+//! torrents without the internet: `cargo run --example share -- MOVIE [KB_PER_SEC]`. Prints the
+//! magnet link, then shares until it's stopped.
 
 use librqbit::{
     AddTorrent, AddTorrentOptions, CreateTorrentOptions, ListenerOptions, Session, SessionOptions,
@@ -31,7 +31,11 @@ async fn main() -> anyhow::Result<()> {
     )
     .await?;
 
-    let folder = movie.parent().expect("a file in a folder").to_path_buf();
+    let folder = if movie.is_dir() {
+        movie
+    } else {
+        movie.parent().expect("a file in a folder").to_path_buf()
+    };
     let session = Session::new_with_opts(
         folder.clone(),
         SessionOptions {
