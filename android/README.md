@@ -19,6 +19,8 @@ is the Windows app's own Rust code.
   `Sound.kt` has the movie give way to calls and pulled-out headphones, and follow their buttons.
 - `Updates.kt` in `shared/` and `compose/` finds, downloads and installs newer versions, with the
   Windows app's own `releases.rs` doing the first two.
+- `DownloadService.kt` keeps the app going, with a notification, while something the person asked
+  for downloads. What a party downloads waits while the app isn't on screen.
 - `compose/` is the screens. `Areas.kt` is the other end of `view/`, and a file such as `Movie.kt`
   has an area's data and commands.
 - `Motion.kt` has the ways everything comes, goes and moves, at the Windows app's own pace.

@@ -4,6 +4,7 @@ use crate::addon_parse::{self as parse, Day, Details};
 use crate::app::{Glue, Question};
 use crate::browse::{Browse, row_key};
 use crate::catalog::{Category, kind_name, row_title, season_name, seasons};
+use crate::playing::Watch;
 use crate::watching::{Offer, Watched};
 use serde::{Deserialize, Serialize};
 
@@ -237,6 +238,10 @@ pub struct Title {
     problem: Option<String>,
     /// "Play S1 E2"
     play: String,
+    /// "Download S1 E2"
+    download: String,
+    /// The movie or the episode that these are for.
+    next: String,
     episodes: Option<Episodes>,
     /// Which addon the details are from.
     from: Option<String>,
@@ -307,7 +312,15 @@ pub fn title(app: &Glue) -> Option<Title> {
         details.and_then(|details| details.runtime.clone()),
         genres.filter(|genres| !genres.is_empty()),
     ];
+    let next = browse.next_episode();
+    let named = |what: &str| match next {
+        Some(episode) => format!("{what} S{} E{}", episode.season, episode.episode),
+        None => what.into(),
+    };
     Some(Title {
+        play: named("Play"),
+        download: named("Download"),
+        next: next.map_or(&card.id, |episode| &episode.id).clone(),
         kind: card.kind,
         id: card.id,
         name: card.name,
@@ -320,10 +333,6 @@ pub fn title(app: &Glue) -> Option<Title> {
         cast: details.map_or(Vec::new(), |details| details.cast.clone()),
         ready: details.is_some(),
         problem: problem.cloned(),
-        play: match browse.next_episode() {
-            Some(episode) => format!("Play S{} E{}", episode.season, episode.episode),
-            None => "Play".into(),
-        },
         episodes: details
             .filter(|details| !details.episodes.is_empty())
             .map(|details| list(&details.episodes, open.season)),
@@ -397,6 +406,10 @@ pub enum Command {
     },
     /// The open title, or one of its episodes.
     Play {
+        episode: Option<String>,
+    },
+    /// The same, to have it on the phone.
+    Download {
         episode: Option<String>,
     },
     CarryOn {
@@ -476,6 +489,20 @@ fn ask_again(app: &mut Glue) {
     }
 }
 
+/// The open title, or this episode of it.
+fn meant(browse: &Browse, episode: Option<String>) -> Option<Watch> {
+    let episode = match episode {
+        None => browse.next_episode(),
+        Some(id) => {
+            let details = browse.open.as_ref().and_then(|open| open.details.as_ref());
+            let details = details.and_then(|details| details.as_ref().ok());
+            let all = details.map_or(&[][..], |details| &details.episodes);
+            all.iter().find(|episode| episode.id == id)
+        }
+    };
+    browse.watch(episode)
+}
+
 pub fn take(app: &mut Glue, command: Command) {
     let row = |browse: &Browse, key: &str| {
         let mut rows = browse.rows.iter();
@@ -524,18 +551,13 @@ pub fn take(app: &mut Glue, command: Command) {
             }
         }
         Command::Play { episode } => {
-            let browse = &app.browse;
-            let episode = match episode {
-                None => browse.next_episode(),
-                Some(id) => {
-                    let details = browse.open.as_ref().and_then(|open| open.details.as_ref());
-                    let details = details.and_then(|details| details.as_ref().ok());
-                    let all = details.map_or(&[][..], |details| &details.episodes);
-                    all.iter().find(|episode| episode.id == id)
-                }
-            };
-            if let Some(watch) = browse.watch(episode) {
-                app.browse.find_sources(watch, None, None);
+            if let Some(watch) = meant(&app.browse, episode) {
+                app.watch(watch);
+            }
+        }
+        Command::Download { episode } => {
+            if let Some(watch) = meant(&app.browse, episode) {
+                app.choose_download(watch);
             }
         }
         Command::CarryOn { key } => app.carry_on(&key),
@@ -557,7 +579,9 @@ pub fn take(app: &mut Glue, command: Command) {
                     episode,
                 ))
             });
-            if let Some(watch) = watch {
+            if let Some(watch) = watch
+                && !app.play_download(&watch)
+            {
                 app.change_to(watch);
             }
         }

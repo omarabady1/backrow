@@ -8,6 +8,7 @@
 mod addons;
 mod browse;
 mod chat;
+mod downloads;
 mod movie;
 mod party;
 mod settings;
@@ -21,6 +22,7 @@ pub(crate) fn say_playing(app: &Glue, told: &Said) {
     told.say("movie", &movie::shows(app));
     told.say("clock", &movie::clock(app));
     told.say("download", &movie::download(app));
+    told.say("downloads", &downloads::shows(app));
     told.say("party", &party::shows(app));
     told.say("chat", &chat::shows(app));
     told.say("subtitles", &subtitles::shows(app));
@@ -50,6 +52,7 @@ pub(crate) fn take(app: &mut Glue, area: &str, command: &str) -> serde_json::Res
         "chat" => chat::take(app, serde_json::from_str(command)?),
         "subtitles" => subtitles::take(app, serde_json::from_str(command)?),
         "browse" => browse::take(app, serde_json::from_str(command)?),
+        "downloads" => downloads::take(app, serde_json::from_str(command)?),
         "sources" => sources::take(app, serde_json::from_str(command)?),
         "addons" => addons::take(app, serde_json::from_str(command)?),
         "settings" => settings::take(app, serde_json::from_str(command)?),

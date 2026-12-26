@@ -22,19 +22,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import app.backrow.phone.MovieFolder
 
-/** Downloads and settings, as `view/settings.rs` has them. */
+/** The settings, as `view/settings.rs` has them. */
 data class SettingsPage(
     val name: String = "",
-    val downloads: List<Kept> = emptyList(),
-    /** How much room they take together. */
-    val total: String = "",
     val alwaysKeep: Boolean = false,
     /** Where new downloads go, in words: "Downloads/BackRow". */
     val folder: String = "",
@@ -70,7 +66,7 @@ private fun inWords(path: String): String {
     }
 }
 
-private fun org.json.JSONObject.kept() = Kept(
+fun org.json.JSONObject.kept() = Kept(
     id = getString("id"),
     name = getString("name"),
     line = getString("line"),
@@ -83,8 +79,6 @@ object Settings {
         if (json == null) return@Area SettingsPage()
         SettingsPage(
             name = json.getString("name"),
-            downloads = json.list("downloads") { it.kept() },
-            total = json.getString("total"),
             alwaysKeep = json.getBoolean("always_keep"),
             folder = inWords(json.getString("folder")),
             folderPicked = json.getBoolean("folder_picked"),
@@ -111,7 +105,7 @@ object Settings {
 private val UploadLimits = listOf(16, 50, 100, 250, 500, 1000)
 
 @Composable
-fun SettingsScreen(folder: MovieFolder, askToDelete: (Kept) -> Unit) = Box(
+fun SettingsScreen(folder: MovieFolder) = Box(
     Modifier
         .fillMaxSize()
         .background(Ink.page)
@@ -127,33 +121,8 @@ fun SettingsScreen(folder: MovieFolder, askToDelete: (Kept) -> Unit) = Box(
             .fillMaxWidth(),
         Arrangement.spacedBy(10.dp),
     ) {
-        Loud("Downloads", 40)
+        Loud("Settings", 40)
         s.problem?.let { Words(it, 15, Ink.warning, 500) }
-        if (s.downloads.isEmpty()) {
-            Block { Words("Nothing downloaded yet. Movies from your parties show up here.", 15) }
-        } else {
-            Words("${s.total} on this phone", 15)
-            for (movie in s.downloads) DownloadBlock(movie, askToDelete)
-        }
-        Block {
-            SwitchLine(
-                "Always keep",
-                "When a party ends you choose to keep or delete your copy. Without an answer it's " +
-                    "deleted after 7 days. Turn this on to keep every movie without being asked.",
-                s.alwaysKeep,
-                Settings::alwaysKeep,
-            )
-        }
-        Block {
-            Words("New movies go in", 17, Ink.text, 700)
-            Words(s.folder, 15, Ink.text)
-            Words("Movies that are already here stay where they are.", 14)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("Change folder") { folder.pick() }
-                if (s.folderPicked) Pill("Use Downloads") { folder.reset() }
-            }
-        }
-        Loud("Settings", 40, Modifier.padding(top = 18.dp))
         Block {
             var name by rememberSaveable(s.name) { mutableStateOf(s.name) }
             val focus = LocalFocusManager.current
@@ -175,6 +144,27 @@ fun SettingsScreen(folder: MovieFolder, askToDelete: (Kept) -> Unit) = Box(
                 },
             ) { name = it }
         }
+        val downloads by Downloads.now.collectAsState()
+        WideButton("Downloads · ${downloads.total}", Paint.Dark, press = Downloads::open)
+        Block {
+            SwitchLine(
+                "Always keep",
+                "When a party ends you choose to keep or delete your copy. Without an answer it's " +
+                    "deleted after 7 days. Turn this on to keep every movie without being asked. " +
+                    "What you download yourself always stays.",
+                s.alwaysKeep,
+                Settings::alwaysKeep,
+            )
+        }
+        Block {
+            Words("New movies go in", 17, Ink.text, 700)
+            Words(s.folder, 15, Ink.text)
+            Words("Movies that are already here stay where they are.", 14)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Change folder") { folder.pick() }
+                if (s.folderPicked) Pill("Use Downloads") { folder.reset() }
+            }
+        }
         Block {
             Words("Download speed", 17, Ink.text, 700)
             Words("The most a torrent may take of your internet.", 14)
@@ -188,26 +178,5 @@ fun SettingsScreen(folder: MovieFolder, askToDelete: (Kept) -> Unit) = Box(
         }
         UpdateSetting()
         LicensesSetting()
-    }
-}
-
-/** One that waits for an answer is pink. */
-@Composable
-private fun DownloadBlock(movie: Kept, askToDelete: (Kept) -> Unit) = Column(
-    Modifier
-        .fillMaxWidth()
-        .clip(Corner)
-        .background(if (movie.asks) Ink.pink else Ink.waiting)
-        .padding(20.dp),
-    Arrangement.spacedBy(12.dp),
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Words(movie.name, 16, if (movie.asks) Ink.page else Ink.text, 700)
-        Words(movie.line, 14, if (movie.asks) Ink.page else Ink.muted)
-    }
-    if (movie.inUse) return@Column
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (movie.asks) Pill("Keep it", Paint.Red) { Settings.keep(movie.id) }
-        Pill("Delete") { askToDelete(movie) }
     }
 }

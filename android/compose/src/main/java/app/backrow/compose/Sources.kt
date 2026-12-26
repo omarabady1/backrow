@@ -47,6 +47,8 @@ data class SourceSheet(
     val title: String,
     /** Another source of what's playing. */
     val isPlaying: Boolean,
+    /** It's to have it on the phone, not to watch it now. */
+    val isDownload: Boolean,
     /** Nothing until it's known which addons to ask. */
     val addons: List<SourceAddon>?,
     val rights: Boolean,
@@ -84,6 +86,7 @@ object Sources {
             SourceSheet(
                 title = it.getString("title"),
                 isPlaying = it.getBoolean("is_playing"),
+                isDownload = it.getBoolean("is_download"),
                 addons = it.optJSONArray("addons")?.map { addon ->
                     SourceAddon(
                         addon.getString("name"),
@@ -129,10 +132,10 @@ object Sources {
 fun SourcesOver(sheet: SourceSheet, stage: Stage, openAddons: () -> Unit) = SidePanel(Sources::close) {
     Head(sheet.title, "Close sources", Sources::close)
     Words(
-        if (sheet.isPlaying) {
-            "Another source carries on from where you are, for everyone."
-        } else {
-            "Choose where to watch it from."
+        when {
+            sheet.isPlaying -> "Another source carries on from where you are, for everyone."
+            sheet.isDownload -> "Choose where to download it from."
+            else -> "Choose where to watch it from."
         },
         14,
         modifier = Modifier.padding(horizontal = Edge),
@@ -172,7 +175,7 @@ private fun ColumnScope.SourceList(
     ) {
         when {
             addons == null -> item { Words("Looking for sources…", 15) }
-            addons.isEmpty() -> item { NoSources(sheet.isPlaying, stage, openAddons) }
+            addons.isEmpty() -> item { NoSources(sheet, stage, openAddons) }
             else -> addons.forEachIndexed { at, addon ->
                 item { Words(addon.name, 16, Ink.text, 700, Modifier.padding(top = 8.dp)) }
                 itemsIndexed(addon.streams, { i, _ -> place(at, i) }) { i, source ->
@@ -185,18 +188,23 @@ private fun ColumnScope.SourceList(
 }
 
 @Composable
-private fun NoSources(isPlaying: Boolean, stage: Stage, openAddons: () -> Unit) = Block {
+private fun NoSources(sheet: SourceSheet, stage: Stage, openAddons: () -> Unit) = Block {
     Words(
-        "None of your addons supplies video for this. You can play a file from your phone, or add " +
-            "an addon that has it.",
+        "None of your addons supplies video for this. " + if (sheet.isDownload) {
+            "You can add an addon that has it."
+        } else {
+            "You can play a file from your phone, or add an addon that has it."
+        },
         15,
         Ink.text,
     )
     // The addons open over the browsing screens only.
-    if (!isPlaying) {
-        WideButton("Use a file on your phone", Paint.Pink) {
-            Sources.close()
-            stage.pick { Movies.open(it, forTitle = true) }
+    if (!sheet.isPlaying) {
+        if (!sheet.isDownload) {
+            WideButton("Use a file on your phone", Paint.Pink) {
+                Sources.close()
+                stage.pick { Movies.open(it, forTitle = true) }
+            }
         }
         WideButton("Open addons", Paint.Dark) {
             Sources.close()

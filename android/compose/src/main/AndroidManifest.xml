@@ -7,6 +7,11 @@
     <!-- For the app's own updates. With the second, Android 12 and later doesn't ask each time. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- For downloads that go on while the app isn't on screen, and a notification of how far. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!--
       The app saves in Downloads without asking. These are for another folder the person chooses,
       and for Downloads before Android 11.
@@ -43,6 +48,11 @@
                 <data android:scheme="backrow" android:host="r" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <receiver
             android:name="app.backrow.phone.UpdateReceiver"

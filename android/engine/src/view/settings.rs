@@ -1,9 +1,8 @@
-//! The person's name, the movies on this phone, and how much of the internet they take:
-//! `Settings.kt`.
+//! The person's name, where movies go and how much of the internet they take: `Settings.kt`.
 
 use super::movie::{Limit, limits};
 use crate::app::Glue;
-use crate::library::{Download, State, size};
+use crate::library::{Download, State};
 use crate::sync::now_ms;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -11,9 +10,6 @@ use std::path::PathBuf;
 #[derive(Serialize)]
 pub struct Page {
     name: String,
-    downloads: Vec<Kept>,
-    /// How much room they take together.
-    total: String,
     always_keep: bool,
     /// Where new downloads go.
     folder: PathBuf,
@@ -28,7 +24,7 @@ pub struct Page {
 }
 
 #[derive(Serialize)]
-struct Kept {
+pub struct Kept {
     id: String,
     name: String,
     /// "1.4 GB, 45% downloaded · Deleted in 5 days unless you keep it"
@@ -48,7 +44,7 @@ fn days_left(at: u64) -> String {
     }
 }
 
-fn kept(download: &Download) -> Kept {
+pub fn kept(download: &Download) -> Kept {
     let state = match (download.state, download.delete_at) {
         (State::Active, _) => "In use".to_string(),
         (State::Pending, Some(at)) => format!("Deleted {} unless you keep it", days_left(at)),
@@ -66,11 +62,8 @@ fn kept(download: &Download) -> Kept {
 
 pub fn shows(app: &Glue) -> Page {
     let settings = app.library.settings();
-    let downloads = app.library.downloads();
     Page {
         name: app.name(),
-        total: size(downloads.iter().map(|d| d.size_bytes).sum()),
-        downloads: downloads.iter().map(kept).collect(),
         always_keep: settings.always_keep,
         folder: app.library.folder(),
         folder_picked: settings.folder.is_some(),

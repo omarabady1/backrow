@@ -7,8 +7,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import app.backrow.phone.Stage
 import app.backrow.phone.Updates
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 class MovieActivity : ComponentActivity() {
     private val stage = Stage(this)
@@ -23,19 +29,30 @@ class MovieActivity : ComponentActivity() {
         val problem = stage.start()
         Updates.start(this)
         setContent { BackRow(stage, problem) }
+        lifecycleScope.launch {
+            // Each time the app is back on screen too, because Android may have ended it meanwhile.
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                Downloads.now.map { it.goesOn }.distinctUntilChanged().collect { goesOn ->
+                    if (goesOn) DownloadService.start(this@MovieActivity)
+                }
+            }
+        }
         // Made again, or opened from the list of apps, it still has the link of the last time.
         val again = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        if (savedInstanceState == null && !again) invitedBy(intent)
+        if (savedInstanceState == null && !again) openedBy(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        invitedBy(intent)
+        openedBy(intent)
     }
 
     /** The website opens the app with `backrow://r/CODE#t=TOKEN`. */
-    private fun invitedBy(intent: Intent) {
-        if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(Party::invited)
+    private fun openedBy(intent: Intent) {
+        when (intent.action) {
+            Intent.ACTION_VIEW -> intent.dataString?.let(Party::invited)
+            DownloadService.SHOW -> Downloads.open()
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -48,6 +65,7 @@ class MovieActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        DownloadService.isShown = true
         stage.shown(true)
     }
 
@@ -58,6 +76,7 @@ class MovieActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        DownloadService.isShown = false
         stage.shown(false)
         super.onStop()
     }

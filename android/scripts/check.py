@@ -301,6 +301,102 @@ def quick():
     picture("27-closed")
 
 
+def saved():
+    """The movies that were downloaded, whole or not."""
+    return "sample.mkv" in shell("ls -R /sdcard/Download/BackRow")
+
+
+def notices():
+    """What the app says in notifications."""
+    said = shell("dumpsys notification --noredact")
+    ours = said[:said.find("mArchive")].split("NotificationRecord(")
+    ours = [one for one in ours if f"pkg={package} " in one]
+    return " ".join(re.findall(r"android\.(?:title|text)=\S+ \((.*)\)", "\n".join(ours)))
+
+
+def wait_for(holds, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        if holds():
+            return True
+        time.sleep(1)
+    return False
+
+
+def download():
+    need("Download")
+    need("A torrent")
+    if not any(words == "Download" for words, _ in nodes()[-3:]):
+        problems.append("the button under the sources doesn't say Download")
+    picture("30-sources")
+    need("I have the rights to share and watch this")
+    need("Download")
+    time.sleep(3)
+
+
+def downloads():
+    """A download that waits for Wi-Fi, goes on while the app isn't on screen, plays and is deleted,
+    and one that's watched while it's on its way."""
+    need("Search")
+    write("Search movies and shows", "lighthouse")
+    time.sleep(4)
+    need("Lighthouse")
+    time.sleep(3)
+    shell("svc wifi disable")
+    time.sleep(5)
+    download()
+    picture("31-waits")
+    expect("it doesn't wait for Wi-Fi", find("Waits for Wi-Fi"))
+    expect("there's no way to use mobile data", find("Use mobile data"))
+    need("Pause")
+    expect("it can't be paused", find("Paused"))
+    need("Resume")
+    shell("input keyevent HOME")
+    shell("svc wifi enable")
+    expect("a notification doesn't show how far it is", wait_for(lambda: "% ·" in notices(), 60))
+    shell("cmd statusbar expand-notifications")
+    time.sleep(2)
+    picture("32-notification")
+    shell("cmd statusbar collapse")
+    expect("it doesn't go on while the app isn't on screen", wait_for(lambda: "Downloaded" in notices(), 90))
+    print("NOTIFICATIONS", notices())
+    print(shell(f"am start -W -n {activity}"))
+    time.sleep(3)
+    picture("33-downloaded")
+    need("Downloaded")
+    time.sleep(2)
+    picture("34-page")
+    need("Play")
+    time.sleep(10)
+    expect("a downloaded movie doesn't show", has_movie("35-from-the-file"))
+    shell("input keyevent BACK")
+    time.sleep(3)
+    need("Delete")
+    picture("36-asks")
+    need("Delete it")
+    time.sleep(3)
+    expect("a deleted movie is still there", not saved())
+    picture("37-deleted")
+    shell("input keyevent BACK")
+    time.sleep(2)
+
+    download()
+    picture("38-on-its-way")
+    need("Play")
+    time.sleep(10)
+    expect("a movie doesn't show while it's downloaded", has_movie("39-meanwhile"))
+    shell("input keyevent BACK")
+    expect("it didn't go on after the movie was left", find("Downloaded", 30))
+    # The way there from Home.
+    shell("input keyevent BACK")
+    time.sleep(2)
+    need("Home")
+    need("Downloads")
+    need("Delete")
+    need("Delete it")
+    expect("the list isn't empty again", find("Nothing downloaded yet.*"))
+
+
 def movie():
     """A movie, from a torrent, with a friend."""
     need("Search")
@@ -434,11 +530,14 @@ def settings():
     need("Settings")
     time.sleep(1)
     picture("18-settings")
+    need("Downloads · .*")
+    time.sleep(1)
+    picture("19-downloads")
     expect("the download isn't in the list", any("sample.mkv" in words for words, _ in nodes()))
 
 
 # Each from the start, so one that gets stuck doesn't keep the others from being tried.
-for part in (addon, quick, movie, show, settings, folder):
+for part in (addon, quick, downloads, movie, show, settings, folder):
     open_app()
     try:
         part()

@@ -147,13 +147,14 @@ private fun Top(home: Home) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     }
     Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
         Row(
-            Modifier.padding(Edge, if (short) 10.dp else 14.dp),
+            Modifier.padding(Edge, if (short) 4.dp else 8.dp, 8.dp, if (short) 4.dp else 8.dp),
             Arrangement.spacedBy(10.dp),
             Alignment.CenterVertically,
         ) {
             Mark()
             Loud("Back Row", 26)
-            if (short) Categories(home, PaddingValues(start = 10.dp))
+            Box(Modifier.weight(1f)) { if (short) Categories(home, PaddingValues(start = 10.dp)) }
+            DownloadsButton()
         }
         if (!short) Categories(home, PaddingValues(horizontal = Edge))
         val clear = when {

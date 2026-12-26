@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -52,6 +54,7 @@ fun TitleScreen(title: Title, stage: Stage) = BoxWithConstraints(
     val short = maxHeight < SHORT
     // What's there from the start waits for the cover, and what comes later has waited enough.
     val after = if (remember { title.ready }) 200L else 0L
+    val downloads by Downloads.now.collectAsState()
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 40.dp),
@@ -90,7 +93,13 @@ fun TitleScreen(title: Title, stage: Stage) = BoxWithConstraints(
                 }
             }
             items(all.episodes, { it.id }) {
-                EpisodeLine(it, softly().page()) { Browse.play(it.id) }
+                val one = downloads.asked.find { one -> one.key == title.key(it.id) }
+                EpisodeLine(
+                    it,
+                    softly().page(),
+                    beside = { EpisodeDownload(it, one) },
+                    under = { EpisodeProgress(one) },
+                ) { Browse.play(it.id) }
             }
         }
         title.from?.let {
@@ -165,6 +174,7 @@ private fun Head(title: Title, stage: Stage, cover: Dp) = Column(
             WideButton(title.play, Paint.Red, Modifier.fillMaxWidth().alpha(strength)) {
                 if (title.ready) Browse.play()
             }
+            if (title.ready) TitleDownload(title)
         }
         WideButton("Use a file on your phone", Paint.Dark) {
             stage.pick { Movies.open(it, forTitle = true) }
@@ -201,16 +211,29 @@ fun EpisodeLine(
     episode: Episode,
     modifier: Modifier = Modifier,
     playing: Boolean = false,
+    /** What's at its end, and under it. */
+    beside: @Composable () -> Unit = {},
+    under: @Composable () -> Unit = {},
     press: () -> Unit,
-) = Row(
+) = Column(
     modifier
         .padding(vertical = 5.dp)
+        .fillMaxWidth()
         .clip(Corner)
         .background(changing(if (playing) Ink.accent else Ink.waiting))
         .clickable(role = Role.Button, onClickLabel = "Play", onClick = press)
+        .animateContentSize(settles(TRAVELS))
         .padding(10.dp),
-    Arrangement.spacedBy(14.dp),
 ) {
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        About(episode, playing)
+        beside()
+    }
+    under()
+}
+
+@Composable
+private fun RowScope.About(episode: Episode, playing: Boolean) {
     Picture(
         episode.picture,
         Modifier

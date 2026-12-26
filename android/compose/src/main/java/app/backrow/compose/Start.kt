@@ -153,6 +153,8 @@ fun BackRow(stage: Stage, problem: String) {
 private fun Browsing(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Unit) {
     SharedTransitionLayout { Titles(tab, problem, stage, show) }
     // Over a poster that's still on its way.
+    val downloads by Downloads.isOpen.collectAsState()
+    ComesOver(Unit.takeIf { downloads }) { DownloadsScreen() }
     val addons by Addons.now.collectAsState()
     ComesOver(addons) { AddonsScreen(it) }
 }
@@ -190,7 +192,6 @@ private fun SharedTransitionScope.Titles(
 /** The tabs, and the page of the one that's picked. */
 @Composable
 private fun Pages(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Unit) {
-    var deleting by remember { mutableStateOf<Kept?>(null) }
     val title by Browse.title.collectAsState()
     val tabs = rememberSaveableStateHolder()
     val toTop = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
@@ -218,7 +219,7 @@ private fun Pages(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Unit) 
                 tabs.SaveableStateProvider(it) {
                     when (it) {
                         Tab.Search -> SearchScreen(stage)
-                        Tab.Settings -> SettingsScreen(stage.folder) { deleting = it }
+                        Tab.Settings -> SettingsScreen(stage.folder)
                         else -> HomeScreen(toTop, Addons::open)
                     }
                 }
@@ -253,18 +254,6 @@ private fun Pages(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Unit) 
             stage.folder::forget,
             accept = stage.folder::allow,
         )
-    }
-    Comes(deleting) {
-        Ask(
-            "Delete this movie?",
-            "${it.name} is taken off this phone. To watch it again, it's downloaded again.",
-            "Delete it",
-            "Keep it here",
-            { deleting = null },
-        ) {
-            Settings.delete(it.id)
-            deleting = null
-        }
     }
 }
 
@@ -308,7 +297,10 @@ private fun Questions(movie: Movie) {
     val data = download?.waitsForWifi
     val torrent = movie.torrent
     val ended = settings.ended
+    val deleting by Downloads.deleting.collectAsState()
+    val deletion = deleting
     val question: (@Composable () -> Unit)? = when {
+        deletion != null -> asking { DeletionCard(deletion) }
         data != null && !waits -> asking {
             Ask(
                 "Use mobile data?",
@@ -333,7 +325,7 @@ private fun Questions(movie: Movie) {
         ended != null && !movie.isOpen -> asking {
             Ask(
                 "Keep this movie?",
-                "${ended.name} · ${ended.line}. You can also decide later, in Settings.",
+                "${ended.name} · ${ended.line}. You can also decide later, in Downloads.",
                 "Keep it",
                 "Decide later",
                 Settings::forgetEnded,

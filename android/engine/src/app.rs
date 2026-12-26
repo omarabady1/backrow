@@ -5,6 +5,7 @@
 use crate::addons::Addons;
 use crate::browse::Browse;
 use crate::catalog::Category;
+use crate::downloads::{Item, find};
 use crate::engine::{Command, Engine, Playing, Snapshot};
 use crate::library::{Download, Library, Settings};
 use crate::mpv::Mpv;
@@ -111,6 +112,7 @@ impl App {
             ended: None,
             file_title: None,
             tries: 0,
+            opening_download: None,
             watched: None,
             noted: Instant::now(),
             connection: Connection::default(),
@@ -203,8 +205,13 @@ pub(crate) struct Connection {
     hidden: bool,
     /// The movie the person allowed to download even so.
     allowed: Option<String>,
+    /// And that everything they asked to download may, until there's Wi-Fi again.
+    allows_all: bool,
     /// The download was paused for one of these, not by the person.
     held: bool,
+    /// Whether what they asked to download may use the connection, as the player was told last.
+    /// None until it's known what the phone is on.
+    told: Option<bool>,
 }
 
 pub(crate) struct Glue {
@@ -224,6 +231,8 @@ pub(crate) struct Glue {
     file_title: Option<PlayingTitle>,
     /// Counts the tries to play a title.
     tries: u32,
+    /// The download that's about to play, with the number of the try.
+    opening_download: Option<(u32, Item)>,
     /// How far the open movie got, as last seen, and when that was last saved.
     watched: Option<Watched>,
     noted: Instant,
@@ -292,7 +301,8 @@ impl Glue {
                 || self.s.opening_room != before.opening_room
                 || self.s.room.is_some() != before.room.is_some()
                 || ended(&self.s) != ended(&before)
-                || answered(&self.s) != answered(&before);
+                || answered(&self.s) != answered(&before)
+                || self.s.downloads.len() != before.downloads.len();
             self.follow_player(&before);
             let me = |s: &Snapshot| s.room.as_ref().and_then(|room| room.me()?.ready);
             if self.s.playing != before.playing || me(&self.s) != me(&before) {
@@ -346,6 +356,20 @@ impl Glue {
                 (Err(_), None) => {}
             }
         }
+        if let Some((number, answer)) = self.s.answer.clone()
+            && let Some((_, item)) = self.opening_download.take_if(|(own, _)| *own == number)
+        {
+            match answer {
+                Ok(source) => self.browse.plays_from(&source, item.watch, item.picked),
+                Err(problem) => {
+                    // Another source may work.
+                    self.browse.find_sources(item.watch, None, None);
+                    if let Some(sources) = &mut self.browse.sources {
+                        sources.problem = Some(problem);
+                    }
+                }
+            }
+        }
         // A file of their own for a title: the player can offer the title's other sources.
         if self.s.source != before.source
             && let Some(source @ Source::File { .. }) = &self.s.source
@@ -380,18 +404,28 @@ impl Glue {
     }
 
     /// A download of the open movie waits while the phone's internet costs by the megabyte, until
-    /// the person says it's fine, and while the app isn't on screen.
+    /// the person says it's fine, and while the app isn't on screen. What they asked to download
+    /// only minds the first.
     fn mind_connection(&mut self) {
+        let allows = self
+            .connection
+            .told
+            .map(|_| !self.are_downloads_waiting_for_wifi());
+        if allows != self.connection.told {
+            self.connection.told = allows;
+            self.send(Command::AllowDownloads(allows == Some(true)));
+        }
         let Some(download) = self.s.download else {
             self.connection.held = false;
             return;
         };
-        let holds = self.is_waiting_for_wifi() || self.connection.hidden;
+        let hidden = self.connection.hidden && !self.is_playing_a_download();
+        let holds = self.is_waiting_for_wifi() || hidden;
         if holds && !download.paused {
             self.connection.held = true;
-            self.send(Command::PauseDownload(true));
+            self.send(Command::HoldDownload(true));
         } else if !holds && std::mem::take(&mut self.connection.held) && download.paused {
-            self.send(Command::PauseDownload(false));
+            self.send(Command::HoldDownload(false));
         }
     }
 
@@ -401,9 +435,24 @@ impl Glue {
         let playing = self.s.source.as_ref();
         let whole = self.s.download.is_some_and(|download| download.part >= 1.0);
         self.connection.metered
+            && !(self.connection.allows_all && self.is_playing_a_download())
             && self.s.download.is_some()
             && !whole
             && self.connection.allowed != playing.map(Source::key)
+    }
+
+    /// The movie that's open is one the person asked to download, so it goes on by itself too.
+    fn is_playing_a_download(&self) -> bool {
+        self.s.source.as_ref().is_some_and(|playing| {
+            let mut all = self.s.downloads.iter();
+            all.any(|shown| {
+                shown
+                    .item
+                    .source
+                    .as_ref()
+                    .is_some_and(|own| own.same(playing))
+            })
+        })
     }
 
     pub fn allow_download(&mut self) {
@@ -413,6 +462,18 @@ impl Glue {
 
     pub fn set_metered(&mut self, metered: bool) {
         self.connection.metered = metered;
+        self.connection.allows_all &= metered;
+        self.connection.told.get_or_insert(false);
+    }
+
+    /// What the person asked to download waits for a connection that doesn't cost by the megabyte.
+    pub fn are_downloads_waiting_for_wifi(&self) -> bool {
+        self.connection.metered && !self.connection.allows_all
+    }
+
+    /// Until there's Wi-Fi again, all of it may use the connection there is.
+    pub fn allow_downloads(&mut self) {
+        self.connection.allows_all = true;
     }
 
     /// Nobody watches without the others, so the movie stops for all while the app is hidden.
@@ -485,8 +546,10 @@ impl Glue {
         });
         if let Some(watch) = watch {
             self.browse.panel = None;
-            self.change_to(watch);
-            self.browse.play_at_once();
+            if !self.play_download(&watch) {
+                self.change_to(watch);
+                self.browse.play_at_once();
+            }
         }
     }
 
@@ -542,13 +605,16 @@ impl Glue {
     }
 
     pub fn play_source(&mut self) {
+        if let Some(download) = self.browse.download_chosen() {
+            return self.send(download);
+        }
         let Some(sources) = &self.browse.sources else {
             return;
         };
         let Some(from) = sources.chosen_source().cloned() else {
             return;
         };
-        if !sources.rights || sources.trying.is_some() {
+        if !sources.rights || sources.trying.is_some() || sources.download.is_some() {
             return;
         }
         let watch = sources.watch.clone();
@@ -562,17 +628,66 @@ impl Glue {
         self.send(Command::PlayTitle {
             number,
             from,
-            playing: Playing {
-                party: Some(self.name()),
-                title: Some(watch.title),
-                about: Some(TitleRef {
-                    kind: watch.kind,
-                    id: watch.id,
-                }),
-                carries_on,
-                own_copy: None,
-            },
+            playing: self.playing(&watch, carries_on),
         });
+    }
+
+    /// A title to play, in a room of its own.
+    fn playing(&self, watch: &Watch, carries_on: bool) -> Playing {
+        Playing {
+            party: Some(self.name()),
+            title: Some(watch.title.clone()),
+            about: Some(TitleRef {
+                kind: watch.kind.clone(),
+                id: watch.id.clone(),
+            }),
+            carries_on,
+            own_copy: None,
+        }
+    }
+
+    /// Plays a movie or episode from its download, whether that's whole or not. False if there's
+    /// none to play from.
+    pub fn play_download(&mut self, watch: &Watch) -> bool {
+        let shown = find(&self.s.downloads, watch).filter(|shown| shown.can_play());
+        let Some(item) = shown.map(|shown| shown.item.clone()) else {
+            return false;
+        };
+        self.tries += 1;
+        let number = self.tries;
+        self.close_sources();
+        let carries_on = self
+            .playing_title()
+            .is_some_and(|title| title.id.as_ref() == Some(&watch.id));
+        let playing = self.playing(watch, carries_on);
+        let from = item.from.clone();
+        self.opening_download = Some((number, item));
+        self.send(Command::PlayTitle {
+            number,
+            from,
+            playing,
+        });
+        true
+    }
+
+    /// Whether this one is about to play.
+    pub fn is_opening(&self, key: &str) -> bool {
+        let opening = self.opening_download.as_ref();
+        opening.is_some_and(|(_, item)| item.key() == key)
+    }
+
+    /// Plays a movie or episode from its download, or looks for a source to play.
+    pub fn watch(&mut self, watch: Watch) {
+        if !self.play_download(&watch) {
+            self.browse.find_sources(watch, None, None);
+        }
+    }
+
+    /// Looks for a source to download this from.
+    pub fn choose_download(&mut self, watch: Watch) {
+        let known = find(&self.s.downloads, &watch);
+        let poster = known.and_then(|shown| shown.item.poster.clone());
+        self.browse.find_to_download(watch, poster);
     }
 
     // ---- files and links ----
@@ -678,7 +793,11 @@ impl Glue {
             return;
         }
         if let Some(Offer::Next(_)) = watched.offer() {
-            return self.browse.watch_next(key);
+            let next = self.browse.next_of(key);
+            if !next.is_some_and(|next| self.play_download(&next)) {
+                self.browse.watch_next(key);
+            }
+            return;
         }
         self.browse.carrying_on = Some(key.into());
         let party = watched.party.as_deref().and_then(parties::get);

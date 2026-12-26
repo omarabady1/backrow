@@ -28,6 +28,9 @@ mod copies;
 #[allow(dead_code)]
 #[path = "../../../rust/src/disk_cache.rs"]
 mod disk_cache;
+#[allow(dead_code)]
+#[path = "../../../rust/src/downloads.rs"]
+mod downloads;
 #[allow(dead_code, unused_imports)]
 #[path = "../../../rust/src/engine.rs"]
 mod engine;

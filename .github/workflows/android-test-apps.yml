@@ -4,7 +4,7 @@ name: Android app
 
 on:
   push:
-    branches: [rust-rune-player, android-test-apps]
+    branches: [rust-rune-player, android-test-apps, "try-*"]
     paths:
       - android/**
       - rust/src/**

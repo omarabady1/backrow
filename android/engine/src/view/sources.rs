@@ -15,6 +15,8 @@ pub struct Sheet {
     title: String,
     /// Another source of what's playing.
     is_playing: bool,
+    /// It's to have it on the phone, not to watch it now.
+    is_download: bool,
     /// None until it's known which addons to ask.
     addons: Option<Vec<Addon>>,
     rights: bool,
@@ -66,6 +68,7 @@ pub fn shows(app: &Glue) -> Option<Sheet> {
     Some(Sheet {
         title: sources.watch.title.clone(),
         is_playing: sources.playing.is_some(),
+        is_download: sources.download.is_some(),
         addons: addons.map(|addons| {
             let addons = addons.iter().enumerate();
             addons.map(|(at, one)| addon(sources, at, one)).collect()
@@ -78,7 +81,9 @@ pub fn shows(app: &Glue) -> Option<Sheet> {
         button: match (chosen, sources.trying, torrent) {
             (None, ..) if sources.at_once => "Looking for a similar source…",
             (None, ..) if sources.playing.is_some() => "Choose another source",
+            (None, ..) if sources.download.is_some() => "Choose a source to download",
             (None, ..) => "Choose a source to play",
+            _ if sources.download.is_some() => "Download",
             (_, None, _) => "Play",
             (_, Some(_), true) => "Finding people sharing it…",
             (_, Some(_), false) => "Opening it…",

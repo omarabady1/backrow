@@ -78,9 +78,16 @@ data class Title(
     val problem: String?,
     /** "Play S1 E2" */
     val play: String,
+    /** "Download S1 E2" */
+    val download: String,
+    /** The id of the movie or the episode that these are for. */
+    val next: String,
     val episodes: Episodes?,
     val from: String?,
-)
+) {
+    /** What its download, or that of one of its episodes, is known by. */
+    fun key(id: String) = "$kind/$id"
+}
 
 data class Episodes(val seasons: List<Season>, val season: Int, val episodes: List<Episode>)
 
@@ -185,6 +192,8 @@ object Browse {
                 ready = it.getBoolean("ready"),
                 problem = it.text("problem"),
                 play = it.getString("play"),
+                download = it.getString("download"),
+                next = it.getString("next"),
                 episodes = it.optJSONObject("episodes")?.episodes(),
                 from = it.text("from"),
             )
@@ -247,6 +256,9 @@ object Browse {
 
     /** The open title, or one of its episodes. */
     fun play(episode: String? = null) = send("play", "episode" to episode)
+
+    /** The same, to have it on the phone. */
+    fun download(episode: String? = null) = send("download", "episode" to episode)
     fun carryOn(key: String) = send("carryOn", "key" to key)
     fun forget(key: String) = send("forget", "key" to key)
     fun answer(yes: Boolean) = send("answer", "yes" to yes)
