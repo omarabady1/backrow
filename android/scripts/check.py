@@ -338,9 +338,9 @@ def downloads():
     """A download that waits for Wi-Fi, goes on while the app isn't on screen, plays and is deleted,
     and one that's watched while it's on its way."""
     need("Search")
-    write("Search movies and shows", "lighthouse")
+    write("Search movies and shows", "ticket check")
     time.sleep(4)
-    need("Lighthouse")
+    need("Ticket Check")
     time.sleep(3)
     shell("svc wifi disable")
     time.sleep(5)
@@ -395,6 +395,10 @@ def downloads():
     need("Delete")
     need("Delete it")
     expect("the list isn't empty again", find("Nothing downloaded yet.*"))
+    shell("input keyevent BACK")
+    time.sleep(2)
+    need("Search")
+    need("Clear search")
 
 
 def movie():

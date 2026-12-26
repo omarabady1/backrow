@@ -128,7 +128,11 @@ private fun OwnMovie(stage: Stage) {
     ) {
         Words("Or play a movie of your own", 15, Ink.text, 600)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Open a file") { stage.pick(Movies::open) }
+            Pill("Open a file") {
+                // Or the keyboard comes back with the app, and stays over the movie.
+                focus.clearFocus()
+                stage.pick(Movies::open)
+            }
             Pill("Paste a link", if (pasting) Paint.Pink else Paint.Dark) {
                 pasting = !pasting
                 pressed = pasting
