@@ -17,6 +17,7 @@ use crate::copies::{Copies, Copy, Timing};
 use crate::library::{Download, Library};
 use crate::links::{self, Link};
 use crate::mpv::{Kind, Mpv, MpvEvent, Value, Watcher};
+use crate::others::Other;
 use crate::own_files;
 use crate::parties::{self, Party};
 use crate::protocol::{
@@ -384,7 +385,10 @@ enum Input {
     DownloadEnded(Download),
     LinkOpened(u32, Result<Link, String>),
     SubtitleText(u32, Result<String, String>),
-    SubtitlesFound(u32, Result<Vec<subtitle_search::Found>, String>),
+    SubtitlesFound(u32, Result<subtitle_search::Results, String>),
+    /// Other subtitles to time the chosen ones through, by the search's number, and whether there
+    /// are more.
+    OtherSubtitles(u32, Vec<Other>, bool),
     /// How timing them to the movie goes, by the same number as `SubtitleText`.
     SubtitlesTimed(u32, Outcome),
 }
@@ -686,6 +690,9 @@ impl Worker {
                 Ok(Input::LinkOpened(..)) => {}
                 Ok(Input::SubtitleText(number, text)) => self.subtitle_text(number, text),
                 Ok(Input::SubtitlesFound(number, found)) => self.subtitles_found(number, found),
+                Ok(Input::OtherSubtitles(number, others, more)) => {
+                    self.others_came(number, others, more);
+                }
                 Ok(Input::SubtitlesTimed(number, outcome)) => self.subtitles_timed(number, outcome),
                 Err(RecvTimeoutError::Timeout) => {
                     next_tick = Instant::now() + TICK;

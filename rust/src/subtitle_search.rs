@@ -12,7 +12,7 @@ use crate::subtitles::{self, Language, MAX_FILE_BYTES};
 use crate::web::{self, Fetch, Limits};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -83,6 +83,40 @@ pub struct Found {
     pub filed_as: Option<String>,
 }
 
+/// A file in any language, to time others through. Nobody has to read it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    pub id: String,
+    /// As the site writes it: "ara", "fre".
+    pub language: String,
+    pub release: String,
+    matches_file: bool,
+}
+
+impl Listed {
+    /// Its language, if that's one to choose from.
+    pub fn to_choose(&self) -> Option<Language> {
+        listed_as(&self.language)
+    }
+}
+
+fn listed_as(language: &str) -> Option<Language> {
+    match language {
+        "ara" => Some(Language::Arabic),
+        "eng" => Some(Language::English),
+        _ => None,
+    }
+}
+
+/// What a search found.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Results {
+    /// To choose from.
+    pub found: Vec<Found>,
+    /// Every file for the movie or episode, the closest first.
+    pub others: Vec<Listed>,
+}
+
 /// Tells one video file from every other.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fingerprint {
@@ -90,12 +124,15 @@ pub struct Fingerprint {
     size: u64,
 }
 
+type Link = (String, Option<Language>);
+
 pub struct SubtitleSearch {
     titles: Arc<dyn Titles>,
     folder: PathBuf,
     fetch: Fetch,
-    /// Where the results found so far are, by id, and the language they're listed under.
-    links: Mutex<HashMap<String, (String, Language)>>,
+    /// Where the results found so far are, by id, and the language they're listed under, if it's one
+    /// to choose from.
+    links: Mutex<HashMap<String, Link>>,
     /// Ids of files that came, but can't be read or are in another language.
     unusable: Mutex<HashSet<String>>,
 }
@@ -120,7 +157,7 @@ impl SubtitleSearch {
         room_name: Option<&str>,
         about: Option<&TitleRef>,
         fingerprint: impl FnOnce() -> Option<Fingerprint> + Send,
-    ) -> Result<Vec<Found>, String> {
+    ) -> Result<Results, String> {
         let names = room_name.filter(|name| *name != file_name);
         let names = names.into_iter().chain([file_name]);
         let (wanted, fingerprint) = std::thread::scope(|scope| {
@@ -130,10 +167,13 @@ impl SubtitleSearch {
             (wanted, fingerprint.join().ok().flatten())
         });
         let Some(wanted) = wanted else {
-            return Ok(Vec::new());
+            return Ok(Results::default());
         };
-        let found = self.ask(&wanted, fingerprint.as_ref())?;
-        Ok(rank(found, file_name, &wanted))
+        let results = self.ask(&wanted, fingerprint.as_ref())?;
+        Ok(Results {
+            found: rank(results.found, file_name, &wanted),
+            others: rank_others(results.others, file_name, &wanted),
+        })
     }
 
     /// Subtitles by id that are on this PC already.
@@ -160,13 +200,14 @@ impl SubtitleSearch {
             .map_err(|e| format!("Couldn't download that subtitle file: {e}"))?;
         let text = subtitles::decode(&bytes);
         let cues = subtitles::parse(&text);
-        if !subtitles::has_language(&cues, language) {
+        let is_as_listed = language.is_none_or(|language| subtitles::has_language(&cues, language));
+        if !is_as_listed {
             self.unusable.lock().unwrap().insert(id.into());
         }
         if cues.is_empty() {
             return Err("BackRow can't read that subtitle file. Try another one.".into());
         }
-        if !subtitles::has_language(&cues, language) {
+        if let Some(language) = language.filter(|_| !is_as_listed) {
             let language = language.name();
             return Err(format!(
                 "Those aren't in {language}, though they're listed as that. Try others."
@@ -213,12 +254,13 @@ impl SubtitleSearch {
 
     /// The episode as it's numbered where it was picked, and by the other count for a language
     /// that has none.
-    fn ask(&self, wanted: &Wanted, print: Option<&Fingerprint>) -> Result<Vec<Found>, String> {
-        let mut found = self.files(&wanted.imdb_id, wanted.episode, print)?.results;
+    fn ask(&self, wanted: &Wanted, print: Option<&Fingerprint>) -> Result<Results, String> {
+        let answer = self.files(&wanted.imdb_id, wanted.episode, print)?;
+        let (mut found, mut others) = (answer.results, answer.others);
         let mut missing = Language::ALL.to_vec();
         missing.retain(|language| found.iter().all(|f| f.language != *language));
         let Some(other) = wanted.other.filter(|_| !missing.is_empty()) else {
-            return Ok(found);
+            return Ok(Results { found, others });
         };
         let shifted = i64::from(other.episode) + self.count_shift(wanted, other);
         let number = Number {
@@ -231,15 +273,21 @@ impl SubtitleSearch {
             release::code(number.season, number.episode)
         };
         let more = self.files(&wanted.imdb_id, Some(number), print);
-        for mut result in more.map(|answer| answer.results).unwrap_or_default() {
-            // Some files are under the wrong number; here nothing else would tell the person.
-            let right = result.matches_file || named_as(&result.release, &[number], 0).is_none();
-            if right && missing.contains(&result.language) {
+        let more = more.unwrap_or_default();
+        // Some files are under the wrong number; here nothing else would tell the person.
+        let is_right = |matches_file: bool, release: &str| {
+            matches_file || named_as(release, &[number], 0).is_none()
+        };
+        let right = more.others.into_iter();
+        others.extend(right.filter(|other| is_right(other.matches_file, &other.release)));
+        for mut result in more.results {
+            if is_right(result.matches_file, &result.release) && missing.contains(&result.language)
+            {
                 result.filed_as = Some(filed_as.clone());
                 found.push(result);
             }
         }
-        Ok(found)
+        Ok(Results { found, others })
     }
 
     /// How many episodes ahead of BackRow's count the site's is around this one, going by files
@@ -578,8 +626,9 @@ fn counting_shift(filed: &[(i64, Vec<String>)], episode_names: &[String]) -> i64
 #[derive(Default)]
 struct Answer {
     results: Vec<Found>,
-    /// Where each result's file is, by its id, and its language.
-    links: Vec<(String, (String, Language))>,
+    others: Vec<Listed>,
+    /// Where each file is, by its id, and its language.
+    links: Vec<(String, Link)>,
     /// What the files in every language are called.
     names: Vec<String>,
 }
@@ -590,11 +639,7 @@ fn read_answer(json: &Value) -> Answer {
         let text = |name: &str| file[name].as_str().unwrap_or_default();
         let (release, file_name) = (text("movieReleaseName"), text("subtitleFileName"));
         answer.names.push(format!("{release} {file_name}"));
-        let language = match text("lang") {
-            "ara" => Language::Arabic,
-            "eng" => Language::English,
-            _ => continue,
-        };
+        let language = listed_as(text("lang"));
         let lower = file_name.to_lowercase();
         let unreadable = [".ass", ".ssa", ".sub", ".txt", ".smi", ".idx", ".sup"];
         let url = text("url");
@@ -616,29 +661,41 @@ fn read_answer(json: &Value) -> Answer {
             .find(|name| !name.is_empty())
             .map(cut)
             .unwrap_or_default();
+        let matches_file = text("m") == "h";
+        answer.others.push(Listed {
+            id: id.clone(),
+            language: text("lang").into(),
+            release: release.clone(),
+            matches_file,
+        });
+        let Some(language) = language else { continue };
         let mut words = lower.split(|c: char| !c.is_alphanumeric());
         answer.results.push(Found {
             id,
             language,
             release,
             hearing_impaired: words.any(|word| word == "sdh" || word == "hi"),
-            matches_file: text("m") == "h",
+            matches_file,
             filed_as: None,
         });
     }
     answer
 }
 
+/// A count worked out here may be a few off, so it's no proof against a file.
+fn tolerance(wanted: &Wanted) -> u32 {
+    if wanted.counted_names.is_some() {
+        MAX_SHIFT as u32
+    } else {
+        0
+    }
+}
+
 /// Best first: made for this very file, then the right episode, then the closest release.
 fn rank(mut results: Vec<Found>, file_name: &str, wanted: &Wanted) -> Vec<Found> {
     let numbers = [wanted.episode, wanted.other];
     let playing: Vec<Number> = numbers.into_iter().flatten().collect();
-    // A count worked out here may be a few off, so it's no proof against a file.
-    let tolerance = if wanted.counted_names.is_some() {
-        MAX_SHIFT as u32
-    } else {
-        0
-    };
+    let tolerance = tolerance(wanted);
     for result in &mut results {
         if result.filed_as.is_none() && !result.matches_file {
             result.filed_as = named_as(&result.release, &playing, tolerance);
@@ -655,6 +712,48 @@ fn rank(mut results: Vec<Found>, file_name: &str, wanted: &Wanted) -> Vec<Found>
             of_it.take(RESULTS_PER_LANGUAGE).cloned()
         })
         .collect()
+}
+
+/// The closest first, without those for another episode.
+fn rank_others(mut others: Vec<Listed>, file_name: &str, wanted: &Wanted) -> Vec<Listed> {
+    let numbers = [wanted.episode, wanted.other];
+    let playing: Vec<Number> = numbers.into_iter().flatten().collect();
+    let tolerance = tolerance(wanted);
+    others.retain(|other| {
+        other.matches_file || named_as(&other.release, &playing, tolerance).is_none()
+    });
+    others.sort_by_cached_key(|other| {
+        let fit = release::fit(file_name, &other.release);
+        (!other.matches_file, -fit)
+    });
+    others
+}
+
+/// The order to compare files in with one in this language: English ones,
+/// ones in the same language, which could take its place, and other languages, in turn.
+pub fn in_turn(others: Vec<Listed>, language: Language) -> Vec<Listed> {
+    let mut groups: [VecDeque<Listed>; 3] = Default::default();
+    let mut met: HashMap<String, usize> = HashMap::new();
+    let mut rest = Vec::new();
+    for other in others {
+        if other.to_choose() == Some(language) {
+            groups[1].push_back(other);
+        } else if other.to_choose() == Some(Language::English) {
+            groups[0].push_back(other);
+        } else {
+            // The best in each language, then the next best.
+            let place = met.entry(other.language.clone()).or_default();
+            *place += 1;
+            rest.push((*place, other));
+        }
+    }
+    rest.sort_by_key(|(place, _)| *place);
+    groups[2].extend(rest.into_iter().map(|(_, other)| other));
+    let mut order = Vec::new();
+    while groups.iter().any(|group| !group.is_empty()) {
+        order.extend(groups.iter_mut().filter_map(VecDeque::pop_front));
+    }
+    order
 }
 
 /// The episode a release's name says it's for, when that's none of these (some are filed under
@@ -934,7 +1033,8 @@ mod tests {
         );
         let found = search
             .search("Charade.1963.mkv", None, None, || None)
-            .unwrap();
+            .unwrap()
+            .found;
         let get = |of: Language| {
             let found = found.iter().find(|found| found.language == of).unwrap();
             search.download(&found.id)
@@ -996,8 +1096,11 @@ mod tests {
         let files = [file(1, "ara", "Charade")];
         let (search, _) = search(folder.path(), &[(&address, page(&files))]);
         let from = |room_name| search.search("my copy.mkv", room_name, None, || None);
-        assert_eq!(from(Some("Charade (1963) 1080p.mkv")).unwrap().len(), 1);
-        assert_eq!(from(None), Ok(vec![]));
+        assert_eq!(
+            from(Some("Charade (1963) 1080p.mkv")).unwrap().found.len(),
+            1
+        );
+        assert_eq!(from(None), Ok(Results::default()));
     }
 
     #[test]
@@ -1018,7 +1121,10 @@ mod tests {
         let (search, _) = search(folder.path(), &[(&address, page(&files))]);
         let about = about("series", "tt0388629:1:5");
         let name = "Show.S01E05.1080p.WEB.H264-GRP.mkv";
-        let found = search.search(name, None, Some(&about), || None).unwrap();
+        let found = search
+            .search(name, None, Some(&about), || None)
+            .unwrap()
+            .found;
         assert_eq!(
             listed(&found),
             [
@@ -1053,7 +1159,10 @@ mod tests {
             ],
         );
         let about = about("series", "tt0388629:3:40");
-        let found = search.search("x.mkv", None, Some(&about), || None).unwrap();
+        let found = search
+            .search("x.mkv", None, Some(&about), || None)
+            .unwrap()
+            .found;
         assert_eq!(
             listed(&found),
             [
@@ -1111,7 +1220,8 @@ mod tests {
         let print = || fingerprint(&mut Zeros(1_000_000));
         let found = search
             .search("Charade.WEB.mkv", None, Some(&about), print)
-            .unwrap();
+            .unwrap()
+            .found;
         let made: Vec<bool> = found.iter().map(|found| found.matches_file).collect();
         assert_eq!(made, [true, false]);
     }
@@ -1128,7 +1238,7 @@ mod tests {
         let (empty, _) = search(folder.path(), &[(&at("movie/tt0056923"), page(&[]))]);
         assert_eq!(
             empty.search("x.mkv", None, Some(&about), || None),
-            Ok(vec![])
+            Ok(Results::default())
         );
     }
 
@@ -1145,7 +1255,10 @@ mod tests {
         ];
         let (first, asked) = search(folder.path(), &pages);
         let about = about("movie", "tt0056923");
-        let found = first.search("x.mkv", None, Some(&about), || None).unwrap();
+        let found = first
+            .search("x.mkv", None, Some(&about), || None)
+            .unwrap()
+            .found;
         assert!(found.iter().all(|found| is_id(&found.id)));
         let (good, broken) = (&found[0].id, &found[1].id);
         assert_eq!(first.download(good).as_deref(), Ok(SRT));
@@ -1181,5 +1294,48 @@ mod tests {
     fn compares_names_without_accents() {
         assert_eq!(plain("Pokémon: L'Été"), "pokemon l ete");
         assert_eq!(plain("  One--Piece!  "), "one piece");
+    }
+
+    #[test]
+    fn lists_every_language_to_compare_with() {
+        let folder = tempfile::tempdir().unwrap();
+        let files = [
+            file(1, "spa", "Show.S01E05.BluRay"),
+            file(2, "fre", "Show.S01E05.WEB.x264-GRP"),
+            file(3, "eng", "Show.S01E05.WEB"),
+            file(4, "ara", "Show.S01E05"),
+            file(5, "spa", "Show.S01E06.WEB.x264-GRP"),
+            file(6, "fre", "Show.S01E05"),
+        ];
+        let address = at("series/tt0388629:1:5");
+        let srt = "1\n00:00:01,000 --> 00:00:02,000\nHola\n";
+        let pages = [
+            (&*address, page(&files)),
+            ("https://files.test/1", srt.into()),
+        ];
+        let (search, _) = search(folder.path(), &pages);
+        let about = about("series", "tt0388629:1:5");
+        let name = "Show.S01E05.1080p.WEB.H264-GRP.mkv";
+        let results = search.search(name, None, Some(&about), || None).unwrap();
+        assert_eq!(results.found.len(), 2);
+        let order = |language| -> Vec<_> {
+            let others = in_turn(results.others.clone(), language);
+            let name = |other: &Listed| format!("{} {}", other.language, other.release);
+            others.iter().map(name).collect()
+        };
+        assert_eq!(
+            order(Arabic),
+            [
+                "eng Show.S01E05.WEB",
+                "ara Show.S01E05",
+                "fre Show.S01E05.WEB.x264-GRP",
+                "spa Show.S01E05.BluRay",
+                "fre Show.S01E05",
+            ]
+        );
+        assert!(order(English)[1].starts_with("fre"));
+        // Nobody reads it, so it can be in any language.
+        let spanish = results.others.iter().find(|other| other.language == "spa");
+        assert_eq!(search.download(&spanish.unwrap().id), Ok(srt.into()));
     }
 }

@@ -1,13 +1,17 @@
 //! Times subtitles to the open movie, on a thread of its own: by the movie's own subtitles when
 //! it has some, and else by the speech in its sound. A movie that's still arriving is listened to
-//! as far as it's here. Nothing is downloaded for it but the movie's index, which mpv needs too.
+//! as far as it's here, and one that's played from a link as far as mpv has it in memory. When
+//! that's too little to go by, other subtitles for the movie help. Nothing else is downloaded for
+//! it but the movie's index, which mpv needs too.
 
 use crate::align::{Alignment, Kind, Reference, Span, align};
 use crate::listen::listen;
 use crate::movie_index::own_lines;
-use crate::mpv::{ByteStream, Opened};
+use crate::mpv::{ByteStream, Mpv, OpenStream, Opened};
+use crate::others::{Other, Others, SURE, Verdict};
+use crate::subtitles::Language;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -23,6 +27,12 @@ const SAME_SEC: f64 = 0.3;
 const LEAST_SEC: f64 = 30.0;
 /// How soon a movie that's still arriving is looked at again.
 const LOOK_AGAIN: Duration = Duration::from_secs(10);
+/// So much more has to be heard before more of the other subtitles are worth getting.
+const MORE_SEC: f64 = 90.0;
+/// How far from the end of what's in memory is safe to read.
+const EDGE_SEC: f64 = 1.0;
+/// Whole pictures are at most this far apart.
+const MOST_BEFORE_SEC: f64 = 60.0;
 /// The movie's own subtitle tracks to compare with at most.
 const MOST_TRACKS: usize = 6;
 
@@ -43,7 +53,51 @@ pub struct Movie {
     pub open: Box<dyn FnOnce() -> Option<Opened> + Send>,
     /// None for one that isn't on this PC.
     pub parts: Arc<dyn Fn() -> Option<Parts> + Send + Sync>,
+    /// For one that's played from a link.
+    pub loaded: Option<Loaded>,
     pub scratch: PathBuf,
+}
+
+type SaveStretch = Box<dyn Fn(Span, &Path) -> bool + Send>;
+
+/// What mpv has in memory of a movie that isn't on this PC.
+pub struct Loaded {
+    /// From when to when.
+    pub ranges: Box<dyn Fn() -> Vec<Span> + Send>,
+    /// Writes a stretch of that to a file, which ends where the stretch does but may start earlier.
+    pub save: SaveStretch,
+}
+
+impl Loaded {
+    /// What this player has read of its movie, ahead and behind.
+    pub fn by(mpv: &Mpv) -> Loaded {
+        let (player, saver) = (mpv.clone(), mpv.clone());
+        Loaded {
+            ranges: Box::new(move || {
+                let state = player.text("demuxer-cache-state").unwrap_or_default();
+                let state: serde_json::Value = serde_json::from_str(&state).unwrap_or_default();
+                let ranges = state["seekable-ranges"].as_array().into_iter().flatten();
+                ranges
+                    .filter_map(|range| Some((range["start"].as_f64()?, range["end"].as_f64()?)))
+                    .collect()
+            }),
+            save: Box::new(move |(from, to), file| {
+                let (from, to) = (format!("{from:.3}"), format!("{to:.3}"));
+                let file = file.to_string_lossy();
+                saver.command(&["dump-cache", &from, &to, &file]).is_ok()
+            }),
+        }
+    }
+}
+
+/// Subtitles to time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chosen {
+    /// To tell the answers apart.
+    pub number: u32,
+    pub id: String,
+    pub language: Language,
+    pub lines: Vec<Span>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -54,14 +108,23 @@ pub enum Outcome {
     Waiting,
     /// How they go with the movie, and whether all that's needed of it was compared.
     Found(Alignment, bool),
-    /// There's nothing to go by, or the subtitles go with nothing in it.
-    NotFound,
+    /// Other subtitles for the movie would help: `Timekeeper::others` waits for some.
+    WantsOthers,
+    /// There's nothing to go by, or the subtitles go with nothing in it. These in the same language
+    /// do, if there are any.
+    NotFound(Option<String>),
+}
+
+enum Ask {
+    Time(Chosen),
+    /// Some of the others, and whether there are more.
+    Others(Vec<Other>, bool),
 }
 
 type Cancel = Box<dyn Fn() + Send + Sync>;
 
 pub struct Timekeeper {
-    asks: Sender<(u32, Vec<Span>)>,
+    asks: Sender<Ask>,
     stop: Arc<AtomicBool>,
     reading: Arc<Mutex<Option<Cancel>>>,
 }
@@ -75,6 +138,10 @@ impl Timekeeper {
             heard: Heard::new(movie.length),
             movie_length: movie.length,
             parts: movie.parts,
+            loaded: movie.loaded,
+            others: Others::default(),
+            asks_for: AsksFor::More,
+            heard_then: None,
             scratch: movie.scratch,
             stop: stop.clone(),
             tell: Box::new(tell),
@@ -90,8 +157,13 @@ impl Timekeeper {
     }
 
     /// Times these lines, instead of what was asked before.
-    pub fn time(&self, number: u32, lines: Vec<Span>) {
-        self.asks.send((number, lines)).ok();
+    pub fn time(&self, chosen: Chosen) {
+        self.asks.send(Ask::Time(chosen)).ok();
+    }
+
+    /// What `Outcome::WantsOthers` asked for. `more` says whether there are more to ask for.
+    pub fn others(&self, others: Vec<Other>, more: bool) {
+        self.asks.send(Ask::Others(others, more)).ok();
     }
 }
 
@@ -108,9 +180,35 @@ struct Work {
     heard: Heard,
     movie_length: f64,
     parts: Arc<dyn Fn() -> Option<Parts> + Send + Sync>,
+    loaded: Option<Loaded>,
+    others: Others,
+    asks_for: AsksFor,
+    /// How much had been listened to when others were asked for last.
+    heard_then: Option<f64>,
     scratch: PathBuf,
     stop: Arc<AtomicBool>,
     tell: Box<dyn Fn(u32, Outcome) + Send>,
+}
+
+/// Where getting other subtitles stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum AsksFor {
+    More,
+    /// They're on their way.
+    Asked,
+    /// There are no more.
+    Nothing,
+}
+
+/// What came in while working.
+enum News {
+    /// Something else is to be timed.
+    Next(Chosen),
+    /// More others to compare with.
+    Others,
+    None,
+    /// Nobody listens anymore.
+    Gone,
 }
 
 impl Work {
@@ -119,10 +217,12 @@ impl Work {
         open: Box<dyn FnOnce() -> Option<Opened> + Send>,
         has_lines: bool,
         reading: &Mutex<Option<Cancel>>,
-        asked: &Receiver<(u32, Vec<Span>)>,
+        asked: &Receiver<Ask>,
     ) {
-        let Ok(mut ask) = asked.recv() else { return };
-        (self.tell)(ask.0, Outcome::Working);
+        let Some(mut chosen) = self.wait_for_next(asked) else {
+            return;
+        };
+        (self.tell)(chosen.number, Outcome::Working);
         let own = if has_lines {
             self.read_index(open, reading)
         } else {
@@ -130,15 +230,45 @@ impl Work {
         };
         loop {
             // The newest one counts.
-            while let Ok(newer) = asked.try_recv() {
-                ask = newer;
+            while let News::Next(newer) = self.news(asked, Duration::ZERO) {
+                chosen = newer;
             }
-            let next = self.time(&ask, &own, asked);
-            match next.or_else(|| asked.recv().ok()) {
-                Some(next) => ask = next,
+            let next = self.time(&chosen, &own, asked);
+            match next.or_else(|| self.wait_for_next(asked)) {
+                Some(next) => chosen = next,
                 None => return,
             }
         }
+    }
+
+    fn wait_for_next(&mut self, asked: &Receiver<Ask>) -> Option<Chosen> {
+        loop {
+            match asked.recv().ok()? {
+                Ask::Time(chosen) => return Some(chosen),
+                Ask::Others(others, more) => self.take_in(others, more),
+            }
+        }
+    }
+
+    fn news(&mut self, asked: &Receiver<Ask>, wait: Duration) -> News {
+        match asked.recv_timeout(wait) {
+            Ok(Ask::Time(chosen)) => News::Next(chosen),
+            Ok(Ask::Others(others, more)) => {
+                self.take_in(others, more);
+                News::Others
+            }
+            Err(RecvTimeoutError::Timeout) => News::None,
+            Err(RecvTimeoutError::Disconnected) => News::Gone,
+        }
+    }
+
+    fn take_in(&mut self, others: Vec<Other>, more: bool) {
+        self.others.add(others);
+        self.asks_for = if more {
+            AsksFor::More
+        } else {
+            AsksFor::Nothing
+        };
     }
 
     fn read_index(
@@ -161,69 +291,145 @@ impl Work {
     /// Returns what's asked next, if that comes before this is done.
     fn time(
         &mut self,
-        (number, lines): &(u32, Vec<Span>),
+        chosen: &Chosen,
         own: &[Reference],
-        asked: &Receiver<(u32, Vec<Span>)>,
-    ) -> Option<(u32, Vec<Span>)> {
-        let tell = |outcome| (self.tell)(*number, outcome);
-        tell(Outcome::Working);
+        asked: &Receiver<Ask>,
+    ) -> Option<Chosen> {
+        let (number, lines) = (chosen.number, &chosen.lines);
+        (self.tell)(number, Outcome::Working);
         for track in own.iter().take(MOST_TRACKS) {
             let found = align(lines, track).filter(Alignment::is_certain);
             if let Some(found) = found {
-                tell(Outcome::Found(found, true));
+                (self.tell)(number, Outcome::Found(found, true));
                 return None;
             }
         }
         let mut last: Option<Alignment> = None;
         let mut told_waiting = false;
+        // Whether there's something new to compare with.
         let mut look = true;
+        let mut fits_not = false;
         loop {
             if look && !self.heard.spans.is_empty() {
-                let reference = self.heard.reference();
-                let found = align(lines, &reference).filter(Alignment::is_certain);
-                if let Some(found) = found
-                    && last.as_ref().is_none_or(|last| found.differs(last, lines))
-                {
-                    (self.tell)(*number, Outcome::Found(found.clone(), false));
-                    last = Some(found);
+                match self.compare(chosen) {
+                    Verdict::Fits(found) => {
+                        fits_not = false;
+                        if last.as_ref().is_none_or(|last| found.differs(last, lines)) {
+                            (self.tell)(number, Outcome::Found(found.clone(), false));
+                            last = Some(found);
+                        }
+                    }
+                    Verdict::FitsNot => fits_not = true,
+                    Verdict::Unsure => {}
+                }
+                if fits_not && last.is_none() {
+                    let covers = &self.heard.covers;
+                    let instead = self.others.instead_of(&chosen.id, chosen.language, covers);
+                    if instead.is_some() || self.asks_for == AsksFor::Nothing {
+                        (self.tell)(number, Outcome::NotFound(instead));
+                        return None;
+                    }
                 }
             }
             let settled = last.as_ref().is_some_and(|last| last.spread() < SAME_SEC);
-            if self.heard.is_enough(settled) {
+            let is_done =
+                self.heard.is_enough(settled) || self.loaded.is_none() && (self.parts)().is_none();
+            let others_help = !self.heard.spans.is_empty() && self.asks_for != AsksFor::Nothing;
+            if is_done && (last.is_some() || !others_help) {
                 break;
             }
-            let Some(parts) = (self.parts)() else { break };
-            // A few at a time, as comparing takes a moment too.
             look = false;
-            for _ in 0..if last.is_none() { 2 } else { 4 } {
-                let Some(part) = self.heard.next(settled, &parts) else {
-                    break;
-                };
-                look |= self
-                    .heard
-                    .hear(part, &self.parts, &self.scratch, &self.stop);
-                if self.stop.load(Ordering::Relaxed) {
-                    return None;
-                }
-                // Others were picked: what's been heard may tell about those already.
-                if let Ok(next) = asked.try_recv() {
-                    return Some(next);
+            if !is_done {
+                // A few at a time, as comparing takes a moment too.
+                for _ in 0..if last.is_none() { 2 } else { 4 } {
+                    let Some(is_new) = self.hear_more(settled) else {
+                        break;
+                    };
+                    look |= is_new;
+                    if self.stop.load(Ordering::Relaxed) {
+                        return None;
+                    }
+                    // Others were picked: what's been heard may tell about those already.
+                    match self.news(asked, Duration::ZERO) {
+                        News::Next(next) => return Some(next),
+                        News::Others => look = true,
+                        News::None | News::Gone => {}
+                    }
                 }
             }
-            if !look && !told_waiting && last.is_none() {
-                (self.tell)(*number, Outcome::Waiting);
-                told_waiting = true;
+            if !look {
+                self.ask_for_others(number, last.as_ref(), is_done || fits_not);
+                if !told_waiting && last.is_none() && !is_done {
+                    (self.tell)(number, Outcome::Waiting);
+                    told_waiting = true;
+                }
             }
             let wait = if look { Duration::ZERO } else { LOOK_AGAIN };
-            match asked.recv_timeout(wait) {
-                Ok(next) => return Some(next),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return None,
+            match self.news(asked, wait) {
+                News::Next(next) => return Some(next),
+                News::Others => look = true,
+                News::None => {}
+                News::Gone => return None,
             }
         }
-        let outcome = last.map_or(Outcome::NotFound, |last| Outcome::Found(last, true));
-        (self.tell)(*number, outcome);
+        let outcome = match last {
+            Some(last) => Outcome::Found(last, true),
+            None => {
+                let covers = &self.heard.covers;
+                Outcome::NotFound(self.others.instead_of(&chosen.id, chosen.language, covers))
+            }
+        };
+        (self.tell)(number, outcome);
         None
+    }
+
+    /// How the chosen ones go with what was heard so far: by themselves if that's clear, or else
+    /// through others.
+    fn compare(&mut self, chosen: &Chosen) -> Verdict {
+        let speech = self.heard.reference();
+        let by_sound = align(&chosen.lines, &speech);
+        let certain = by_sound.clone().filter(Alignment::is_certain);
+        let is_clear = |found: &Alignment| found.certainty >= SURE || self.heard.is_enough(false);
+        if self.others.is_empty() || certain.as_ref().is_some_and(is_clear) {
+            return certain.map_or(Verdict::Unsure, Verdict::Fits);
+        }
+        self.others.listen(&speech);
+        let covers = &self.heard.covers;
+        let through = (self.others).judge(&chosen.id, &chosen.lines, by_sound.as_ref(), covers);
+        match (through, certain) {
+            (Verdict::Fits(found), _) | (_, Some(found)) => Verdict::Fits(found),
+            (verdict, None) => verdict,
+        }
+    }
+
+    /// Asks for other subtitles, when they'd help and more was heard since the last time. `at_once`
+    /// says that hearing more doesn't matter.
+    fn ask_for_others(&mut self, number: u32, last: Option<&Alignment>, at_once: bool) {
+        let heard: f64 = self.heard.covers.iter().map(|part| part.1 - part.0).sum();
+        let is_time = (self.heard_then).is_none_or(|then| at_once || heard - then >= MORE_SEC);
+        let is_clear = last.is_some_and(|last| last.certainty >= SURE);
+        if self.asks_for == AsksFor::More && heard > 0.0 && is_time && !is_clear {
+            self.asks_for = AsksFor::Asked;
+            self.heard_then = Some(heard);
+            (self.tell)(number, Outcome::WantsOthers);
+        }
+    }
+
+    /// Listens to one more part. Gives whether that brought something new, or None when there's
+    /// nothing to listen to right now.
+    fn hear_more(&mut self, settled: bool) -> Option<bool> {
+        if let Some(loaded) = &self.loaded {
+            let part = self.heard.next_loaded(&(loaded.ranges)())?;
+            let is_new = self
+                .heard
+                .hear_loaded(part, loaded, &self.scratch, &self.stop);
+            return Some(is_new);
+        }
+        let part = self.heard.next(settled, &(self.parts)()?)?;
+        let heard = self
+            .heard
+            .hear(part, &self.parts, &self.scratch, &self.stop);
+        Some(heard)
     }
 }
 
@@ -235,6 +441,8 @@ struct Heard {
     /// For each part, how much of the movie was here when it was last tried, and whether that's
     /// done.
     tried: Vec<(u64, bool)>,
+    /// Stretches without sound in what mpv had in memory.
+    silent: Vec<Span>,
 }
 
 impl Heard {
@@ -244,6 +452,7 @@ impl Heard {
             spans: Vec::new(),
             covers: Vec::new(),
             tried: vec![(0, false); (length / PART_SEC).ceil() as usize],
+            silent: Vec::new(),
         }
     }
 
@@ -265,7 +474,17 @@ impl Heard {
     }
 
     fn is_enough(&self, settled: bool) -> bool {
-        let is_done = |part: usize| self.tried[part].1;
+        // What was in memory counts for the parts it's of.
+        let covers = |at: f64| {
+            self.covers
+                .iter()
+                .any(|(from, to)| (*from..=*to).contains(&at))
+        };
+        let is_done = |part: usize| {
+            let from = part as f64 * PART_SEC;
+            let middle = from + PART_SEC.min(self.length - from) / 2.0;
+            self.tried[part].1 || covers(middle)
+        };
         if settled {
             self.samples().all(is_done)
         } else {
@@ -311,12 +530,70 @@ impl Heard {
         at - first
     }
 
+    /// The longest stretch in mpv's memory that wasn't listened to, if it's worth it.
+    fn next_loaded(&self, ranges: &[Span]) -> Option<Span> {
+        let mut known: Vec<Span> = self.covers.iter().chain(&self.silent).copied().collect();
+        known.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut new: Vec<Span> = Vec::new();
+        for (from, to) in ranges {
+            let (mut from, to) = (from.max(0.0), to - EDGE_SEC);
+            for (start, end) in &known {
+                if *end > from && *start < to {
+                    new.push((from, *start));
+                    from = *end;
+                }
+            }
+            new.push((from, to));
+        }
+        let longest = new
+            .into_iter()
+            .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
+        let (from, to) = longest.filter(|(from, to)| to - from >= LEAST_SEC)?;
+        Some((from, to.min(from + PART_SEC)))
+    }
+
+    /// Whether there's something new to compare with.
+    fn hear_loaded(
+        &mut self,
+        (from, to): Span,
+        loaded: &Loaded,
+        scratch: &Path,
+        stop: &AtomicBool,
+    ) -> bool {
+        let saved = scratch.with_extension("mkv");
+        let heard = (loaded.save)((from, to), &saved)
+            .then(|| {
+                let movie = saved.clone();
+                let open: OpenStream = Box::new(move || {
+                    let stream = PartStream::open(whole_file(&movie)?)?;
+                    Some((
+                        Box::new(stream) as Box<dyn ByteStream>,
+                        Box::new(|| ()) as Cancel,
+                    ))
+                });
+                listen(open, 0.0, to - from + MOST_BEFORE_SEC, scratch, stop)
+            })
+            .flatten();
+        std::fs::remove_file(&saved).ok();
+        let Some((spans, length)) = heard.filter(|(_, length)| *length >= (to - from) * 0.9) else {
+            self.silent.push((from, to));
+            return false;
+        };
+        // It starts at a whole picture before the stretch, and ends with it.
+        let start = to - length;
+        let spans = spans.into_iter().map(|(a, b)| (a + start, b + start));
+        self.spans.extend(spans.filter(|span| span.0 >= from));
+        self.covers.push((from, to));
+        self.spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        true
+    }
+
     /// Whether there's something new to compare with.
     fn hear(
         &mut self,
         part: usize,
         parts: &Arc<dyn Fn() -> Option<Parts> + Send + Sync>,
-        scratch: &std::path::Path,
+        scratch: &Path,
         stop: &AtomicBool,
     ) -> bool {
         let Some(now) = parts() else { return false };
@@ -347,6 +624,15 @@ impl Heard {
         self.spans.sort_by(|a, b| a.0.total_cmp(&b.0));
         true
     }
+}
+
+fn whole_file(path: &Path) -> Option<Parts> {
+    let size = std::fs::metadata(path).ok()?.len();
+    Some(Parts {
+        path: path.into(),
+        size,
+        from: Box::new(move |at| size.saturating_sub(at)),
+    })
 }
 
 /// Reads the movie's file, and stops where the rest hasn't arrived yet.
@@ -448,5 +734,80 @@ mod tests {
         assert!(stream.seek(60));
         assert_eq!(stream.read(&mut buffer), Some(40));
         assert_eq!((stream.read(&mut buffer), stream.size()), (Some(0), 100));
+    }
+
+    #[test]
+    fn listens_to_what_is_in_memory() {
+        let mut heard = Heard::new(1000.0);
+        let next = |heard: &Heard, ranges: &[Span]| heard.next_loaded(ranges);
+        assert_eq!(next(&heard, &[]), None);
+        assert_eq!(next(&heard, &[(-0.04, 25.0)]), None);
+        assert_eq!(next(&heard, &[(-0.04, 61.0)]), Some((0.0, 60.0)));
+        heard.covers.push((0.0, 60.0));
+        // Not the same again, and not too much at once.
+        assert_eq!(next(&heard, &[(10.0, 80.0)]), None);
+        assert_eq!(next(&heard, &[(10.0, 500.0)]), Some((60.0, 240.0)));
+        // After a jump there's another place, and the part between two that are known.
+        heard.covers.push((400.0, 580.0));
+        let ranges = [(10.0, 95.0), (300.0, 620.0)];
+        assert_eq!(next(&heard, &ranges), Some((300.0, 400.0)));
+        heard.silent.push((300.0, 400.0));
+        assert_eq!(next(&heard, &ranges), Some((580.0, 619.0)));
+        assert!(!heard.is_enough(false));
+        heard.covers.push((60.0, 1000.0));
+        assert!(heard.is_enough(false));
+    }
+
+    #[test]
+    #[ignore = "needs libmpv, and the recording check-timing.ps1 makes in BACKROW_FOLDER"]
+    fn times_a_link_by_what_is_in_memory() {
+        let folder = crate::folders::only_folder().unwrap();
+        let movie = folder.join("Spoken.mkv");
+        let options = [
+            ("config", "no"),
+            ("vo", "null"),
+            ("ao", "null"),
+            ("cache", "yes"),
+            ("idle", "yes"),
+        ];
+        let options = options.map(|(name, value)| (name.to_string(), value.to_string()));
+        let mpv = Mpv::new(&options).unwrap();
+        let open: OpenStream = Box::new(move || {
+            let stream = PartStream::open(whole_file(&movie)?)?;
+            Some((Box::new(stream), Box::new(|| ())))
+        });
+        mpv.serve("spoken", open).unwrap();
+        mpv.command(&["loadfile", "spoken://movie"]).unwrap();
+
+        let (tell, told) = channel();
+        let movie = Movie {
+            length: 600.0,
+            has_lines: false,
+            open: Box::new(|| None),
+            parts: Arc::new(|| None),
+            loaded: Some(Loaded::by(&mpv)),
+            scratch: folder.join("link.pcm"),
+        };
+        let timekeeper = Timekeeper::start(movie, move |_, outcome| {
+            tell.send(outcome).ok();
+        });
+        let text = std::fs::read_to_string(folder.join("Spoken.en.srt")).unwrap();
+        timekeeper.time(Chosen {
+            number: 1,
+            id: "1".into(),
+            language: Language::English,
+            lines: crate::subtitles::when_said(&crate::subtitles::parse(&text)),
+        });
+        let found = loop {
+            match told.recv_timeout(Duration::from_secs(60)).unwrap() {
+                Outcome::Found(found, _) => break found,
+                Outcome::NotFound(_) => panic!("The subtitles weren't timed"),
+                _ => {}
+            }
+        };
+        println!("{found:?}");
+        assert!((found.speed - 25.0 / (24000.0 / 1001.0)).abs() < 0.0005);
+        assert!(found.pieces.len() == 1 && (found.pieces[0].offset - 8.0).abs() < 0.3);
+        assert!(!folder.join("link.mkv").exists());
     }
 }

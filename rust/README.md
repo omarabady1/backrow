@@ -48,7 +48,9 @@ party on one PC.
   with the language and kind you picked in the last one, or with none, and with its soundtrack; ones
   from OpenSubtitles are looked for by themselves. Subtitles that were made for another
   copy of the movie are timed to this one by themselves: by the movie's own subtitles, or by when
-  people speak in it. That's all worked out on this PC, and "Match the movie" turns it off.
+  people speak in it. When little of it is here yet, a few other subtitles for it help, in any
+  language, and ones that don't fit the movie are changed for ones that do. That's all worked out on
+  this PC, and "Match the movie" turns it off.
 - **Your own movies and torrents:** drop a movie, a subtitle file or a `.torrent` file on the window,
   or open one, a magnet link or a direct link under Join a party. Host tools does the same for
   everyone in the room, who download a torrent by themselves. Pressing how much is here opens the
@@ -90,7 +92,8 @@ many people.
   in another.
 - `timekeeper.rs` times subtitles to the movie. `movie_index.rs` reads from the file when its own
   subtitles are said, `listen.rs` finds speech in the sound with a second mpv, and `align.rs` finds
-  what goes with either best: a late start, another frame rate, a scene that's missing.
+  what goes with either best: a late start, another frame rate, a scene that's missing. `others.rs`
+  goes by other subtitles for the movie that fit it already.
 - `library.rs` keeps the list of downloads and the settings, and `parties.rs` the parties this PC was
   in, both in the released app's formats. `playing.rs` knows which title a source was picked for.
 - `engine.rs` runs all of that on a thread of its own and hands the window a snapshot to draw, with

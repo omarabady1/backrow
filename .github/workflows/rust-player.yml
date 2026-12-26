@@ -82,9 +82,18 @@ jobs:
           path: rust/pictures
 
       - name: Time subtitles by the speech in the sound
+        id: timing
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         shell: powershell
         run: ./scripts/check-timing.ps1 -Player package/backrow-player.exe
+
+      - name: Time them by what's loaded of a link
+        if: ${{ !cancelled() && steps.timing.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $env:BACKROW_FOLDER = Join-Path $env:TEMP "backrow-timing"
+          $env:PATH = "$(Resolve-Path package);$env:PATH"
+          cargo test --release -- --ignored --nocapture times_a_link
 
       - name: Make the installer
         id: installer

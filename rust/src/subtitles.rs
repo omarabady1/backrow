@@ -253,6 +253,13 @@ fn ass_cues(text: &str) -> Vec<Cue> {
     cues
 }
 
+/// When lines are said, to compare with others. Titles that are typed out letter by letter come as
+/// many short lines, which aren't said at all.
+pub fn when_said(cues: &[Cue]) -> Vec<(f64, f64)> {
+    let lines = cues.iter().map(|cue| (cue.start, cue.end));
+    lines.filter(|(from, to)| to - from >= 0.2).collect()
+}
+
 /// The cues as a plain SRT file, which every BackRow reads.
 pub fn write(cues: &[Cue]) -> String {
     srt(cues, |_| ("", ""))

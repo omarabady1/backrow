@@ -2,20 +2,24 @@
 //! in mpv, and keeping up with the host's.
 
 use super::{Input, Track, Worker};
+use crate::addons::at_once;
 use crate::align::Alignment;
 use crate::copies::Timing;
 use crate::mpv::ByteStream;
+use crate::others::Other;
 use crate::own_files;
 use crate::protocol::{
     ClientMessage, HostPick, HostShift, MAX_SUBTITLE_CHARS, SharedSubtitle, Source, SubtitlePick,
 };
 use crate::show_picks::{ForShow, LikeSubtitles, LikeTrack};
-use crate::subtitle_search::{Fingerprint, Found, SubtitleSearch, fingerprint, id_of};
+use crate::subtitle_search::{
+    Fingerprint, Found, Listed, Results, SubtitleSearch, fingerprint, id_of, in_turn,
+};
 use crate::subtitles::{
     self, Background, Choice, ForMovie, Language, Look, Position, Remembered, Size, Timed,
     offset_name, tidy_offset,
 };
-use crate::timekeeper::{Movie, Outcome, Parts, Timekeeper};
+use crate::timekeeper::{Chosen, Loaded, Movie, Outcome, Parts, Timekeeper};
 use crate::watching::show_of;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -31,6 +35,10 @@ const FINGERPRINT_TAKES: Duration = Duration::from_secs(15);
 const TIMING_TAKES: Duration = Duration::from_secs(6);
 /// Files next to a movie to read at most.
 const MOST_BESIDE: usize = 8;
+/// So many other subtitles are downloaded together to time the chosen ones through them, and so
+/// many in all. Each is as big as a small picture.
+const OTHERS_AT_ONCE: usize = 8;
+const MOST_OTHERS: usize = 24;
 
 /// The subtitles, as the menu shows them.
 #[derive(Clone, Debug, Default)]
@@ -123,6 +131,16 @@ pub struct Captions {
     text: Option<(String, String)>,
     /// Times subtitles to the open movie. Made when the first ones need it.
     timekeeper: Option<Timekeeper>,
+    /// Every file there is for the movie, in the order to time the chosen ones through them.
+    others: Vec<Listed>,
+    /// How many of those the timekeeper has.
+    others_given: usize,
+    /// The timekeeper waits for some of those, once they're found.
+    others_wanted: bool,
+    /// Those that couldn't be timed, so BackRow changed to others. Chosen again, they stay.
+    unfit: Vec<String>,
+    /// These are the others, which the person was just told.
+    changed: bool,
     /// When the last choice was made.
     chosen: Instant,
     /// The room hasn't heard the host's choice yet.
@@ -159,6 +177,11 @@ impl Captions {
             original: None,
             text: None,
             timekeeper: None,
+            others: Vec::new(),
+            others_given: 0,
+            others_wanted: false,
+            unfit: Vec::new(),
+            changed: false,
             chosen: Instant::now(),
             untold: false,
             is_hosts: false,
@@ -276,6 +299,7 @@ impl Worker {
         // mpv drops a movie's extra tracks with the movie.
         (captions.track, captions.text, captions.asked) = (None, None, None);
         (captions.original, captions.timekeeper) = (None, None);
+        (captions.others_wanted, captions.others_given) = (false, 0);
         self.view.subtitles.showing = Showing::Off;
         self.view.subtitles.timed = TimedState::No;
         if captions.movie == movie {
@@ -283,6 +307,8 @@ impl Worker {
         }
         captions.searches += 1;
         captions.given = None;
+        captions.others.clear();
+        captions.unfit.clear();
         (captions.untold, captions.is_hosts, captions.wanted) = (false, false, None);
         let known = movie.as_ref().and_then(|m| captions.remembered.of(m));
         captions.automatic = known.is_none_or(|known| known.carried);
@@ -546,6 +572,7 @@ impl Worker {
 
     fn take_choice(&mut self, choice: Choice) {
         (self.captions.automatic, self.captions.wanted) = (false, None);
+        self.captions.changed = false;
         self.view.subtitles.movie.carried = false;
         self.view.subtitles.movie.choose(choice);
     }
@@ -840,8 +867,15 @@ impl Worker {
     }
 
     fn time_subtitles(&mut self, text: &str) {
-        let lines = subtitles::parse(text);
-        let lines = lines.iter().map(|cue| (cue.start, cue.end)).collect();
+        let Choice::Online { id, language, .. } = &self.view.subtitles.movie.choice else {
+            return;
+        };
+        let chosen = Chosen {
+            number: self.captions.choices,
+            id: id.clone(),
+            language: *language,
+            lines: subtitles::when_said(&subtitles::parse(text)),
+        };
         if self.captions.timekeeper.is_none() {
             let input = self.input.clone();
             self.captions.timekeeper = Some(Timekeeper::start(
@@ -852,7 +886,7 @@ impl Worker {
             ));
         }
         if let Some(timekeeper) = &self.captions.timekeeper {
-            timekeeper.time(self.captions.choices, lines);
+            timekeeper.time(chosen);
         }
     }
 
@@ -872,11 +906,13 @@ impl Worker {
             }
             None => match (&self.media.source, &self.torrents) {
                 (Some(Source::Torrent { .. }), Some(torrents)) => Arc::new(torrents.parts()),
-                // Listening to a link would download the movie a second time.
+                // Reading a link again would download the movie a second time.
                 _ => Arc::new(|| None),
             },
         };
+        let is_link = matches!(self.media.source, Some(Source::Url { .. })) && own_file.is_none();
         Movie {
+            loaded: is_link.then(|| Loaded::by(&self.mpv)),
             length: self.media.length,
             has_lines: self.view.tracks.iter().any(|t| t.is_in_file("sub")),
             open: self.open_again(own_file),
@@ -889,16 +925,20 @@ impl Worker {
         if number != self.captions.choices || !self.is_to_be_timed() {
             return;
         }
-        let Outcome::Found(alignment, is_final) = outcome else {
+        let (alignment, is_final) = match outcome {
+            Outcome::Found(alignment, is_final) => (alignment, is_final),
+            Outcome::WantsOthers => return self.find_others(),
             // What an earlier time found still counts.
-            if self.alignment().is_none() {
+            _ if self.alignment().is_some() => return self.tell_host_pick(),
+            Outcome::NotFound(Some(instead)) if self.change_to(&instead) => return,
+            outcome => {
                 self.view.subtitles.timed = match outcome {
                     Outcome::Waiting => TimedState::Waiting,
-                    Outcome::NotFound => TimedState::NotFound,
+                    Outcome::NotFound(_) => TimedState::NotFound,
                     _ => TimedState::Working,
                 };
+                return self.tell_host_pick();
             }
-            return self.tell_host_pick();
         };
         let is_news = self.alignment() != Some(&alignment);
         let Choice::Online { id, .. } = &self.view.subtitles.movie.choice else {
@@ -920,11 +960,98 @@ impl Worker {
         if is_news && self.view.subtitles.timed == TimedState::Timed {
             self.captions.untold = true;
             self.draw_subtitles();
-            if is_first {
+            if is_first && !self.captions.changed {
                 self.flash(Flash::new("Subtitles timed to the movie"));
             }
         } else {
             self.tell_host_pick();
+        }
+    }
+
+    /// Shows others in the same language that fit the movie, as the chosen ones don't. False when
+    /// the person wants those: it's a file of theirs, or they chose it again.
+    fn change_to(&mut self, instead: &str) -> bool {
+        let Choice::Online { id, .. } = &self.view.subtitles.movie.choice else {
+            return false;
+        };
+        let id = id.clone();
+        let Search::Done(found) = &self.view.subtitles.search else {
+            return false;
+        };
+        let is_listed = found.iter().any(|found| found.id == id);
+        let Some(found) = found.iter().find(|found| found.id == instead) else {
+            return false;
+        };
+        if !is_listed || self.captions.unfit.contains(&id) {
+            return false;
+        }
+        let choice = Choice::Online {
+            id: found.id.clone(),
+            language: found.language,
+            release: found.release.clone(),
+        };
+        self.captions.unfit.push(id);
+        let carried = self.view.subtitles.movie.carried;
+        self.take_choice(choice);
+        self.captions.changed = true;
+        self.view.subtitles.movie.carried = carried;
+        self.remember_subtitles();
+        self.captions.untold = true;
+        self.show_subtitles();
+        self.tell_host_pick();
+        self.flash(Flash::new(
+            "Those subtitles didn't fit this movie. Changed to ones that do.",
+        ));
+        true
+    }
+
+    // ---- others to time them through ----
+
+    /// The timekeeper can't time the chosen ones by the movie alone.
+    fn find_others(&mut self) {
+        self.captions.others_wanted = true;
+        if matches!(self.view.subtitles.search, Search::Idle) {
+            self.find_subtitles();
+        }
+        self.give_others();
+    }
+
+    /// Gets a few of them, once the search is done. They're small files.
+    fn give_others(&mut self) {
+        match self.view.subtitles.search {
+            Search::Searching => return,
+            Search::Failed(_) => self.captions.others.clear(),
+            Search::Idle | Search::Done(_) => {}
+        }
+        if !std::mem::take(&mut self.captions.others_wanted) {
+            return;
+        }
+        let captions = &mut self.captions;
+        let left = captions.others.iter().skip(captions.others_given);
+        let some: Vec<Listed> = left.take(OTHERS_AT_ONCE).cloned().collect();
+        captions.others_given += some.len();
+        let more = captions.others_given < captions.others.len();
+        let (number, input) = (self.captions.searches, self.input.clone());
+        let search = self.captions.search.clone();
+        std::thread::spawn(move || {
+            let others = at_once(&some, |listed| {
+                let text = search.download(&listed.id).ok()?;
+                Some(Other {
+                    id: listed.id.clone(),
+                    language: listed.to_choose(),
+                    lines: subtitles::when_said(&subtitles::parse(&text)),
+                })
+            });
+            let others = others.into_iter().flatten().collect();
+            input.send(Input::OtherSubtitles(number, others, more)).ok();
+        });
+    }
+
+    pub(super) fn others_came(&mut self, number: u32, others: Vec<Other>, more: bool) {
+        if number == self.captions.searches
+            && let Some(timekeeper) = &self.captions.timekeeper
+        {
+            timekeeper.others(others, more);
         }
     }
 
@@ -1228,12 +1355,22 @@ impl Worker {
         }
     }
 
-    pub(super) fn subtitles_found(&mut self, number: u32, found: Result<Vec<Found>, String>) {
+    pub(super) fn subtitles_found(&mut self, number: u32, found: Result<Results, String>) {
         if number == self.captions.searches {
             self.view.subtitles.search = match found {
-                Ok(found) => Search::Done(found),
+                Ok(Results { found, others }) => {
+                    let language = match self.view.subtitles.movie.choice {
+                        Choice::Online { language, .. } => language,
+                        _ => Language::Arabic,
+                    };
+                    let mut others = in_turn(others, language);
+                    others.truncate(MOST_OTHERS);
+                    self.captions.others = others;
+                    Search::Done(found)
+                }
                 Err(problem) => Search::Failed(problem),
             };
+            self.give_others();
             if self.captions.wanted.is_some() {
                 self.pick_found();
                 self.show_subtitles();

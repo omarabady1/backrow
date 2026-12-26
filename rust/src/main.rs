@@ -25,6 +25,7 @@ mod local_storage;
 mod movie_files;
 mod movie_index;
 mod mpv;
+mod others;
 mod own_files;
 mod parties;
 mod people_view;

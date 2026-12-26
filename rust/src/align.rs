@@ -85,7 +85,7 @@ impl Alignment {
     }
 
     /// Where this moment of the subtitles goes.
-    fn at(&self, moment: f64) -> f64 {
+    pub fn at(&self, moment: f64) -> f64 {
         let moment = moment * self.speed;
         let piece = self.pieces.iter().rev().find(|piece| piece.from <= moment);
         moment
@@ -103,33 +103,49 @@ impl Alignment {
 
     /// The lines at their new times. Lines of scenes this movie doesn't have are left out.
     pub fn apply(&self, cues: &[Cue]) -> Vec<Cue> {
-        let mut moved: Vec<Cue> = Vec::new();
+        let spans: Vec<Span> = cues.iter().map(|cue| (cue.start, cue.end)).collect();
+        let moved = self.moved(&spans).into_iter();
+        moved
+            .map(|(line, (start, end))| Cue {
+                start,
+                end,
+                ..cues[line].clone()
+            })
+            .collect()
+    }
+
+    /// The same for when lines are said alone.
+    pub fn apply_to(&self, lines: &[Span]) -> Vec<Span> {
+        self.moved(lines)
+            .into_iter()
+            .map(|(_, span)| span)
+            .collect()
+    }
+
+    /// Which lines stay, and when they're said now.
+    fn moved(&self, lines: &[Span]) -> Vec<(usize, Span)> {
+        let mut moved: Vec<(usize, Span)> = Vec::new();
         for (i, piece) in self.pieces.iter().enumerate() {
             let next = self.pieces.get(i + 1).map(|next| next.from);
             let until = piece.until.or(next).unwrap_or(f64::MAX);
-            let part = cues.iter().filter(|cue| {
-                let start = cue.start * self.speed;
+            let part = lines.iter().enumerate().filter(|(_, line)| {
+                let start = line.0 * self.speed;
                 (i == 0 || start >= piece.from) && start < until
             });
             let before = moved.len();
-            for cue in part {
-                let start = cue.start * self.speed + piece.offset;
-                moved.push(Cue {
-                    start,
-                    end: cue.end * self.speed + piece.offset,
-                    ..cue.clone()
-                });
-            }
+            let to = |at: f64| at * self.speed + piece.offset;
+            moved.extend(part.map(|(line, (from, end))| (line, (to(*from), to(*end)))));
             // One that would still be showing makes room for the next piece.
-            if let Some(first) = moved.get(before).map(|cue| cue.start)
+            if let Some(first) = moved.get(before).map(|(_, span)| span.0)
                 && let Some(last) = before.checked_sub(1)
             {
-                moved[last].end = moved[last].end.min(first);
+                let end = &mut moved[last].1.1;
+                *end = end.min(first);
             }
         }
-        moved.retain(|cue| cue.end > cue.start.max(0.0));
-        for cue in &mut moved {
-            cue.start = cue.start.max(0.0);
+        moved.retain(|(_, span)| span.1 > span.0.max(0.0));
+        for (_, span) in &mut moved {
+            span.0 = span.0.max(0.0);
         }
         moved
     }
@@ -461,11 +477,11 @@ fn best_path(lines: &[(i64, i64)], track: &Track, places: &[i64]) -> Vec<i64> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     /// Lines at uneven times, the same for the same seed.
-    fn movie(seed: u64, count: usize) -> Vec<Span> {
+    pub fn movie(seed: u64, count: usize) -> Vec<Span> {
         let mut random = seed;
         let mut next = |most: f64| {
             random = random
@@ -492,7 +508,7 @@ mod tests {
         }
     }
 
-    fn moved(lines: &[Span], speed: f64, by: f64) -> Vec<Span> {
+    pub fn moved(lines: &[Span], speed: f64, by: f64) -> Vec<Span> {
         lines
             .iter()
             .map(|(from, to)| (from * speed + by, to * speed + by))
