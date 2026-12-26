@@ -761,7 +761,7 @@ mod tests {
     #[test]
     #[ignore = "needs libmpv, and the recording check-timing.ps1 makes in BACKROW_FOLDER"]
     fn times_a_link_by_what_is_in_memory() {
-        let folder = crate::folders::only_folder().unwrap();
+        let folder = PathBuf::from(std::env::var_os("BACKROW_FOLDER").unwrap());
         let movie = folder.join("Spoken.mkv");
         let options = [
             ("config", "no"),
