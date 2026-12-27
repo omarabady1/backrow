@@ -1,7 +1,7 @@
 //! What the subtitle menu lists and says, whatever draws it: the Windows app's `captions_view.rs`
 //! and the phone's screens both take it from here.
 
-use crate::engine::{Search, Snapshot, TimedState, Track, is_same};
+use crate::engine::{Search, Showing, Snapshot, TimedState, Track, is_same};
 use crate::protocol::SharedSubtitle;
 use crate::release;
 use crate::subtitle_search::Found;
@@ -164,6 +164,18 @@ pub fn none_online(s: &Snapshot, language: Language, title: Option<&str>) -> Str
     format!("No {} subtitles found for {name}.", language.name())
 }
 
+/// Whether the chosen subtitles have lines to press. Those in the movie's file are in time.
+pub fn has_lines(s: &Snapshot) -> bool {
+    let subtitles = &s.subtitles;
+    matches!(subtitles.movie.choice, Choice::Online { .. }) && subtitles.showing == Showing::Ready
+}
+
+/// Which of the lines to press the movie is at, or was at last.
+pub fn line_now(s: &Snapshot) -> Option<usize> {
+    let time = s.time - s.subtitles.movie.offset_sec;
+    s.subtitles.lines.iter().rposition(|line| line.at <= time)
+}
+
 /// Below what was found. `friends`: someone else is in the room.
 pub fn where_from(friends: bool) -> &'static str {
     if friends {
@@ -180,7 +192,10 @@ pub fn how_timed(timed: TimedState) -> Option<&'static str> {
         TimedState::Waiting => "These get timed once more of the movie is here.",
         TimedState::Timed => "Timed to this movie.",
         TimedState::Fits => "These already fit this movie.",
-        TimedState::NotFound => "BackRow couldn't time these. Try others, or use the buttons.",
+        TimedState::NotFound => {
+            "BackRow couldn't time these. Press the line you hear, or try others."
+        }
+        TimedState::Pressed => "Timed by the line you pressed.",
     })
 }
 
@@ -246,6 +261,28 @@ mod tests {
             [("Old", String::new())]
         );
         assert!(online(&s, Language::English).is_empty());
+    }
+
+    #[test]
+    fn knows_the_line_that_is_said_now() {
+        let mut s = Snapshot::default();
+        assert_eq!(line_now(&s), None);
+        let line = |at: f64| crate::engine::Line {
+            own: at,
+            at,
+            text: String::new(),
+        };
+        s.subtitles.lines = std::sync::Arc::new([5.0, 9.0, 20.0].map(line).into());
+        for (time, offset, now) in [
+            (4.0, 0.0, None),
+            (9.0, 0.0, Some(1)),
+            (15.0, 0.0, Some(1)),
+            (15.0, 7.0, Some(0)),
+            (15.0, -7.0, Some(2)),
+        ] {
+            (s.time, s.subtitles.movie.offset_sec) = (time, offset);
+            assert_eq!(line_now(&s), now, "{time} {offset}");
+        }
     }
 
     #[test]

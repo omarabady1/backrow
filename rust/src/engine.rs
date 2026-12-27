@@ -12,7 +12,7 @@ mod own_copy;
 #[path = "engine/saved.rs"]
 mod saved;
 
-pub use captions::{Flash, Search, Showing, SubtitleView, TimedState, is_same};
+pub use captions::{Flash, Line, Search, Showing, SubtitleView, TimedState, is_same};
 pub use own_copy::{CopyView, Sharing};
 
 use crate::addon_parse::StreamSource;
@@ -157,6 +157,10 @@ pub enum Command {
     SetSubtitleOffset(f64),
     /// Moves them by this much, from the keyboard.
     ShiftSubtitles(f64),
+    /// Whether the list of lines to press is open.
+    ListLines(bool),
+    /// The person hears this line right now: when it starts in the subtitles, as they came.
+    HearLine(f64),
     SubtitleLook(Look),
     /// Whether subtitles are timed to the movie, or shown as they come.
     TimeSubtitles(bool),
@@ -1001,11 +1005,13 @@ impl Worker {
             Command::Subtitles(choice) => self.choose_subtitles(choice),
             Command::ToggleSubtitles => self.toggle_subtitles(),
             Command::AddSubtitles(path) => self.add_subtitles(&path),
-            Command::SetSubtitleOffset(to) => self.shift_subtitles(to, false),
+            Command::SetSubtitleOffset(to) => self.set_offset(to),
             Command::ShiftSubtitles(by) => {
                 let now = self.view.subtitles.movie.offset_sec;
                 self.shift_subtitles(now + by, true);
             }
+            Command::ListLines(open) => self.list_lines(open),
+            Command::HearLine(line) => self.hear_line(line),
             Command::SubtitleLook(look) => self.set_look(look),
             Command::TimeSubtitles(times) => self.set_times(times),
             Command::FindSubtitles => self.find_subtitles(),

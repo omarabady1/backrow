@@ -21,6 +21,7 @@ mod full_screen;
 mod identity;
 mod join_view;
 mod library;
+mod lines_view;
 mod links;
 mod listen;
 mod local_storage;

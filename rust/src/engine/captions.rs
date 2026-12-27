@@ -3,7 +3,7 @@
 
 use super::{Input, Track, Worker};
 use crate::addons::at_once;
-use crate::align::Alignment;
+use crate::align::{Alignment, HeardLine};
 use crate::copies::Timing;
 use crate::mpv::ByteStream;
 use crate::others::Other;
@@ -16,8 +16,8 @@ use crate::subtitle_search::{
     Fingerprint, Found, Listed, Results, SubtitleSearch, fingerprint, id_of, in_turn,
 };
 use crate::subtitles::{
-    self, Background, Choice, ForMovie, Language, Look, Position, Remembered, Size, Timed,
-    offset_name, tidy_offset,
+    self, Background, Choice, ForMovie, Language, Look, MAX_OFFSET_SEC, Position, Pressed,
+    Remembered, Size, Timed, offset_name, tidy_offset,
 };
 use crate::timekeeper::{Chosen, Loaded, Movie, Outcome, Parts, Timekeeper};
 use crate::watching::show_of;
@@ -39,6 +39,8 @@ const MOST_BESIDE: usize = 8;
 /// many in all. Each is as big as a small picture.
 const OTHERS_AT_ONCE: usize = 8;
 const MOST_OTHERS: usize = 24;
+/// People press a line this long after they hear it begin.
+const REACTION_SEC: f64 = 0.3;
 
 /// The subtitles, as the menu shows them.
 #[derive(Clone, Debug, Default)]
@@ -58,6 +60,18 @@ pub struct SubtitleView {
     pub timed: TimedState,
     /// What the room got of this PC's timed subtitles, which are on the list as they came.
     pub given: Vec<String>,
+    /// What can be pressed as it's heard, while the list of that is open.
+    pub lines: Arc<Vec<Line>>,
+}
+
+/// Something said in the chosen subtitles.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    /// When it starts in the subtitles, as they came. This tells it from the others.
+    pub own: f64,
+    /// When it comes up in the movie, before the person's own timing.
+    pub at: f64,
+    pub text: String,
 }
 
 /// How timing the chosen ones to the movie is going.
@@ -73,6 +87,8 @@ pub enum TimedState {
     /// They were right already.
     Fits,
     NotFound,
+    /// The movie doesn't tell more than the line the person pressed.
+    Pressed,
 }
 
 /// How showing the chosen ones is going.
@@ -141,6 +157,10 @@ pub struct Captions {
     unfit: Vec<String>,
     /// These are the others, which the person was just told.
     changed: bool,
+    /// The list of lines to press is open.
+    lists_lines: bool,
+    /// A line was pressed, and what it leads to isn't known yet.
+    pressed: bool,
     /// When the last choice was made.
     chosen: Instant,
     /// The room hasn't heard the host's choice yet.
@@ -182,6 +202,8 @@ impl Captions {
             others_wanted: false,
             unfit: Vec::new(),
             changed: false,
+            lists_lines: false,
+            pressed: false,
             chosen: Instant::now(),
             untold: false,
             is_hosts: false,
@@ -299,6 +321,8 @@ impl Worker {
         // mpv drops a movie's extra tracks with the movie.
         (captions.track, captions.text, captions.asked) = (None, None, None);
         (captions.original, captions.timekeeper) = (None, None);
+        captions.pressed = false;
+        self.view.subtitles.lines = Arc::default();
         (captions.others_wanted, captions.others_given) = (false, 0);
         self.view.subtitles.showing = Showing::Off;
         self.view.subtitles.timed = TimedState::No;
@@ -666,7 +690,9 @@ impl Worker {
         captions.choices += 1;
         captions.chosen = Instant::now();
         (captions.original, captions.text, captions.asked) = (None, None, None);
+        captions.pressed = false;
         self.view.subtitles.timed = TimedState::No;
+        self.view.subtitles.lines = Arc::default();
         if !self.media.loaded {
             return;
         }
@@ -779,6 +805,8 @@ impl Worker {
         self.captions.original = Some(text.into());
         self.view.subtitles.timed = match self.alignment() {
             _ if !self.is_to_be_timed() => TimedState::No,
+            // The press moved them away from there, and nothing better was found.
+            Some(_) if self.pressed_line().is_some() && self.is_shifted() => TimedState::Pressed,
             Some(known) => timed_state(known),
             None => TimedState::Working,
         };
@@ -838,6 +866,7 @@ impl Worker {
             }
             Err(e) => Showing::Failed(format!("Couldn't show those subtitles: {e}")),
         };
+        self.fill_lines();
     }
 
     // ---- timing them to the movie ----
@@ -859,6 +888,10 @@ impl Worker {
         is_it.then_some(&timed.alignment)
     }
 
+    fn is_shifted(&self) -> bool {
+        self.view.subtitles.movie.offset_sec != 0.0
+    }
+
     fn file_size(&self) -> u64 {
         match self.media.source {
             Some(Source::Torrent { file_size, .. } | Source::File { file_size, .. }) => file_size,
@@ -875,6 +908,7 @@ impl Worker {
             id: id.clone(),
             language: *language,
             lines: subtitles::when_said(&subtitles::parse(text)),
+            heard: self.pressed_line(),
         };
         if self.captions.timekeeper.is_none() {
             let input = self.input.clone();
@@ -928,6 +962,11 @@ impl Worker {
         let (alignment, is_final) = match outcome {
             Outcome::Found(alignment, is_final) => (alignment, is_final),
             Outcome::WantsOthers => return self.find_others(),
+            // What the rest of the movie says later still counts.
+            Outcome::NotFound(_) | Outcome::Waiting if self.pressed_line().is_some() => {
+                self.view.subtitles.timed = TimedState::Pressed;
+                return self.tell_host_pick();
+            }
             // What an earlier time found still counts.
             _ if self.alignment().is_some() => return self.tell_host_pick(),
             Outcome::NotFound(Some(instead)) if self.change_to(&instead) => return,
@@ -941,10 +980,12 @@ impl Worker {
             }
         };
         let is_news = self.alignment() != Some(&alignment);
+        let is_moved = self.alignment().is_some_and(|a| !a.changes_nothing());
         let Choice::Online { id, .. } = &self.view.subtitles.movie.choice else {
             return;
         };
-        let (id, is_first) = (id.clone(), self.alignment().is_none());
+        let was_pressed = std::mem::take(&mut self.captions.pressed);
+        let (id, is_first) = (id.clone(), was_pressed || self.alignment().is_none());
         self.view.subtitles.timed = timed_state(&alignment);
         self.view.subtitles.movie.timed = Some(Timed {
             id,
@@ -952,18 +993,22 @@ impl Worker {
             alignment,
             is_final,
         });
-        // The person's timing was for the subtitles as they came.
-        if is_first && self.view.subtitles.movie.offset_sec != 0.0 {
+        // The person's timing was for the subtitles as they were.
+        if is_first && self.is_shifted() {
             self.shift_subtitles(0.0, false);
         }
         self.remember_subtitles();
-        if is_news && self.view.subtitles.timed == TimedState::Timed {
+        if is_news && (is_moved || self.view.subtitles.timed == TimedState::Timed) {
             self.captions.untold = true;
             self.draw_subtitles();
             if is_first && !self.captions.changed {
                 self.flash(Flash::new("Subtitles timed to the movie"));
             }
         } else {
+            if was_pressed {
+                self.flash(Flash::new("These were in time with the movie"));
+            }
+            self.fill_lines();
             self.tell_host_pick();
         }
     }
@@ -1207,6 +1252,88 @@ impl Worker {
         }
         self.tell_host_pick();
         self.share_subtitles();
+    }
+
+    // ---- pressing a line as it's heard ----
+
+    pub(super) fn list_lines(&mut self, open: bool) {
+        self.captions.lists_lines = open;
+        self.fill_lines();
+    }
+
+    fn fill_lines(&mut self) {
+        let original = self.captions.original.as_ref();
+        let said = original.filter(|_| self.captions.lists_lines);
+        let said = said.map(|text| subtitles::to_press(&subtitles::parse(text)));
+        let lines = said.into_iter().flatten().map(|(own, text)| Line {
+            own,
+            at: self.place_of(own),
+            text,
+        });
+        self.view.subtitles.lines = Arc::new(lines.collect());
+    }
+
+    /// When something in the chosen subtitles comes up, in the room's time and before the person's
+    /// own timing.
+    fn place_of(&self, own: f64) -> f64 {
+        let alignment = self.alignment().filter(|_| self.is_to_be_timed());
+        alignment.map_or(own, |found| self.media.timing.to_room(found.at(own)))
+    }
+
+    /// The pressed line, if it's one of the chosen subtitles and of this file.
+    fn pressed_line(&self) -> Option<HeardLine> {
+        let movie = &self.view.subtitles.movie;
+        let pressed = movie.heard.as_ref()?;
+        let is_it = matches!(&movie.choice, Choice::Online { id, .. } if *id == pressed.id)
+            && pressed.size == self.file_size();
+        is_it.then_some(pressed.line)
+    }
+
+    /// Moves the subtitles so that this line is said where the movie is. Then what's said around it
+    /// tells the rest: exactly when it began, and whether they get further off with time.
+    pub(super) fn hear_line(&mut self, own: f64) {
+        let Choice::Online { id, .. } = &self.view.subtitles.movie.choice else {
+            return;
+        };
+        let (id, Some(original)) = (id.clone(), self.captions.original.clone()) else {
+            return;
+        };
+        let at = (self.place() - REACTION_SEC).max(0.0);
+        let to = at - self.place_of(own);
+        if to.abs() > MAX_OFFSET_SEC {
+            return self.flash(Flash::new(
+                "That line is over 10 minutes away. Try other subtitles.",
+            ));
+        }
+        // From here on, they aren't as the host has them.
+        self.captions.is_hosts = false;
+        self.view.subtitles.movie.heard = Some(Pressed {
+            id,
+            size: self.file_size(),
+            line: HeardLine {
+                line: own,
+                at: self.media.timing.to_file(at),
+            },
+        });
+        self.shift_subtitles(to, false);
+        self.view.subtitles.timed = TimedState::Pressed;
+        if self.is_to_be_timed() {
+            self.captions.pressed = true;
+            // What was found before the press doesn't count anymore.
+            self.captions.choices += 1;
+            self.captions.chosen = Instant::now();
+            self.view.subtitles.timed = TimedState::Working;
+            self.time_subtitles(&original);
+        }
+        self.fill_lines();
+    }
+
+    /// The person set the timing with the buttons. Back on time, a pressed line is forgotten.
+    pub(super) fn set_offset(&mut self, to: f64) {
+        if to == 0.0 {
+            self.view.subtitles.movie.heard = None;
+        }
+        self.shift_subtitles(to, false);
     }
 
     // ---- timing and look ----

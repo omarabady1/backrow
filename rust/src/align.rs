@@ -22,6 +22,16 @@ const GROUP: usize = 60;
 /// Fewer lines than this aren't believed to be further than this from the ones beside them.
 const FEW: usize = 25;
 const FAR_SEC: f64 = 5.0;
+/// A line is pressed at most this long after it began, or this long before.
+const LATE_SEC: f64 = 6.0;
+const EARLY_SEC: f64 = 1.0;
+/// Lines this far from the pressed one are compared with what's said there.
+const AROUND_SEC: f64 = 150.0;
+/// What chance gives is seen by moving them up to this far.
+const CHANCE_SEC: f64 = 60.0;
+/// The place of a pressed line has to stand out this much. Right ones were all right from 2 on,
+/// and a press on some other line gets this far one time in forty.
+const CLEAR: f64 = 3.0;
 /// Pictures per second movies are released with. Subtitles made at one and played at another
 /// drift further off all the time.
 const RATES: [f64; 3] = [24000.0 / 1001.0, 24.0, 25.0];
@@ -255,12 +265,8 @@ impl Track {
     }
 }
 
-/// How `lines` go with the reference, or None when there's too little to compare.
-pub fn align(lines: &[Span], reference: &Reference) -> Option<Alignment> {
-    if lines.len() < 10 || reference.spans.len() < 10 {
-        return None;
-    }
-    let track = Track::new(reference);
+/// None first, then every way from one of the rates to another.
+fn speeds() -> Vec<f64> {
     let mut speeds = vec![1.0];
     for made in RATES {
         speeds.extend(
@@ -270,6 +276,16 @@ pub fn align(lines: &[Span], reference: &Reference) -> Option<Alignment> {
                 .map(|rate| made / rate),
         );
     }
+    speeds
+}
+
+/// How `lines` go with the reference, or None when there's too little to compare.
+pub fn align(lines: &[Span], reference: &Reference) -> Option<Alignment> {
+    if lines.len() < 10 || reference.spans.len() < 10 {
+        return None;
+    }
+    let track = Track::new(reference);
+    let speeds = speeds();
     let tries: Vec<(f64, Alignment)> = std::thread::scope(|scope| {
         let tries: Vec<_> = speeds
             .into_iter()
@@ -369,6 +385,74 @@ fn at_speed(lines: &[Span], track: &Track, speed: f64) -> (f64, Alignment) {
             certainty,
         },
     )
+}
+
+/// A line the person heard, and pressed in the list.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HeardLine {
+    /// When it starts in the subtitles, as they came.
+    pub line: f64,
+    /// Where the movie's file was when they pressed it.
+    pub at: f64,
+}
+
+impl HeardLine {
+    /// Whether the line begins close enough to the press by this alignment.
+    pub fn allows(&self, found: &Alignment) -> bool {
+        (-LATE_SEC..=EARLY_SEC).contains(&(found.at(self.line) - self.at))
+    }
+
+    /// How `lines` go with what's said around the press, or None when that isn't clear. The press
+    /// itself says so much that a few minutes are nearly always enough.
+    pub fn align(&self, lines: &[Span], reference: &Reference) -> Option<Alignment> {
+        let track = Track::new(reference);
+        let mut best: Option<Alignment> = None;
+        for speed in speeds() {
+            let Some(found) = self.at_speed(lines, &track, speed) else {
+                continue;
+            };
+            // Another speed has to be clearly better than none.
+            let margin = if speed == 1.0 { 1.0 } else { 1.1 };
+            let most = best.as_ref().map_or(CLEAR, |best| best.certainty * margin);
+            if found.certainty >= most {
+                best = Some(found);
+            }
+        }
+        best
+    }
+
+    /// Its certainty is how far the place stands out from what chance gives there.
+    fn at_speed(&self, lines: &[Span], track: &Track, speed: f64) -> Option<Alignment> {
+        let by = self.at - self.line * speed;
+        let to_place = |at: f64| place(at * speed + by);
+        let near = lines
+            .iter()
+            .map(|(from, to)| (to_place(*from), to_place(*to)))
+            .filter(|(from, _)| (from - place(self.at)).abs() < place(AROUND_SEC))
+            .filter(|(from, _)| track.knows(*from));
+        let near: Vec<(i64, i64)> = near.collect();
+        if near.len() < 10 {
+            return None;
+        }
+        let farthest = place(CHANCE_SEC) / COARSE;
+        let steps = (-farthest..=farthest).map(|step| step * COARSE);
+        let fits: Vec<(i64, f64)> = steps.map(|by| (by, track.all_fit(&near, by))).collect();
+        let spread = fits.iter().map(|(_, fit)| fit * fit).sum::<f64>() / fits.len() as f64;
+        let in_reach = place(-LATE_SEC)..=place(EARLY_SEC);
+        let (more, fit) = fits
+            .into_iter()
+            .filter(|(by, _)| in_reach.contains(by))
+            .max_by(|a, b| a.1.total_cmp(&b.1))?;
+        Some(Alignment {
+            speed,
+            pieces: vec![Piece {
+                from: 0.0,
+                offset: by + more as f64 * GRID,
+                until: None,
+            }],
+            certainty: fit / spread.sqrt().max(1e-9),
+        })
+    }
 }
 
 /// The places of the highest values that aren't beside each other.
@@ -602,6 +686,42 @@ pub mod tests {
         .unwrap();
         assert!(found.is_certain(), "{found:?}");
         assert!((found.at(100.0) - 97.0).abs() < 0.05, "{found:?}");
+    }
+
+    #[test]
+    fn goes_by_a_line_that_was_heard() {
+        let lines = movie(6, 900);
+        for (speed, by) in [(1.0, -40.0), (25.0 / RATES[0], 7.0)] {
+            // Two parts of the movie were listened to, and that's too little by itself.
+            let covers = vec![(1080.0, 1440.0)];
+            let known = |span: &Span| span.0 >= 1080.0 && span.1 <= 1440.0;
+            let spans = moved(&lines, speed, by).into_iter().filter(known);
+            let reference = Reference {
+                kind: Kind::Speech,
+                spans: spans.collect(),
+                covers,
+            };
+            let real = |line: f64| line * speed + by;
+            let line = lines.iter().find(|line| real(line.0) > 1300.0).unwrap().0;
+            for late in [-0.5, 0.2, 1.0, 5.0] {
+                let heard = HeardLine {
+                    line,
+                    at: real(line) + late,
+                };
+                let found = heard.align(&lines, &reference).unwrap();
+                assert_eq!(found.speed, speed);
+                let off = found.at(line) - real(line);
+                assert!(off.abs() < 0.05 && heard.allows(&found), "{late}: {off}");
+            }
+            // Another line than the one that was said.
+            let heard = HeardLine {
+                line: lines[100].0,
+                at: real(line),
+            };
+            assert_eq!(heard.align(&lines, &reference), None);
+            let found = align(&lines, &reference).unwrap();
+            assert!(!heard.allows(&found));
+        }
     }
 
     #[test]

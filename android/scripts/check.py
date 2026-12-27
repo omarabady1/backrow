@@ -593,6 +593,54 @@ def my_list():
     picture("43-without")
 
 
+def lines():
+    """Subtitles from this phone, moved by pressing one of their lines."""
+    shell("mkdir -p /sdcard/Download")
+    adb("push", str(scripts.parent.parent / "rust/testdata/lines.srt"), "/sdcard/Download/lines.ar.srt")
+    # Android's file picker shows only what its media index knows.
+    shell("content call --uri content://media --method scan_volume --arg external_primary")
+    need("Shows")
+    scroll_to("Check Show")
+    need("Check Show")
+    time.sleep(3)
+    shell("input swipe 500 1700 500 900 400")
+    time.sleep(1)
+    need(r"1\. First")
+    need("A link")
+    need("I have the rights to share and watch this show")
+    need("Play")
+    time.sleep(10)
+    # Paused, so the controls stay.
+    tap_middle(2)
+    time.sleep(1)
+    need("Subtitles")
+    need("Add a file from this phone")
+    time.sleep(3)
+    picture("40-choosing")
+    need(r"lines\.ar\.srt")
+    time.sleep(4)
+    picture("41-added")
+    need("Timing and look")
+    need("Press the line you hear")
+    time.sleep(2)
+    picture("42-lines")
+    timed = r"Timed by the line you pressed\.|Timed to this movie\."
+    expect("they're timed before a line is pressed",
+           not any(re.fullmatch(timed, words) for words, _ in nodes()))
+    numbers = [re.fullmatch(r".*رقم (\d+)\W*", words) for words, _ in nodes()]
+    numbers = [found[1] for found in numbers if found]
+    print("LINES", numbers)
+    if len(numbers) < 3:
+        problems.append(f"there are no lines to press, only {numbers}")
+        raise Stuck
+    # The last one may be half behind the edge.
+    need(rf".*رقم {numbers[-2]}\W*")
+    expect("pressing a line didn't move the subtitles", find(timed))
+    picture("43-pressed")
+    need("Back to the list")
+    expect("it doesn't go back to the timing", find("Match the movie"))
+
+
 def settings():
     """The download that stayed, and where it is."""
     here = shell("ls -R /sdcard/Download/BackRow")
@@ -607,7 +655,7 @@ def settings():
 
 
 # Each from the start, so one that gets stuck doesn't keep the others from being tried.
-for part in (addon, quick, downloads, movie, show, skips, settings, folder, my_list):
+for part in (addon, quick, downloads, movie, show, skips, lines, settings, folder, my_list):
     open_app()
     try:
         part()

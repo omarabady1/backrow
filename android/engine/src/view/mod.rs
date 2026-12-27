@@ -28,6 +28,8 @@ pub(crate) fn say_playing(app: &Glue, told: &Said) {
     told.say("party", &party::shows(app));
     told.say("chat", &chat::shows(app));
     told.say("subtitles", &subtitles::shows(app));
+    told.say("lines", &subtitles::lines(app));
+    told.say("saidNow", &subtitles::said_now(app));
     told.say("flash", &subtitles::flash(app));
 }
 

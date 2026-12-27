@@ -691,6 +691,41 @@ try {
     Get-Part $me "Add to My List" | Out-Null
     Close-App $me
   }
+
+  Part "Pressing the subtitle line that's heard" {
+    # Subtitles next to the movie, whose lines are said at other times than the movie's own.
+    New-Item -ItemType Directory -Force "$folder\beside" | Out-Null
+    Copy-Item $movie "$folder\beside\Lines to press.mkv"
+    Copy-Item "$PSScriptRoot\..\testdata\lines.srt" "$folder\beside\Lines to press.ar.srt"
+    $script:me = Open-App "Lines" "`"$folder\beside\Lines to press.mkv`""
+    Wait-For "it plays" 30 { (Read-Log $me) -match $Jumped -and (Is-Playing $me) }
+    Press-Key $me " "
+    Seek-To $me 60
+    Start-Sleep 4
+    $at = Get-Place $me
+    Press $me "Subtitles and sound"
+    Press $me "Press the line you hear"
+    # The list opens at line 17, which is said then.
+    Get-Part $me "* 17" | Out-Null
+    Start-Sleep 1
+    Picture "lines"
+    $after = Log-Length $me
+    Press $me "* 20"
+    Get-Part $me "Timed by the line you pressed." | Out-Null
+    Start-Sleep 3
+    Picture "line-pressed"
+    # That line starts at 71.7 s in the file, and people press a little after they hear it.
+    $moved = [double](Last-Set $me "sub-delay" $after)
+    $wanted = $at - 0.3 - 71.7
+    Check "the subtitles moved by $moved s, about $([Math]::Round($wanted, 1))" ([Math]::Abs($moved - $wanted) -lt 1.5)
+    Check "the movie is still paused" (-not (Is-Playing $me))
+    Press $me "Back to subtitles"
+    Get-Part $me "Match the movie" | Out-Null
+    Close-App $me
+    $script:me = Open-App "Lines" "`"$folder\beside\Lines to press.mkv`""
+    Wait-For "they're where they were pressed to, after closing BackRow" 30 { [double](Last-Set $me "sub-delay") -eq $moved }
+    Close-App $me
+  }
 } finally {
   foreach ($app in $me, $friend) {
     if ($app -and -not $app.Process.HasExited) { $app.Process.Kill() }

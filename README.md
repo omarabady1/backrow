@@ -21,7 +21,7 @@ whether your browser may install apps: allow it, then press Install.
   your own. What the host picks goes for everyone, and the size and position are up to each person.
 - **Subtitles that time themselves.** Ones made for another copy of the movie line up with yours, by
   its own subtitles or by the speech in it. That's worked out on your PC or phone, and in a party everyone
-  gets the same timing.
+  gets the same timing. When it can't tell, press the line you just heard and they move there.
 - **Movies, shows and anime to browse.** The lists come from addons, and you choose which ones to use.
   Home keeps what you haven't finished, and shows have buttons for the previous and next episode.
 - **Skips the intro.** A button goes past an episode's intro, recap or credits, for everyone, where
