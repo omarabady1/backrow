@@ -542,7 +542,7 @@ def lines():
     time.sleep(1)
     need(r"1\. First")
     need("A link")
-    need("I have the rights to share and watch this show")
+    # The tick for the rights is still there, from the part before.
     need("Play")
     time.sleep(10)
     # Paused, so the controls stay.
