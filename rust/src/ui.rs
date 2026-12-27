@@ -10,6 +10,7 @@ use crate::engine::{Command, Engine, Finding, Flash, Playing, Snapshot};
 use crate::full_screen;
 use crate::join_view::NAME_FIELD;
 use crate::library::{Library, Settings};
+use crate::lines_view::{Lines, follow_lines, lines_menu};
 use crate::mpv::Mpv;
 use crate::parties::{self, Party};
 use crate::people_view::{fits_both, free_width, side};
@@ -245,6 +246,8 @@ pub struct Ui {
     /// The room that's opening is for friends, so it starts with the list and its invite.
     expects_friends: bool,
     pub tracks_open: bool,
+    /// The list of lines to press, over the subtitle menu, while it's open.
+    pub lines: Option<Lines>,
     /// Where the person is dragging the playhead to.
     pub scrub: Option<f64>,
     /// Where on the seek bar the mouse is, from its left end.
@@ -352,6 +355,7 @@ impl Ui {
             before_full: None,
             expects_friends: false,
             tracks_open: false,
+            lines: None,
             scrub: None,
             pointing: None,
             sought: None,
@@ -1049,10 +1053,19 @@ impl Ui {
     pub fn toggle_tracks(&mut self) {
         self.tracks_open = !self.tracks_open;
         (self.download_open, self.browse.panel) = (false, None);
+        if self.lines.is_some() {
+            self.list_lines(false);
+        }
         if self.tracks_open {
             self.tab = first_tab(self);
             self.send(Command::FindSubtitles);
         }
+    }
+
+    /// Opens the list of lines to press as they're heard, or goes back to the subtitle menu.
+    pub fn list_lines(&mut self, open: bool) {
+        self.lines = open.then(Lines::default);
+        self.send(Command::ListLines(open));
     }
 
     pub fn show_chat(&mut self, open: bool, tx: &mut Tx) {
@@ -1288,6 +1301,8 @@ impl Ui {
             self.host_tools = false;
         } else if browse.panel.is_some() {
             browse.panel = None;
+        } else if self.tracks_open && self.lines.is_some() {
+            self.list_lines(false);
         } else if self.download_open || self.tracks_open {
             (self.download_open, self.tracks_open) = (false, false);
         } else if !at_start {
@@ -1480,6 +1495,7 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
         }
     }
     follow_player(ui, &before, tx);
+    follow_lines(ui, tx);
     ui.follow_watching();
     let newest = |s: &Snapshot| s.room.as_ref().and_then(|r| r.chat.last()).map(|m| m.id);
     let heard = newest(&ui.s);
@@ -1872,8 +1888,13 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         root = root
             .child(top_bar(ui, width))
             .child(bottom_bar(ui, width, height));
-        root = root.children(opened.then(|| beside("beside-menu", Ui::close_menus)));
-        if ui.tracks_open {
+        // While lines are pressed, the movie can still be paused.
+        let lists_lines = ui.tracks_open && ui.lines.is_some();
+        let closes = opened && !lists_lines;
+        root = root.children(closes.then(|| beside("beside-menu", Ui::close_menus)));
+        if let Some(lines) = ui.lines.as_ref().filter(|_| ui.tracks_open) {
+            root = root.child(lines_menu(ui, lines, height));
+        } else if ui.tracks_open {
             root = root.child(track_menu(ui, height));
         } else if ui.download_open {
             root = root.children(copy_card(ui));

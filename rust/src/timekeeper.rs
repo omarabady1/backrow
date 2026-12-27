@@ -4,7 +4,7 @@
 //! that's too little to go by, other subtitles for the movie help. Nothing else is downloaded for
 //! it but the movie's index, which mpv needs too.
 
-use crate::align::{Alignment, Kind, Reference, Span, align};
+use crate::align::{Alignment, HeardLine, Kind, Reference, Span, align};
 use crate::listen::listen;
 use crate::movie_index::own_lines;
 use crate::mpv::{ByteStream, Mpv, OpenStream, Opened};
@@ -98,6 +98,20 @@ pub struct Chosen {
     pub id: String,
     pub language: Language,
     pub lines: Vec<Span>,
+    /// The line that the person pressed as they heard it. They go by that, whatever else fits.
+    pub heard: Option<HeardLine>,
+}
+
+impl Chosen {
+    /// Whether this goes with the line that was heard, if one was. `near` is what the sound around
+    /// it says.
+    fn allows(&self, found: &Alignment, near: Option<&Alignment>) -> bool {
+        let Some(heard) = &self.heard else {
+            return true;
+        };
+        heard.allows(found)
+            && near.is_none_or(|near| (found.at(heard.line) - near.at(heard.line)).abs() < SAME_SEC)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -299,19 +313,33 @@ impl Work {
         (self.tell)(number, Outcome::Working);
         for track in own.iter().take(MOST_TRACKS) {
             let found = align(lines, track).filter(Alignment::is_certain);
-            if let Some(found) = found {
+            if let Some(found) = found.filter(|found| chosen.allows(found, None)) {
                 (self.tell)(number, Outcome::Found(found, true));
                 return None;
             }
         }
         let mut last: Option<Alignment> = None;
+        // What's said around the line that was heard, once that's clear.
+        let mut near: Option<Alignment> = None;
         let mut told_waiting = false;
         // Whether there's something new to compare with.
         let mut look = true;
         let mut fits_not = false;
         loop {
             if look && !self.heard.spans.is_empty() {
+                if let (Some(heard), None) = (&chosen.heard, &near) {
+                    near = heard.align(lines, &self.heard.reference());
+                    if let Some(found) = &near {
+                        (self.tell)(number, Outcome::Found(found.clone(), false));
+                        last = near.clone();
+                    } else if !told_waiting && !self.has_more_around(heard.at) {
+                        // Where the press put them has to do, unless the rest of the movie helps.
+                        (self.tell)(number, Outcome::Waiting);
+                        told_waiting = true;
+                    }
+                }
                 match self.compare(chosen) {
+                    Verdict::Fits(found) if !chosen.allows(&found, near.as_ref()) => {}
                     Verdict::Fits(found) => {
                         fits_not = false;
                         if last.as_ref().is_none_or(|last| found.differs(last, lines)) {
@@ -319,7 +347,8 @@ impl Work {
                             last = Some(found);
                         }
                     }
-                    Verdict::FitsNot => fits_not = true,
+                    // The person says that they do.
+                    Verdict::FitsNot => fits_not = chosen.heard.is_none(),
                     Verdict::Unsure => {}
                 }
                 if fits_not && last.is_none() {
@@ -342,7 +371,7 @@ impl Work {
             if !is_done {
                 // A few at a time, as comparing takes a moment too.
                 for _ in 0..if last.is_none() { 2 } else { 4 } {
-                    let Some(is_new) = self.hear_more(settled) else {
+                    let Some(is_new) = self.hear_more(settled, chosen.heard) else {
                         break;
                     };
                     look |= is_new;
@@ -374,6 +403,7 @@ impl Work {
         }
         let outcome = match last {
             Some(last) => Outcome::Found(last, true),
+            None if chosen.heard.is_some() => Outcome::NotFound(None),
             None => {
                 let covers = &self.heard.covers;
                 Outcome::NotFound(self.others.instead_of(&chosen.id, chosen.language, covers))
@@ -415,22 +445,44 @@ impl Work {
         }
     }
 
-    /// Listens to one more part. Gives whether that brought something new, or None when there's
-    /// nothing to listen to right now.
-    fn hear_more(&mut self, settled: bool) -> Option<bool> {
+    /// Whether some of what's said around this moment is here and wasn't listened to yet.
+    fn has_more_around(&self, at: f64) -> bool {
         if let Some(loaded) = &self.loaded {
-            let part = self.heard.next_loaded(&(loaded.ranges)())?;
+            let ranges = around(&(loaded.ranges)(), at);
+            return self.heard.next_loaded(&ranges).is_some();
+        }
+        (self.parts)().is_some_and(|parts| self.heard.next_around(at, &parts).is_some())
+    }
+
+    /// Listens to one more part, around the line that was heard first. Gives whether that brought
+    /// something new, or None when there's nothing to listen to right now.
+    fn hear_more(&mut self, settled: bool, line: Option<HeardLine>) -> Option<bool> {
+        let at = line.map(|line| line.at);
+        if let Some(loaded) = &self.loaded {
+            let ranges = (loaded.ranges)();
+            let around = at.and_then(|at| self.heard.next_loaded(&around(&ranges, at)));
+            let part = around.or_else(|| self.heard.next_loaded(&ranges))?;
             let is_new = self
                 .heard
                 .hear_loaded(part, loaded, &self.scratch, &self.stop);
             return Some(is_new);
         }
-        let part = self.heard.next(settled, &(self.parts)()?)?;
+        let parts = (self.parts)()?;
+        let around = at.and_then(|at| self.heard.next_around(at, &parts));
+        let part = around.or_else(|| self.heard.next(settled, &parts))?;
         let heard = self
             .heard
             .hear(part, &self.parts, &self.scratch, &self.stop);
         Some(heard)
     }
+}
+
+/// What there is of these from a part before this moment to a little after it.
+fn around(ranges: &[Span], at: f64) -> Vec<Span> {
+    let (from, to) = (at - PART_SEC, at + LEAST_SEC);
+    let near = ranges.iter().filter(|range| range.0 < to && range.1 > from);
+    near.map(|range| (range.0.max(from), range.1.min(to)))
+        .collect()
 }
 
 /// The speech in the movie, as far as it's been listened to.
@@ -496,13 +548,23 @@ impl Heard {
     fn next(&self, settled: bool, parts: &Parts) -> Option<usize> {
         let samples = self.samples();
         let rest = (0..self.tried.len()).filter(|_| !settled);
-        samples.chain(rest).find(|part| {
-            let (size, done) = self.tried[*part];
-            !done && {
-                let here = self.bytes_here(*part, parts);
-                here > size
-            }
-        })
+        samples
+            .chain(rest)
+            .find(|part| self.is_worth_it(*part, parts))
+    }
+
+    /// The part with this moment, or the one before it, which was just played.
+    fn next_around(&self, at: f64, parts: &Parts) -> Option<usize> {
+        let part = (at.max(0.0) / PART_SEC) as usize;
+        let both = [Some(part), part.checked_sub(1)].into_iter().flatten();
+        both.filter(|part| *part < self.tried.len())
+            .find(|part| self.is_worth_it(*part, parts))
+    }
+
+    /// Whether more of it is here than when it was last tried.
+    fn is_worth_it(&self, part: usize, parts: &Parts) -> bool {
+        let (size, done) = self.tried[part];
+        !done && self.bytes_here(part, parts) > size
     }
 
     /// How many bytes around a part are here, or 0 when some aren't. Where a part is in the file
@@ -689,6 +751,89 @@ mod tests {
         }
     }
 
+    /// What comes of timing these lines by this much of the movie, which is all there is.
+    fn outcomes(chosen: &Chosen, spans: Vec<Span>, covers: Vec<Span>) -> Vec<Outcome> {
+        let (tell, told) = channel();
+        let mut work = Work {
+            heard: Heard {
+                spans,
+                covers,
+                ..Heard::new(7200.0)
+            },
+            movie_length: 7200.0,
+            parts: Arc::new(|| None),
+            loaded: None,
+            others: Others::default(),
+            asks_for: AsksFor::Nothing,
+            heard_then: None,
+            scratch: PathBuf::new(),
+            stop: Arc::default(),
+            tell: Box::new(move |_, outcome| tell.send(outcome).unwrap()),
+        };
+        let (_asks, asked) = channel();
+        assert_eq!(work.time(chosen, &[], &asked), None);
+        drop(work);
+        told.iter().skip(1).collect()
+    }
+
+    #[test]
+    fn goes_by_the_line_that_was_heard() {
+        let lines = crate::align::tests::movie(8, 900);
+        let real = crate::align::tests::moved(&lines, 1.0, 12.0);
+        let part = |from: f64, to: f64| -> Vec<Span> {
+            let within = |span: &&Span| span.0 >= from && span.1 <= to;
+            real.iter().filter(within).copied().collect()
+        };
+        let line = lines.iter().find(|line| line.0 > 800.0).unwrap().0;
+        let mut chosen = Chosen {
+            number: 1,
+            id: "1".into(),
+            language: Language::English,
+            lines: lines.clone(),
+            heard: Some(HeardLine {
+                line,
+                at: line + 13.0,
+            }),
+        };
+        // Said again at the end, as that's all there is.
+        let told = outcomes(&chosen, part(720.0, 900.0), vec![(720.0, 900.0)]);
+        let [Outcome::Found(first, false), .., Outcome::Found(last, true)] = &told[..] else {
+            panic!("{told:?}");
+        };
+        for found in [first, last] {
+            assert!((found.at(line) - line - 12.0).abs() < 0.05, "{found:?}");
+        }
+        // The movie would say otherwise, and the person heard it.
+        let everything = (part(0.0, 7200.0), vec![(0.0, 7200.0)]);
+        chosen.heard = Some(HeardLine {
+            line,
+            at: line + 50.0,
+        });
+        let told = outcomes(&chosen, everything.0.clone(), everything.1.clone());
+        assert_eq!(told, [Outcome::Waiting, Outcome::NotFound(None)]);
+        chosen.heard = None;
+        let told = outcomes(&chosen, everything.0, everything.1);
+        assert!(matches!(told.last(), Some(Outcome::Found(..))), "{told:?}");
+    }
+
+    #[test]
+    fn listens_around_the_line_that_was_heard_first() {
+        let mut heard = Heard::new(7200.0);
+        let all = parts(1000, &[(0, 1000)]);
+        assert_eq!(heard.next_around(1000.0, &all), Some(5));
+        heard.tried[5].1 = true;
+        assert_eq!(heard.next_around(1000.0, &all), Some(4));
+        heard.tried[4].1 = true;
+        assert_eq!(heard.next_around(1000.0, &all), None);
+        assert_eq!(heard.next_around(10.0, &parts(1000, &[])), None);
+        // Past the end, where the credits still have sound.
+        assert_eq!(heard.next_around(7300.0, &all), Some(39));
+        assert_eq!(
+            around(&[(0.0, 500.0), (900.0, 2000.0)], 1000.0),
+            [(900.0, 1030.0)]
+        );
+    }
+
     #[test]
     fn listens_all_over_the_movie_first() {
         let heard = Heard::new(7200.0);
@@ -797,6 +942,7 @@ mod tests {
             id: "1".into(),
             language: Language::English,
             lines: crate::subtitles::when_said(&crate::subtitles::parse(&text)),
+            heard: None,
         });
         let found = loop {
             match told.recv_timeout(Duration::from_secs(60)).unwrap() {

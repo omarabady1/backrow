@@ -52,6 +52,7 @@ the old one did, kept so nothing gets lost: `[x]` is here, `[ ]` isn't.
 - [x] The host's subtitle choice and timing for everyone
 - [x] Subtitle timing, size, position and background; remembering the choice
 - [x] New: subtitles from another copy of the movie are timed to this one by themselves
+- [x] New here: pressing the line that's heard moves the subtitles there
 - [x] Your own copy of the movie instead of the download: remembered, checked, with its own timing
 - [x] The episode list in the player, and changing the source from the same spot
 - [x] New here: buttons for the episodes before and after, and the time where the mouse is on the

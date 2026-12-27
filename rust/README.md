@@ -50,7 +50,8 @@ party on one PC.
   copy of the movie are timed to this one by themselves: by the movie's own subtitles, or by when
   people speak in it. When little of it is here yet, a few other subtitles for it help, in any
   language, and ones that don't fit the movie are changed for ones that do. That's all worked out on
-  this PC, and "Match the movie" turns it off.
+  this PC, and "Match the movie" turns it off. When they're still off, "Press the line you hear" lists
+  their lines around now: a press moves them all there, and the speech around it does the rest.
 - **Your own movies and torrents:** drop a movie, a subtitle file or a `.torrent` file on the window,
   or open one, a magnet link or a direct link under Join a party. Host tools does the same for
   everyone in the room, who download a torrent by themselves. Pressing how much is here opens the
@@ -96,8 +97,9 @@ many people.
   in another.
 - `timekeeper.rs` times subtitles to the movie. `movie_index.rs` reads from the file when its own
   subtitles are said, `listen.rs` finds speech in the sound with a second mpv, and `align.rs` finds
-  what goes with either best: a late start, another frame rate, a scene that's missing. `others.rs`
-  goes by other subtitles for the movie that fit it already.
+  what goes with either best: a late start, another frame rate, a scene that's missing. Once a
+  person pressed the line they heard, only around there. `others.rs` goes by other subtitles for the
+  movie that fit it already.
 - `library.rs` keeps the list of downloads and the settings, and `parties.rs` the parties this PC was
   in, both in the released app's formats. `playing.rs` knows which title a source was picked for.
 - `downloads.rs` keeps the movies and episodes that were asked for, and saves the ones that come from
@@ -118,8 +120,9 @@ many people.
   the ticket on it, and how it moves.
 - `ui.rs` is the window, `player.rs` what's over the movie, `player_panels.rs` what opens over it
   (episodes, the download, the host's tools), `people_view.rs` who's in the room, the chat and the
-  invite, `captions_view.rs` the subtitle menu, `downloads_view.rs` the download buttons and
-  the page of downloads, `settings_view.rs` the settings, and `widgets.rs` the pieces they use.
+  invite, `captions_view.rs` the subtitle menu, `lines_view.rs` the list of lines to press in it,
+  `downloads_view.rs` the download buttons and the page of downloads, `settings_view.rs` the
+  settings, and `widgets.rs` the pieces they use.
 - The look is the website's at night: its red, pink and dark wine, all named in `widgets.rs`, and the
   fonts in `fonts/` (Schibsted Grotesk, Anton, and Lalezar for Arabic headings; SIL Open Font
   License).

@@ -2,7 +2,7 @@
 //! and what this PC remembers of them: how they look, and which ones each movie had.
 
 use crate::addons::write_whole;
-use crate::align::Alignment;
+use crate::align::{Alignment, HeardLine};
 use crate::own_files;
 use crate::show_picks::ForShow;
 use regex::Regex;
@@ -266,10 +266,16 @@ pub fn write(cues: &[Cue]) -> String {
 }
 
 /// The same for mpv to draw, with each Arabic line saying from which side it's laid out: what draws
-/// them goes left to right otherwise. Many files were written for players that do that with every
-/// line, so they have the end of a sentence first (".سجل الإمبراطورية") and the dash of who speaks
-/// last. Those only look right that way. Others are written as they're said.
+/// them goes left to right otherwise.
 pub fn write_for_player(cues: &[Cue]) -> String {
+    let usually = are_backwards(cues);
+    srt(cues, |line| sides(line, usually))
+}
+
+/// Whether most lines have the end of a sentence first (".سجل الإمبراطورية") and the dash of who
+/// speaks last. Many files were written for players that lay out every line left to right, and those
+/// only look right that way. Others are written as they're said.
+fn are_backwards(cues: &[Cue]) -> bool {
     let (mut backwards, mut as_said) = (0, 0);
     for line in cues.iter().flat_map(|cue| &cue.lines) {
         match is_backwards(&plain(line)) {
@@ -278,17 +284,44 @@ pub fn write_for_player(cues: &[Cue]) -> String {
             None => {}
         }
     }
-    let usually = backwards > as_said;
-    srt(cues, |line| {
-        let says_itself = ['\u{202a}', '\u{202b}', '\u{202d}', '\u{202e}'];
-        if !line.chars().any(is_arabic_letter) || line.trim_start().starts_with(says_itself) {
-            ("", "")
-        } else if is_backwards(line).unwrap_or(usually) {
-            ("\u{202a}", "\u{202c}")
-        } else {
-            ("\u{202b}", "\u{202c}")
+    backwards > as_said
+}
+
+/// What goes around a line so that it's laid out from the right side. `usually`: most lines of its
+/// file are backwards.
+fn sides(line: &str, usually: bool) -> (&'static str, &'static str) {
+    let says_itself = ['\u{202a}', '\u{202b}', '\u{202d}', '\u{202e}'];
+    if !line.chars().any(is_arabic_letter) || line.trim_start().starts_with(says_itself) {
+        ("", "")
+    } else if is_backwards(line).unwrap_or(usually) {
+        ("\u{202a}", "\u{202c}")
+    } else {
+        ("\u{202b}", "\u{202c}")
+    }
+}
+
+/// When something is said, by the subtitles' own time, and what, for a list to press it in. What
+/// comes up together is one of them.
+pub fn to_press(cues: &[Cue]) -> Vec<(f64, String)> {
+    let usually = are_backwards(cues);
+    let mut all: Vec<(f64, String)> = Vec::new();
+    for cue in cues {
+        let lines = cue.lines.iter().map(|line| {
+            let line = plain(line);
+            let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+            let (before, after) = sides(&line, usually);
+            format!("{before}{line}{after}")
+        });
+        let said = lines.collect::<Vec<_>>().join("\n");
+        match all.last_mut() {
+            Some((start, before)) if *start == cue.start => {
+                before.push('\n');
+                before.push_str(&said);
+            }
+            _ => all.push((cue.start, said)),
         }
-    })
+    }
+    all
 }
 
 fn plain(line: &[Run]) -> String {
@@ -546,6 +579,9 @@ pub struct ForMovie {
     /// How the last ones that BackRow timed go with the movie.
     #[serde(default)]
     pub timed: Option<Timed>,
+    /// The line that the person pressed as they heard it.
+    #[serde(default)]
+    pub heard: Option<Pressed>,
     /// Nobody picked them for this episode: they're like the ones of another.
     #[serde(default)]
     pub carried: bool,
@@ -560,6 +596,15 @@ pub struct Timed {
     pub alignment: Alignment,
     /// Enough of the movie was compared. Else it may still turn out differently further on.
     pub is_final: bool,
+}
+
+/// A line of some subtitles that was pressed while one file of a movie played.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pressed {
+    pub id: String,
+    /// The file's, as in `Timed`.
+    pub size: u64,
+    pub line: HeardLine,
 }
 
 impl ForMovie {
@@ -694,6 +739,25 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Top,,0,0,0,,{\\fad(1,1)\\an8}Up here
 Dialogue: 0,0:00:03.00,0:00:04.00,Sign,,0,0,0,,{\\pos(10,20)}EXIT
 Comment: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,not shown
 ";
+
+    #[test]
+    fn lists_what_can_be_pressed() {
+        let all = to_press(&parse(SRT));
+        let said: Vec<&str> = all.iter().map(|(_, said)| said.as_str()).collect();
+        assert_eq!(
+            said,
+            [
+                "Hello there.\nOff screen and on.",
+                "Overlap",
+                "Top line & more"
+            ]
+        );
+        // Two that come up at once are pressed together, and Arabic is laid out as on the movie.
+        let both =
+            "1\n00:00:01,000 --> 00:00:02,000\nنعم.\n\n2\n00:00:01,000 --> 00:00:03,000\nYes\n";
+        let all = to_press(&parse(both));
+        assert_eq!(all, [(1.0, "\u{202b}نعم.\u{202c}\nYes".to_string())]);
+    }
 
     fn said(cue: &Cue) -> String {
         let line = |line: &Vec<Run>| line.iter().map(|run| run.text.clone()).collect::<String>();

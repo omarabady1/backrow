@@ -3,7 +3,7 @@
 
 use crate::browse_view::{PAD, words};
 use crate::engine::{Command, Search, Showing, Track, is_same};
-use crate::subtitle_menu::{self, Line, online};
+use crate::subtitle_menu::{self, Line, has_lines, online};
 use crate::subtitles::{
     Background, Choice, Language, Look, OFFSET_STEP_SEC, Position, Size, offset_name,
 };
@@ -15,7 +15,7 @@ const WIDE: f32 = 400.0;
 const INSIDE: f32 = WIDE - 2.0 * AROUND;
 const AROUND: f32 = 14.0;
 /// Everything in the menu but the list.
-const FIXED: f32 = 396.0;
+const FIXED: f32 = 434.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -117,6 +117,7 @@ pub fn track_menu(ui: &Ui, height: f32) -> El {
             .child(timing(ui))
             .child(by_itself(ui))
             .children(how_timed(ui))
+            .children(has_lines(&ui.s).then(by_line))
             .child(look_fields(ui)),
     )
     .transition(rises(24.0))
@@ -265,7 +266,7 @@ fn setting(name: &str, choice: El) -> El {
         .child(choice)
 }
 
-fn timing(ui: &Ui) -> El {
+pub fn timing(ui: &Ui) -> El {
     let now = ui.s.subtitles.movie.offset_sec;
     let step = |path, label, by: f64| {
         icon_button(path, label, false, move |ui: &mut Ui| {
@@ -320,9 +321,21 @@ fn by_itself(ui: &Ui) -> El {
     )
 }
 
-fn how_timed(ui: &Ui) -> Option<El> {
+pub fn how_timed(ui: &Ui) -> Option<El> {
     let line = subtitle_menu::how_timed(ui.s.subtitles.timed)?;
     Some(note(line, ink::muted()).key("how-timed").pb(6.0))
+}
+
+/// The way to time them by hand.
+fn by_line() -> El {
+    setting(
+        "Still off?",
+        pill("Press the line you hear", false, |ui: &mut Ui| {
+            ui.list_lines(true);
+        })
+        .h(30.0)
+        .px(12.0),
+    )
 }
 
 /// How this person's subtitles look: here and in settings.
