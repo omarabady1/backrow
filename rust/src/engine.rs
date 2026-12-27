@@ -5,6 +5,8 @@
 // Named in full, since the phone's app reads this file from elsewhere.
 #[path = "engine/captions.rs"]
 mod captions;
+#[path = "engine/fill.rs"]
+mod fill;
 #[path = "engine/own_copy.rs"]
 mod own_copy;
 #[path = "engine/saved.rs"]
@@ -171,6 +173,9 @@ pub enum Command {
     Chat(String),
     /// Moves subtitles up by this part of the picture's height, while the controls are showing.
     LiftSubtitles(f64),
+    /// Fills the screen, or shows the whole picture: see `Worker::fill`.
+    #[allow(dead_code)]
+    Fill(Option<f64>),
     /// Takes back having pressed play while the others weren't ready yet.
     NotReady,
     PauseDownload(bool),
@@ -389,6 +394,8 @@ pub struct Snapshot {
     pub sound: Sound,
     /// How far this copy is from where the room is, in seconds.
     pub drift: Option<f64>,
+    /// The picture's width by its height, as it's shown.
+    pub shape: Option<f64>,
     pub decoder: Option<String>,
     pub swapchain: i64,
     pub notice: Option<String>,
@@ -462,6 +469,8 @@ impl Engine {
                 ("paused-for-cache", Kind::Flag),
                 ("eof-reached", Kind::Flag),
                 ("track-list", Kind::Text),
+                ("dwidth", Kind::Int),
+                ("dheight", Kind::Int),
                 ("volume", Kind::Double),
                 ("mute", Kind::Flag),
                 ("hwdec-current", Kind::Text),
@@ -514,6 +523,8 @@ impl Engine {
             link,
             link_number: 0,
             link_for: None,
+            picture: (0, 0),
+            filled: None,
         };
         let thread = std::thread::spawn(move || worker.run(&inputs));
         Engine {
@@ -650,6 +661,10 @@ struct Worker {
     /// Goes up with every link that's tried.
     link_number: u32,
     link_for: Option<LinkFor>,
+    /// The picture's width and height, as they came last.
+    picture: (i64, i64),
+    /// The picture fills the screen, and this part of it is cut off at the bottom.
+    filled: Option<f64>,
 }
 
 /// What a link is being tried for.
@@ -1013,6 +1028,7 @@ impl Worker {
                 }
             }
             Command::LiftSubtitles(part) => self.lift_subtitles(part),
+            Command::Fill(below) => self.fill(below),
             Command::NotReady => self.not_ready(),
             Command::PauseDownload(paused) => {
                 if let Some(torrents) = &self.torrents {
@@ -1759,7 +1775,13 @@ impl Worker {
             ("eof-reached", _) => self.media.ended = flag,
             ("track-list", Value::Text(json)) => {
                 self.view.tracks = serde_json::from_str(&json).unwrap_or_default();
+                // Other subtitles may stay on a filled screen another way.
+                if self.filled.is_some() {
+                    self.apply_look();
+                }
             }
+            ("dwidth", Value::Int(pixels)) => self.take_size(true, pixels),
+            ("dheight", Value::Int(pixels)) => self.take_size(false, pixels),
             ("volume", Value::Double(v)) => self.view.sound.volume = v,
             ("mute", _) => self.view.sound.muted = flag,
             ("hwdec-current", Value::Text(decoder)) => {

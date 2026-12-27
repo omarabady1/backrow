@@ -33,6 +33,8 @@ pub struct Movie {
     has_after: bool,
     /// It was chosen from a title's page, so another source can be.
     has_sources: bool,
+    /// The picture's width by its height, once it's known.
+    shape: Option<f64>,
     /// The movies in a torrent whose link was pasted.
     torrent: Option<Torrent>,
     trying_link: bool,
@@ -83,6 +85,7 @@ pub fn shows(app: &Glue) -> Movie {
         has_before: beside.is_some_and(|beside| beside.before.is_some()),
         has_after: beside.is_some_and(|beside| beside.after.is_some()),
         has_sources: known.is_some(),
+        shape: s.shape,
         torrent: s.finding.as_ref().map(|finding| Torrent {
             name: finding.name.clone(),
             videos: finding.videos.as_ref().map(|videos| {
@@ -240,6 +243,11 @@ pub enum Command {
     /// Downloads over mobile data after all.
     AllowDownload,
     ForgetNotice,
+    /// Fills the screen, which cuts off this part of the picture at the bottom and as much at the
+    /// top. Without it, the whole picture shows.
+    Fill {
+        below: Option<f64>,
+    },
     /// What the phone is on, said when it changes.
     Connection {
         metered: bool,
@@ -271,6 +279,7 @@ pub fn take(app: &mut Glue, command: Command) {
         Command::PauseDownload { paused } => app.send(Do::PauseDownload(paused)),
         Command::AllowDownload => app.allow_download(),
         Command::ForgetNotice => app.send(Do::ForgetNotice),
+        Command::Fill { below } => app.send(Do::Fill(below)),
         Command::Connection { metered } => app.set_metered(metered),
         Command::NewNetwork => app.check_room(),
         Command::Screen { shown } => app.set_hidden(!shown),

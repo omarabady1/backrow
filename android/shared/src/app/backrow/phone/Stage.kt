@@ -30,6 +30,13 @@ class Stage(private val activity: Activity) {
     val folder = MovieFolder(activity)
 
     private var picked: ((String) -> Unit)? = null
+        set(value) {
+            field = value
+            onPicking(value != null)
+        }
+
+    /** Told when the person goes to choose a file, and when they're back. */
+    var onPicking: (Boolean) -> Unit = {}
 
     /** Before anything else of the app. */
     fun prepare() {
@@ -119,7 +126,7 @@ class Stage(private val activity: Activity) {
 
     /**
      * Nobody watches without the others, so the movie stops for all when the app leaves the
-     * screen. A download waits until it's back.
+     * screen. A download waits until it's back. In the small window it's still on screen.
      */
     fun shown(on: Boolean) {
         // Choosing a file covers the app as well, for a moment.

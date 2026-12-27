@@ -35,6 +35,7 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboard|keyboardHidden|navigation|density|fontScale|locale|layoutDirection"
             android:exported="true"
             android:launchMode="singleTask"
+            android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -48,6 +49,10 @@
                 <data android:scheme="backrow" android:host="r" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".FloatingButton"
+            android:exported="false" />
 
         <service
             android:name=".DownloadService"

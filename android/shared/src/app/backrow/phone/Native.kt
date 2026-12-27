@@ -38,7 +38,8 @@ object Native {
 
     external fun surface(surface: Surface?)
 
-    external fun surfaceSize(width: Int, height: Int)
+    /** [floats] is for the small window over other apps, where subtitles are larger. */
+    external fun surfaceSize(width: Int, height: Int, floats: Boolean)
 
     // The rest is called by the Rust part, from any thread.
 

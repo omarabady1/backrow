@@ -128,6 +128,33 @@ class Phone:
         """By how far across and down the screen it is, 0 to 1."""
         shell(f"input tap {int(self.size[0] * across)} {int(self.size[1] * down)}")
 
+    def small_window(self, seconds=10):
+        """Where the small window is that floats over other apps, or nothing."""
+        end = time.time() + seconds
+        while time.time() < end:
+            for task in re.split(r"\n(?=\s*\* Task\{)", shell("dumpsys activity activities")):
+                box = re.search(r"mBounds=Rect\((-?\d+), (-?\d+) - (-?\d+), (-?\d+)\)[^\n]*"
+                                r"mWindowingMode=pinned", task)
+                if box and PACKAGE in task:
+                    # It's on its way there for a moment.
+                    time.sleep(2)
+                    return tuple(int(n) for n in box.groups())
+            time.sleep(0.5)
+        return None
+
+    def close_window(self):
+        """Drags it down to where Android lets go of it. Gives whether it's gone."""
+        for _ in range(3):
+            box = self.small_window(3)
+            if not box:
+                return True
+            across, down = (box[0] + box[2]) // 2, (box[1] + box[3]) // 2
+            numbers = re.findall(r"cur=(\d+)x(\d+)", shell("dumpsys window displays"))[0]
+            wide, tall = map(int, numbers)
+            shell(f"input draganddrop {across} {down} {wide // 2} {tall * 93 // 100} 1500")
+            time.sleep(2)
+        return not self.small_window(2)
+
     def where_it_froze(self):
         """What the app's main thread was doing when Android said that it doesn't answer."""
         adb("root")

@@ -74,7 +74,7 @@ private enum class Tab(val label: String, val icon: String) {
 }
 
 @Composable
-fun BackRow(stage: Stage, problem: String) {
+fun BackRow(stage: Stage, floating: Floating, problem: String) {
     val movie by Movies.now.collectAsState()
     val party by Party.now.collectAsState()
     val sources by Sources.now.collectAsState()
@@ -108,6 +108,8 @@ fun BackRow(stage: Stage, problem: String) {
         val goesOn = movie.playing || !movie.loaded || download?.run { !done && !paused } == true
         val awake = movie.isOpen && (goesOn || party.room?.hasCompany == true)
         LaunchedEffect(awake) { stage.awake(awake) }
+        floating.Follow(movie, party.room)
+        FillFollows(movie)
         val panels = rememberPanels(party.room)
         BackHandler(movie.isOpen || party.room != null) { panels.leave() }
         Box(Modifier.fillMaxSize()) {
@@ -124,6 +126,12 @@ fun BackRow(stage: Stage, problem: String) {
             ) { Box(Modifier.fillMaxSize().background(Color.Black)) }
             val room = party.room
             room?.let { panels.Follow(it) }
+            // The rest is for the whole window, and is as it was when that's back.
+            val floats by Floating.now.collectAsState()
+            if (floats) {
+                FloatingWords(movie, party)
+                return@Box
+            }
             when {
                 movie.isOpen -> Player(movie, room, panels, stage)
                 room != null -> WaitingRoom(movie, room, panels, stage)

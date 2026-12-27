@@ -21,6 +21,10 @@ is the Windows app's own Rust code.
   Windows app's own `releases.rs` doing the first two.
 - `DownloadService.kt` keeps the app going, with a notification, while something the person asked
   for downloads. What a party downloads waits while the app isn't on screen.
+- `Floating.kt` keeps the movie in a small window over other apps when the person leaves while it
+  plays, so nobody else's stops. Closing that window or locking the phone stops it for everyone.
+- `Fill.kt` has the movie fill a screen that's wider than it is. `rust/src/engine/fill.rs` keeps
+  subtitles on screen then.
 - `compose/` is the screens. `Areas.kt` is the other end of `view/`, and a file such as `Movie.kt`
   has an area's data and commands. `Skips.kt` is the button past the intro and the next episode.
 - `Motion.kt` has the ways everything comes, goes and moves, at the Windows app's own pace.

@@ -18,6 +18,8 @@ data class Movie(
     val hasBefore: Boolean = false,
     val hasAfter: Boolean = false,
     val hasSources: Boolean = false,
+    /** The picture's width by its height, once it's known. */
+    val shape: Double? = null,
     val torrent: PastedTorrent? = null,
     val tryingLink: Boolean = false,
 ) {
@@ -64,6 +66,7 @@ object Movies {
             hasBefore = json.getBoolean("has_before"),
             hasAfter = json.getBoolean("has_after"),
             hasSources = json.getBoolean("has_sources"),
+            shape = if (json.isNull("shape")) null else json.getDouble("shape"),
             torrent = json.optJSONObject("torrent")?.let { torrent ->
                 PastedTorrent(
                     torrent.getString("name"),
@@ -105,6 +108,7 @@ object Movies {
     fun playTorrent(index: Int) = area.send("playTorrent", "index" to index)
     fun forgetTorrent() = area.send("forgetTorrent")
     fun togglePlay() = area.send("togglePlay")
+    fun play(on: Boolean) = area.send(if (on) "play" else "pause")
     fun seek(to: Double) = area.send("seek", "to" to to)
     fun jump(by: Double) = area.send("jump", "by" to by)
     fun leave() = area.send("leave")
@@ -115,6 +119,9 @@ object Movies {
     fun pauseDownload(paused: Boolean) = area.send("pauseDownload", "paused" to paused)
     fun allowDownload() = area.send("allowDownload")
     fun forgetNotice() = area.send("forgetNotice")
+
+    /** Fills the screen with this part of the picture cut off below, or shows all of it. */
+    fun fill(below: Double?) = area.send("fill", "below" to below)
 }
 
 fun org.json.JSONObject.limits() = list("limits") {
