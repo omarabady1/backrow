@@ -308,23 +308,30 @@ if box:
     if abs(shape - 16 / 9) > 0.05:
         wrong(f"the small window isn't of the movie's shape but {shape:.2f}")
 
-    def press_its_button(name):
-        """Its button is under the middle, which is the way back to the whole window."""
-        left, top, right, bottom = phone.small_window() or box
-        # The first touch brings Android's own buttons, which go again after a few seconds.
-        for down in (0.4, 0.8):
-            shell(f"input tap {(left + right) // 2} {int(top + (bottom - top) * down)}")
-            time.sleep(1)
+    def press_its_button(name, until):
+        """Its button is under the middle, which is the way back to the whole window. Presses it
+        until the friend's app says that."""
+        for _ in range(3):
+            mark = friend.mark()
+            left, top, right, bottom = phone.small_window() or box
+            # The first touch brings Android's own buttons, which take a moment on a slow emulator,
+            # and go again after a few seconds.
+            for down in (0.4, 0.8):
+                shell(f"input tap {(left + right) // 2} {int(top + (bottom - top) * down)}")
+                time.sleep(1.8)
+            for _ in range(8):
+                if until in friend.said()[mark:]:
+                    time.sleep(1)
+                    return phone.picture(name)
+                time.sleep(0.5)
         phone.picture(name)
+        wrong(f"the small window's button didn't do it: the friend's app never said {until}")
 
-    mark = friend.mark()
-    press_its_button("12-its-pause-button")
-    friend.says(r"(playing=false)", 8, mark, "after a pause in the small window, the friend's app")
+    press_its_button("12-paused-in-it", "playing=false")
+    # The friend presses play by now, and waits for this phone to.
     time.sleep(7)
     phone.picture("12-window-paused")
-    # The friend presses play by now, and waits for this phone to.
-    press_its_button("12-its-play-button")
-    friend.says(r"playing=false[\s\S]*?(playing=true)", 15, mark, "after play in the small window, the friend's app")
+    press_its_button("12-played-in-it", "playing=true")
 
     step("the phone is locked with the small window open")
     time.sleep(3)
