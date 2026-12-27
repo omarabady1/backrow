@@ -1081,10 +1081,12 @@ mod tests {
         downloads.delete("movie/tt1", None).unwrap();
         assert!(downloads.shown().is_empty());
         let since = Instant::now();
-        while path.exists() && since.elapsed() < Duration::from_secs(5) {
+        // The folder goes right after the movie in it.
+        let itself = path.parent().unwrap();
+        while itself.exists() && since.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(!path.parent().unwrap().exists());
+        assert!(!itself.exists());
         assert!(open(folder.path(), server(URL)).shown().is_empty());
     }
 
