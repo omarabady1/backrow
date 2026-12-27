@@ -9,7 +9,11 @@ $began = Get-Date
 $dumps = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\backrow-player.exe"
 New-Item $dumps -Force | Out-Null
 Set-ItemProperty $dumps DumpFolder "$((Resolve-Path $Pictures).Path)\dumps"
+# GitHub starts its programs with these reports off, and the player would have that from them.
+Add-Type -Name Errors -Namespace Check -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+[Check.Errors]::SetErrorMode(0) | Out-Null
 trap {
+  Start-Sleep 5
   $last = Get-ChildItem $Pictures -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 1
   if ($last) { Get-Content $last.FullName | Select-Object -Last 60 | ForEach-Object { Write-Host "$($last.BaseName) $_" } }
   $said = @{ LogName = "Application"; ProviderName = "Application Error", "Windows Error Reporting"; StartTime = $began }
