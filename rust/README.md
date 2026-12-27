@@ -23,6 +23,8 @@ party on one PC.
   the same spot: in its party while that's open, and else in a new one. A show whose episode you
   finished offers the next one. The cross on a card takes it off the row. It shows once a minute has
   been watched, and goes when only the credits are left.
+- **My List:** the button on a title's page puts it aside for later, in a row on Home with the
+  newest first. The same button, or the cross on its poster there, takes it off.
 - **Watch:** Play on a title's page lists the sources your addons have for it. Or use a file on your
   PC. The source that's playing, or that you used last time, is marked and comes first. The arrow in
   the player's corner goes back to where you were, as do the mouse's back button and Alt+Left.
@@ -121,6 +123,7 @@ many people.
 - `skips.rs` finds out when the intro and credits are, and says when to offer to skip them and when the
   next episode starts. `skips_view.rs` has the buttons for it.
 - `watching.rs` remembers how far the movies and shows that were started got.
+- `my_list.rs` keeps what was put aside for later, and `my_list_view.rs` has its row and button.
 - `browse.rs` is what the browsing screens know and do, `pictures.rs` their posters, and
   `browse_view.rs` how they look, `join_view.rs` the page for joining a party. `ticket.rs` is
   the ticket on it, and how it moves.

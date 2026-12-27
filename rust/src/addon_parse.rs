@@ -43,7 +43,7 @@ struct Resource {
 }
 
 /// A movie or show as a list has it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Card {
     /// The addon's word for what it is: "movie", "series" or its own.
     pub kind: String,

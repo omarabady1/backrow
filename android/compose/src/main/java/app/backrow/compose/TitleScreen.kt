@@ -166,15 +166,21 @@ private fun Head(title: Title, stage: Stage, cover: Dp) = Column(
     Column(Modifier.rising(48.dp, 160), Arrangement.spacedBy(16.dp)) {
         if (title.problem != null) {
             Words(title.problem, 15, Ink.warning, 500)
-            WideButton("Try again", Paint.Pink, press = Browse::again)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                WideButton("Try again", Paint.Pink, Modifier.weight(1f), Browse::again)
+                ListButton(title)
+            }
         } else {
             val strength by animateFloatAsState(
                 if (title.ready) 1f else 0.5f,
                 settles(COMES),
                 label = "ready",
             )
-            WideButton(title.play, Paint.Red, Modifier.fillMaxWidth().alpha(strength)) {
-                if (title.ready) Browse.play()
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                WideButton(title.play, Paint.Red, Modifier.weight(1f).alpha(strength)) {
+                    if (title.ready) Browse.play()
+                }
+                ListButton(title)
             }
             if (title.ready) TitleDownload(title)
         }

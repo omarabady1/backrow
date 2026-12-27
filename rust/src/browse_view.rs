@@ -9,6 +9,7 @@ use crate::catalog::{Category, kind_name, row_title, season_name, seasons};
 use crate::downloads::Doing;
 use crate::downloads_view::{episode_button, title_button, title_progress};
 use crate::join_view::{join_page, past_sheet};
+use crate::my_list_view::{list_button, my_list};
 use crate::pictures::{Picture, Size};
 use crate::playing::is_playing;
 use crate::protocol::Source;
@@ -28,20 +29,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub const PAD: f32 = 28.0;
-const GAP: f32 = 14.0;
+pub const GAP: f32 = 14.0;
 /// How round posters and other pictures are.
 pub const PICTURE_ROUND: f32 = 4.0;
 const BAR: f32 = 68.0;
-const POSTER: f32 = 176.0;
+pub const POSTER: f32 = 176.0;
 /// The name and year under a poster.
-const POSTER_TEXT: f32 = 52.0;
+pub const POSTER_TEXT: f32 = 52.0;
 /// Rows load this far before they come on screen.
 const AHEAD: f32 = 400.0;
 /// About how tall a row of posters is, with its heading.
 const SHELF: f32 = 26.0 + 43.0 + POSTER * 1.5 + POSTER_TEXT;
 /// How much of a long list is laid out on each side of what's in sight, in times that. The less, the
 /// quicker the window is drawn again.
-const BESIDE_SIGHT: f32 = 0.75;
+pub const BESIDE_SIGHT: f32 = 0.75;
 /// The page for joining a party.
 const JOIN: &str = "join";
 /// About how tall an episode is, with the space under it.
@@ -322,7 +323,8 @@ fn category(ui: &Ui, width: f32, height: f32) -> El {
             browse
                 .featured()
                 .map(|card| featured(browse, card, width, height)),
-        );
+        )
+        .children(is_home.then(|| my_list(browse, width)).flatten());
     let again = || pill("Try again", false, |ui: &mut Ui| ui.browse.load_lists());
     let Some(lists) = &browse.lists else {
         return page.child(note("loading", "Loading…", None).enter_delay(0.4));
@@ -767,7 +769,7 @@ fn shelf(browse: &Browse, row_: &Arc<Row>, name_addon: bool, width: f32) -> El {
 }
 
 /// `place`: the row it's in, since a title can be in several.
-fn poster(ui: &Ui, card: &Card, width: f32, place: &str) -> El {
+pub fn poster(ui: &Ui, card: &Card, width: f32, place: &str) -> El {
     let browse = &ui.browse;
     let label = match &card.year {
         Some(year) => format!("{} ({year})", card.name),
@@ -1014,6 +1016,7 @@ fn title_page(ui: &Ui, open: &OpenTitle, width: f32, height: f32) -> El {
         .flex_wrap()
         .gaps(8.0, 8.0)
         .children(play)
+        .child(list_button(browse))
         .children(download)
         .child(big(pill(
             "Use a file on your PC",

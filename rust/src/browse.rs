@@ -8,6 +8,7 @@ use crate::catalog::{
     Category, category_rows, episode_after, episode_before, episode_to_play, seasons,
 };
 use crate::engine::Command;
+use crate::my_list::MyList;
 use crate::pictures::Pictures;
 use crate::playing::{PickedFrom, PlayingTitle, Show, Titles, Used, Watch, info_hash, similar};
 use crate::protocol::Source;
@@ -66,6 +67,8 @@ pub struct Browse {
     pub watching: Watching,
     /// The one of them that was pressed last.
     pub carrying_on: Option<String>,
+    /// What was put aside for later.
+    pub my_list: MyList,
 }
 
 /// The titles of a row, as far as they've been asked for.
@@ -278,6 +281,7 @@ impl Browse {
             remembered,
             watching,
             carrying_on: None,
+            my_list: MyList::open_in(folder),
         }
     }
 
@@ -546,6 +550,7 @@ impl Browse {
                 }
                 open.season = season.unwrap_or(1);
                 open.details = Some(details);
+                browse.learn_listed();
             },
         );
     }
@@ -899,6 +904,37 @@ impl Browse {
         }
     }
 
+    // ---- My List ----
+
+    /// Whether the open title is on it.
+    pub fn is_listed(&self) -> bool {
+        let open = self.open.as_ref();
+        open.is_some_and(|open| self.my_list.has(&open.card))
+    }
+
+    /// Puts a title on it, or takes it off.
+    pub fn list(&mut self, card: Card, on: bool) {
+        if self.my_list.set(card, on) {
+            self.my_list.save_in(&crate::folders::data());
+        }
+    }
+
+    /// The same for the title that's open.
+    pub fn list_open(&mut self, on: bool) {
+        if let Some(card) = self.open.as_ref().map(OpenTitle::to_keep) {
+            self.list(card, on);
+        }
+    }
+
+    /// The open title's details came. When it's on the list, they're for there too.
+    fn learn_listed(&mut self) {
+        if let Some(card) = self.open.as_ref().map(OpenTitle::to_keep)
+            && self.my_list.learn(card)
+        {
+            self.my_list.save_in(&crate::folders::data());
+        }
+    }
+
     // ---- managing addons ----
 
     pub fn manage(&mut self) {
@@ -979,6 +1015,8 @@ pub const SEARCH: &str = "Search";
 pub const TITLE: &str = "Title";
 /// The row on Home of what was started.
 pub const WATCHING: &str = "Continue watching";
+/// The one of what was put aside for later.
+pub const MY_LIST: &str = "My List";
 
 impl Default for Shelf {
     fn default() -> Shelf {
@@ -1009,6 +1047,15 @@ impl OpenTitle {
             card.background = more.background.or(card.background);
             card.year = more.year.or(card.year);
             card.description = more.description.or(card.description);
+        }
+        card
+    }
+
+    /// The same for My List, which has nothing else to find a missing poster with.
+    fn to_keep(&self) -> Card {
+        let mut card = self.shown();
+        if let Some(Ok(details)) = &self.details {
+            card.poster = card.poster.or_else(|| details.card.poster.clone());
         }
         card
     }

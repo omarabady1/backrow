@@ -563,6 +563,36 @@ def skips():
     time.sleep(2)
 
 
+def my_list():
+    """A title that's put on My List is on Home, also the next time, until it's taken off."""
+    scroll_to("Check movies")
+    need("Ticket Check")
+    time.sleep(3)
+    need("Add to My List")
+    expect("the button doesn't say that it's on the list", find("Remove from My List"))
+    picture("40-listed")
+    shell("input keyevent BACK")
+    time.sleep(2)
+    # The row before the addons' own.
+    shell("input swipe 500 700 500 1500 400")
+    expect("the list isn't on Home", find("My List"))
+    open_app()
+    expect("the list isn't there the next time", scroll_to("My List"))
+    picture("41-my-list")
+    # Its poster in this row: the addon's own list has one too.
+    row = find("My List")
+    if not row:
+        raise Stuck
+    shell(f"input tap 200 {row[1] + 250}")
+    time.sleep(3)
+    need("Remove from My List")
+    picture("42-taken-off")
+    shell("input keyevent BACK")
+    time.sleep(2)
+    expect("the row is still there", not any(words == "My List" for words, _ in nodes()))
+    picture("43-without")
+
+
 def settings():
     """The download that stayed, and where it is."""
     here = shell("ls -R /sdcard/Download/BackRow")
@@ -577,7 +607,7 @@ def settings():
 
 
 # Each from the start, so one that gets stuck doesn't keep the others from being tried.
-for part in (addon, quick, downloads, movie, show, skips, settings, folder):
+for part in (addon, quick, downloads, movie, show, skips, settings, folder, my_list):
     open_app()
     try:
         part()
