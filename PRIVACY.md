@@ -15,6 +15,9 @@ what it needs to do what you ask. This is everything it talks to:
   OpenSubtitles addon and [OpenSubtitles](https://www.opensubtitles.com/en/privacy) see your IP
   address, which movie or episode it is, and the file's size and fingerprint. If the movie wasn't
   picked while browsing, its title is first looked up with Cinemeta (see Addons).
+- **[TheIntroDB](https://theintrodb.org)**, when you play a movie or episode you picked while browsing,
+  to find where its opening and credits are. It sees your IP address, which movie or episode it is and
+  how long your copy is. Turn it off with "Skip buttons" in Settings.
 - **Addons**, only when you browse movies and shows. The server of each addon you have turned on
   sees your IP address and which lists, titles and searches you open. The servers that host its
   posters see your IP address and which pictures load. Cinemeta, run by

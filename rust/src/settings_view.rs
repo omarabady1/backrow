@@ -206,6 +206,7 @@ fn settings(ui: &Ui, whole: f32) -> El {
                         .w(140.0),
                     ),
             )
+            .child(episodes(ui))
     };
     let right =
         |wide| {
@@ -222,6 +223,29 @@ fn settings(ui: &Ui, whole: f32) -> El {
         .child(updates(ui))
         };
     columns(whole, 0.5, left, right)
+}
+
+fn episodes(ui: &Ui) -> El {
+    let settings = ui.library.settings();
+    let (next, skip) = (settings.next_by_itself, settings.skip_buttons);
+    let turn_next = move |ui: &mut Ui| ui.change_settings(|s| s.next_by_itself = !next);
+    let turn_skip = move |ui: &mut Ui| ui.change_settings(|s| s.skip_buttons = !skip);
+    block("episodes-block")
+        .child(setting(
+            "Skip buttons",
+            "To go past an intro, recap or credits. TheIntroDB is asked when they are for what you \
+             play, and knows many shows but not all.",
+            Some(switch("Skip buttons", skip, turn_skip)),
+        ))
+        .child(
+            setting(
+                "Next episode by itself",
+                "In an episode's credits the next one starts after 10 seconds, unless you say not \
+                 now.",
+                Some(switch("Next episode by itself", next, turn_next)),
+            )
+            .pt(12.0),
+        )
 }
 
 fn field_box(edit: El) -> El {

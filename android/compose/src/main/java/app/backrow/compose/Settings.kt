@@ -38,6 +38,8 @@ data class SettingsPage(
     val limits: List<Limit> = emptyList(),
     /** In KB/s. */
     val uploadLimit: Int = 50,
+    val nextByItself: Boolean = true,
+    val skipButtons: Boolean = true,
     val problem: String? = null,
     /** The one that has just been watched, and waits for an answer. */
     val ended: Kept? = null,
@@ -84,6 +86,8 @@ object Settings {
             folderPicked = json.getBoolean("folder_picked"),
             limits = json.limits(),
             uploadLimit = json.getInt("upload_limit"),
+            nextByItself = json.getBoolean("next_by_itself"),
+            skipButtons = json.getBoolean("skip_buttons"),
             problem = json.text("problem"),
             ended = json.optJSONObject("ended")?.kept(),
         )
@@ -94,6 +98,8 @@ object Settings {
     fun alwaysKeep(on: Boolean) = area.send("alwaysKeep", "on" to on)
     fun downloadLimit(kilobytes: Int) = area.send("downloadLimit", "kilobytes" to kilobytes)
     fun uploadLimit(kilobytes: Int) = area.send("uploadLimit", "kilobytes" to kilobytes)
+    fun nextByItself(on: Boolean) = area.send("nextByItself", "on" to on)
+    fun skipButtons(on: Boolean) = area.send("skipButtons", "on" to on)
     fun keep(id: String) = area.send("keep", "id" to id)
     fun delete(id: String) = area.send("delete", "id" to id)
 
@@ -143,6 +149,23 @@ fun SettingsScreen(folder: MovieFolder) = Box(
                     }
                 },
             ) { name = it }
+        }
+        Block {
+            SwitchLine(
+                "Skip buttons",
+                "To go past an intro, recap or credits. TheIntroDB is asked when they are for what " +
+                    "you play, and knows many shows but not all.",
+                s.skipButtons,
+                Settings::skipButtons,
+            )
+        }
+        Block {
+            SwitchLine(
+                "Next episode by itself",
+                "In an episode's credits the next one starts after 10 seconds, unless you say not now.",
+                s.nextByItself,
+                Settings::nextByItself,
+            )
         }
         val downloads by Downloads.now.collectAsState()
         WideButton("Downloads · ${downloads.total}", Paint.Dark, press = Downloads::open)

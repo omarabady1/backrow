@@ -21,6 +21,8 @@ use crate::player_panels::{
 use crate::playing::{PlayingTitle, Watch};
 use crate::protocol::{Invited, TitleRef, code_digits, spaced};
 use crate::settings_view::settings_page;
+use crate::skips::Skips;
+use crate::skips_view;
 use crate::sound::Sound;
 use crate::subtitles::{self, Choice, Look, OFFSET_STEP_SEC};
 use crate::ticket::{Opening, TORN_FOR};
@@ -177,6 +179,8 @@ pub struct Ui {
     /// They pressed a way into a party without having written their name.
     pub nameless: bool,
     pub library: Arc<Library>,
+    /// The parts of what's playing to skip, and when the next episode comes.
+    pub skips: Skips,
     /// How many changes to the library have been drawn.
     library_seen: u64,
     /// The parties this PC was in, as the sheet lists them, and whether it lists all of them.
@@ -314,6 +318,7 @@ impl Ui {
             torn: None,
             nameless: false,
             library: Arc::new(library),
+            skips: Skips::new(&crate::folders::data(), crate::web::fetcher()),
             library_seen: 0,
             parties: Vec::new(),
             all_parties: false,
@@ -934,7 +939,7 @@ impl Ui {
     }
 
     /// A sheet or a question has the keys.
-    fn is_asking(&self) -> bool {
+    pub fn is_asking(&self) -> bool {
         self.question.is_some()
             || self.host_tools
             || self.browse.sources.is_some()
@@ -1361,6 +1366,7 @@ impl Ui {
 pub fn setup(ui: &mut Ui, waker: Waker) {
     ui.waker = Some(waker.clone());
     ui.browse.start(waker.clone());
+    ui.skips.start(waker.clone());
     ui.updates.start(waker.clone());
     let library = ui.library.clone();
     std::thread::spawn(move || {
@@ -1481,6 +1487,7 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
     }
     follow_player(ui, &before, tx);
     ui.follow_watching();
+    let offered = skips_view::follow(ui, tx);
     let newest = |s: &Snapshot| s.room.as_ref().and_then(|r| r.chat.last()).map(|m| m.id);
     let heard = newest(&ui.s);
     if heard != newest(&before) {
@@ -1535,7 +1542,7 @@ pub fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
         tx.animated();
     }
     let resized = ui.follow_window(tx);
-    news || passed || resized || ui.s.number != before.number
+    news || passed || resized || offered || ui.s.number != before.number
 }
 
 /// Whether there was anything new to show.
@@ -1738,6 +1745,7 @@ pub fn on_key(ui: &mut Ui, e: &KeyEvent, tx: &mut Tx) -> bool {
             ui.send(Command::ToggleMute);
             ui.show_flash(Flash::new(line), tx);
         }
+        Key::Text(t) if t == "s" => return ui.skip_part(),
         Key::Text(t) if t == "f" => ui.toggle_full_screen(tx),
         Key::Text(t) if t == "t" && ui.s.room.is_some() => ui.show_chat(true, tx),
         Key::Text(t) if t == "c" => {
@@ -1868,6 +1876,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         }
     }
     let opened = ui.tracks_open || ui.download_open;
+    root = root.children(skips_view::corner(ui, width));
     if ui.controls {
         root = root
             .child(top_bar(ui, width))

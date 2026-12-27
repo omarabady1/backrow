@@ -14,6 +14,7 @@ use crate::player;
 use crate::playing::{PlayingTitle, Watch};
 use crate::protocol::{self, Source, TitleRef};
 use crate::shell::Waker;
+use crate::skips::{Around, Skips};
 use crate::view;
 use crate::watching::{Offer, Watched};
 use crate::{folders, own_files, room, server, web};
@@ -89,6 +90,8 @@ impl App {
         let mut browse = Browse::new();
         let addons = browse.addons();
         browse.start(waker.clone());
+        let mut skips = Skips::new(&folders::data(), web::fetcher());
+        skips.start(waker.clone());
         let library = Arc::new(Library::open(&folders::data(), folders::movies()));
         let sweeps = library.clone();
         std::thread::spawn(move || {
@@ -103,6 +106,8 @@ impl App {
             engine,
             s: Snapshot::default(),
             browse,
+            skips,
+            holds_next: false,
             library,
             library_seen: 0,
             input: input.clone(),
@@ -218,6 +223,10 @@ pub(crate) struct Glue {
     engine: Engine,
     pub s: Snapshot,
     pub browse: Browse,
+    /// The parts of what's playing to skip, and when the next episode comes.
+    pub skips: Skips,
+    /// The person has a menu open over the movie, and the next episode waits for that.
+    pub holds_next: bool,
     pub library: Arc<Library>,
     library_seen: u64,
     input: Sender<Input>,
@@ -244,10 +253,12 @@ impl Glue {
         view::say_playing(&self, told);
         view::say_browsing(&self, told);
         loop {
-            // Search waits until typing rests. Otherwise nothing changes by itself.
-            let wait = self.browse.search_when_rested();
-            let first = match wait {
-                Some(wait) => inputs.recv_timeout(wait + Duration::from_millis(5)),
+            // Search waits until typing rests, and the next episode counts down. Otherwise nothing
+            // changes by itself.
+            let rests = self.browse.search_when_rested();
+            let rests = rests.map(|wait| wait + Duration::from_millis(5));
+            let first = match rests.into_iter().chain(self.skips.next_look()).min() {
+                Some(wait) => inputs.recv_timeout(wait),
                 None => inputs.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             let first = match first {
@@ -310,6 +321,7 @@ impl Glue {
             }
             self.follow_watching();
         }
+        browsed |= self.follow_skips();
         self.mind_connection();
         let changes = self.library.changes();
         if std::mem::replace(&mut self.library_seen, changes) != changes {
@@ -551,6 +563,32 @@ impl Glue {
                 self.browse.play_at_once();
             }
         }
+    }
+
+    /// Goes along with the movie, and on to the next episode when it's time. Whether it did.
+    fn follow_skips(&mut self) -> bool {
+        let beside = self.browse.beside.as_ref();
+        let settings = self.library.settings();
+        let around = Around {
+            skips: settings.skip_buttons,
+            has_next: beside.is_some_and(|beside| beside.after.is_some()),
+            by_itself: settings.next_by_itself,
+            busy: self.holds_next
+                || self.browse.panel.is_some()
+                || self.browse.sources.is_some()
+                || self.question.is_some()
+                || self.s.finding.is_some(),
+        };
+        let goes_on = self.skips.follow(&self.s, around, Instant::now());
+        if goes_on {
+            self.play_next();
+        }
+        goes_on
+    }
+
+    pub fn play_next(&mut self) {
+        self.skips.settle();
+        self.play_beside(true);
     }
 
     /// Plays the source that was looked for to play at once, when it's found.

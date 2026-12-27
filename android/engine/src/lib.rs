@@ -80,6 +80,9 @@ mod server;
 #[path = "../../../rust/src/show_picks.rs"]
 mod show_picks;
 #[allow(dead_code)]
+#[path = "../../../rust/src/skips.rs"]
+mod skips;
+#[allow(dead_code)]
 #[path = "../../../rust/src/sound.rs"]
 mod sound;
 #[path = "../../../rust/src/subtitle_menu.rs"]

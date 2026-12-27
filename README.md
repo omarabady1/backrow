@@ -24,6 +24,8 @@ whether your browser may install apps: allow it, then press Install.
   gets the same timing.
 - **Movies, shows and anime to browse.** The lists come from addons, and you choose which ones to use.
   Home keeps what you haven't finished, and shows have buttons for the previous and next episode.
+- **Skips the intro.** A button goes past an episode's intro, recap or credits, for everyone, where
+  [TheIntroDB](https://theintrodb.org) knows when they are. The next episode then starts by itself.
 - **Plays what you have.** A torrent, a direct video link, or a file of your own (each friend opens
   their own copy of it). BackRow comes with no movies, and the host confirms having the rights to
   what they share.
@@ -118,7 +120,7 @@ Every release is approved by hand.
 
 BackRow has no accounts or analytics. It talks to the BackRow room server, other BitTorrent peers
 for the movie being played, the addons you browse with, OpenSubtitles when you search for subtitles,
-and GitHub to check for updates. Details in [PRIVACY.md](PRIVACY.md).
+TheIntroDB for when openings and credits are, and GitHub to check for updates. Details in [PRIVACY.md](PRIVACY.md).
 
 ## License
 

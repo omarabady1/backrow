@@ -9,6 +9,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
+import android.system.Os
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -35,6 +36,8 @@ class Stage(private val activity: Activity) {
         val app = activity.applicationContext
         Native.load()
         Native.files = files
+        // Another service that knows which parts of a movie to skip.
+        activity.testing("skips")?.let { Os.setenv("BACKROW_SKIPS", it, true) }
         val movies = MovieFolder.usual(app).path
         Native.prepare(app, app.filesDir.path, movies, activity.testing("server").orEmpty())
     }

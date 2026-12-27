@@ -12,6 +12,7 @@ mod downloads;
 mod movie;
 mod party;
 mod settings;
+mod skips;
 mod sources;
 mod subtitles;
 
@@ -21,6 +22,7 @@ use crate::app::{Glue, Said};
 pub(crate) fn say_playing(app: &Glue, told: &Said) {
     told.say("movie", &movie::shows(app));
     told.say("clock", &movie::clock(app));
+    told.say("skips", &skips::shows(app));
     told.say("download", &movie::download(app));
     told.say("downloads", &downloads::shows(app));
     told.say("party", &party::shows(app));
@@ -48,6 +50,7 @@ pub(crate) fn say_browsing(app: &Glue, told: &Said) {
 pub(crate) fn take(app: &mut Glue, area: &str, command: &str) -> serde_json::Result<()> {
     match area {
         "movie" => movie::take(app, serde_json::from_str(command)?),
+        "skips" => skips::take(app, serde_json::from_str(command)?),
         "party" => party::take(app, serde_json::from_str(command)?),
         "chat" => chat::take(app, serde_json::from_str(command)?),
         "subtitles" => subtitles::take(app, serde_json::from_str(command)?),

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""What check.py uses instead of the internet, on this computer only: an addon with movies and a
-show, their video as a link and as a torrent, and the tracker for that torrent.
+"""What check.py uses instead of the internet, on this computer only: an addon with movies and two
+shows, their video as a link and as a torrent, the tracker for that torrent, and where the opening and
+credits of one show are.
 
 stand_in.py MOVIE INFO_HASH SEEDER_PORT
 """
@@ -12,7 +13,7 @@ import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 PORT = 8791
 HERE = f"http://127.0.0.1:{PORT}"
@@ -47,11 +48,29 @@ SHOW_CARD = {
 }
 
 
-def episodes():
+# The service with the parts to skip goes by IMDb ids, so this one has something like it.
+SKIP_SHOW = "tt9000001"
+SKIP_CARD = {**SHOW_CARD, "id": SKIP_SHOW, "name": "Skip Show"}
+
+
+def parts_to_skip(asked):
+    """Of the first episode only, as TheIntroDB says it."""
+    first = {"imdb_id": SKIP_SHOW, "season": "1", "episode": "1"}
+    if any(asked.get(name) != value for name, value in first.items()):
+        return None
+    return {
+        "tvdb_id": 1, "type": "tv", "season": 1, "episode": 1,
+        "group_duration_ms": int(asked["duration_ms"]),
+        "intro": [{"start_ms": None, "end_ms": 40_000}],
+        "credits": [{"start_ms": 48_000, "end_ms": None}],
+    }
+
+
+def episodes(show=SHOW):
     for season in (1, 2):
         for number in range(1, 6):
             yield {
-                "id": f"{SHOW}:{season}:{number}",
+                "id": f"{show}:{season}:{number}",
                 "season": season,
                 "episode": number,
                 "title": ["First", "Second", "Third", "Fourth", "Fifth"][number - 1],
@@ -68,7 +87,7 @@ def answer(path):
             "name": "Stand-in",
             "description": "For checking BackRow",
             "types": ["movie", "series"],
-            "idPrefixes": ["check:"],
+            "idPrefixes": ["check:", SKIP_SHOW],
             "resources": ["catalog", "meta", "stream"],
             "catalogs": [
                 {"type": "movie", "id": "movies", "name": "Check movies",
@@ -78,7 +97,7 @@ def answer(path):
         }
     parts = [unquote(part) for part in path.removesuffix(".json").split("/")[1:]]
     if parts[0] == "catalog" and parts[1] == "series":
-        return {"metas": [SHOW_CARD]}
+        return {"metas": [SHOW_CARD, SKIP_CARD]}
     if parts[0] == "catalog":
         extra = parts[3] if len(parts) > 3 else ""
         if search := re.search(r"search=([^&]*)", extra):
@@ -88,6 +107,8 @@ def answer(path):
         return {"metas": [movie_card(at) for at in range(skip, min(skip + 20, 60))]}
     if parts[0] == "meta" and parts[2] == SHOW:
         return {"meta": {**SHOW_CARD, "videos": list(episodes())}}
+    if parts[0] == "meta" and parts[2] == SKIP_SHOW:
+        return {"meta": {**SKIP_CARD, "videos": list(episodes(SKIP_SHOW))}}
     if parts[0] == "meta":
         more = {"runtime": "1 h 34 min", "genres": ["Drama"], "imdbRating": "7.4",
                 "director": ["Sam Check"], "cast": ["Ada Check", "Noor Check"]}
@@ -128,7 +149,8 @@ class Answers(BaseHTTPRequestHandler):
         if path == "/announce":
             peer = socket.inet_aton("127.0.0.1") + struct.pack(">H", seeder)
             return self.give(b"d8:intervali60e5:peers6:" + peer + b"e", "text/plain")
-        found = answer(path)
+        asked = dict(parse_qsl(urlsplit(self.path).query))
+        found = parts_to_skip(asked) if path == "/skips" else answer(path)
         self.give(json.dumps(found or {}).encode(), "application/json", 200 if found else 404)
 
     def give(self, body, kind, status=200):

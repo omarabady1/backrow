@@ -33,6 +33,12 @@ pub struct Settings {
     /// None until the person picks one.
     #[serde(rename = "downloadFolder")]
     pub folder: Option<PathBuf>,
+    /// The next episode starts at the end of one, without being asked to.
+    #[serde(rename = "nextByItself")]
+    pub next_by_itself: bool,
+    /// Finds out where a movie's intro and credits are, for a button past them.
+    #[serde(rename = "skipButtons")]
+    pub skip_buttons: bool,
 }
 
 impl Default for Settings {
@@ -42,6 +48,8 @@ impl Default for Settings {
             download_limit: 0,
             always_keep: false,
             folder: None,
+            next_by_itself: true,
+            skip_buttons: true,
         }
     }
 }

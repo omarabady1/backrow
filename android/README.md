@@ -22,7 +22,7 @@ is the Windows app's own Rust code.
 - `DownloadService.kt` keeps the app going, with a notification, while something the person asked
   for downloads. What a party downloads waits while the app isn't on screen.
 - `compose/` is the screens. `Areas.kt` is the other end of `view/`, and a file such as `Movie.kt`
-  has an area's data and commands.
+  has an area's data and commands. `Skips.kt` is the button past the intro and the next episode.
 - `Motion.kt` has the ways everything comes, goes and moves, at the Windows app's own pace.
 - The movie is on a surface of its own under the screens. mpv draws picture and subtitles there, with
   the phone's video chip decoding. The subtitles use the phone's own fonts.

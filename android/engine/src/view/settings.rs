@@ -18,6 +18,8 @@ pub struct Page {
     limits: Vec<Limit>,
     /// In KB/s.
     upload_limit: u32,
+    next_by_itself: bool,
+    skip_buttons: bool,
     problem: Option<String>,
     /// The one that has just been watched, and waits for an answer.
     ended: Option<Kept>,
@@ -69,6 +71,8 @@ pub fn shows(app: &Glue) -> Page {
         folder_picked: settings.folder.is_some(),
         limits: limits(app),
         upload_limit: settings.upload_limit,
+        next_by_itself: settings.next_by_itself,
+        skip_buttons: settings.skip_buttons,
         problem: app.settings_problem.clone(),
         ended: app.ended.as_ref().map(kept),
     }
@@ -95,6 +99,12 @@ pub enum Command {
     UploadLimit {
         kilobytes: u32,
     },
+    NextByItself {
+        on: bool,
+    },
+    SkipButtons {
+        on: bool,
+    },
     Keep {
         id: String,
     },
@@ -116,6 +126,12 @@ pub fn take(app: &mut Glue, command: Command) {
         }
         Command::UploadLimit { kilobytes } => {
             app.change_settings(|settings| settings.upload_limit = kilobytes);
+        }
+        Command::NextByItself { on } => {
+            app.change_settings(|settings| settings.next_by_itself = on);
+        }
+        Command::SkipButtons { on } => {
+            app.change_settings(|settings| settings.skip_buttons = on);
         }
         Command::Keep { id } => app.keep_download(&id),
         Command::Delete { id } => app.delete_download(&id),

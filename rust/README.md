@@ -30,6 +30,11 @@ party on one PC.
   before it play the previous and the next one, from a source like this one's. The first time in a
   show it asks about the rights; if nothing like this source is found, you choose. The arrows beside
   them change the source, and carry on from the same spot. All of these are for the host.
+- **Skipping:** a button comes up over the movie while its intro, recap or credits play, and goes past
+  them for everyone, whoever presses it. When they are comes from TheIntroDB, which people fill in
+  together, so many titles have no button. In an episode's credits, or at its end when nobody knows
+  where those are, the host sees the next one coming and it starts after 10 seconds, unless they press
+  "Not now". Settings has a switch for each.
 - **With friends:** every movie gets a room of its own, with an 8-digit invite code at the top; a
   click copies it. The seats beside it open the row of who's here, which also has the link, for
   friends on BackRow 0.2.0. Join a party takes either, and lists the parties you were in: rejoin
@@ -65,8 +70,9 @@ party on one PC.
   installed), and is deleted 7 days after its party unless you keep it.
 - A movie file isn't sent to anyone: when the host opens one, friends open their own copy.
 
-Keys: Space or K play and pause, ← → (J L) jump 10 seconds, for everyone. Just for you: ↑ ↓
-volume, M mute, F full screen, C subtitles, [ and ] subtitle timing, T chat, Escape to leave it.
+Keys: Space or K play and pause, ← → (J L) jump 10 seconds, S skips the intro, for everyone. Just for
+you: ↑ ↓ volume, M mute, F full screen, C subtitles, [ and ] subtitle timing, T chat, Escape to leave
+it.
 A click on the movie plays and pauses, a third of a second later than the button: it waits to see if
 it's a double-click, which fills the screen without pausing anyone.
 Pointing at the seek bar shows the time there.
@@ -112,6 +118,8 @@ many people.
   movies it downloaded.
 - `identity.rs` is what Windows knows the app by, `server.rs` finds the room server, and `updates.rs`
   gets new versions, when installed, and runs their installer on closing.
+- `skips.rs` finds out when the intro and credits are, and says when to offer to skip them and when the
+  next episode starts. `skips_view.rs` has the buttons for it.
 - `watching.rs` remembers how far the movies and shows that were started got.
 - `browse.rs` is what the browsing screens know and do, `pictures.rs` their posters, and
   `browse_view.rs` how they look, `join_view.rs` the page for joining a party. `ticket.rs` is

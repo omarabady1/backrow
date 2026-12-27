@@ -1,4 +1,4 @@
-# Uses the built player as a person does, on a show from stand-in.mjs, and checks that each feature
+# Uses the built player as a person does, on shows from stand-in.mjs, and checks that each feature
 # does what it should. For the GitHub check, in Windows PowerShell. It finds buttons by the names
 # that screen readers get, so a new feature's check only has to say what to press and what should
 # come of it. Server is the port of a room server on this PC. A failed part doesn't stop the others.
@@ -315,6 +315,7 @@ if (Test-Path $folder) { throw "$folder is there already" }
 $env:BACKROW_MPV = "ao=null"
 $env:BACKROW_LOG = "1"
 $env:BACKROW_SERVER = $SlowServer
+$env:BACKROW_SKIPS = "http://127.0.0.1:8791/skips"
 # What PCs with a graphics card get, on Windows' stand-in for one.
 $env:BACKROW_VIDEO = "layer"
 $env:WGPU_ADAPTER_NAME = "Microsoft Basic Render Driver"
@@ -596,6 +597,72 @@ try {
     Get-Part $me "Nothing downloaded yet*" | Out-Null
     $left = @(Get-ChildItem "$folder\Omar" -Recurse -Filter *.mkv | ForEach-Object { $_.FullName })
     Check "its file is gone: $($left -join ', ')" ($left.Count -eq 0)
+    Close-App $me
+  }
+
+  # Which episode of the other show was asked for last.
+  function Get-SkipEpisode {
+    $asked = Get-Content "$Pictures\stand-in.log" | Select-String "/video/tt9000001-1-(\d)" | Select-Object -Last 1
+    $asked.Matches[0].Groups[1].Value
+  }
+
+  Part "Skipping an opening, by a friend" {
+    $script:me = Open-App "Omar"
+    Press $me "Skip Show" 30
+    Press $me "Play episode 1, Opening"
+    Get-Sources $me | Out-Null
+    Press $me "Check 1080p"
+    Press $me "I have the rights*"
+    Press $me "Play"
+    Wait-For "it plays" 30 { (Read-Log $me) -match $Jumped -and (Is-Playing $me) }
+    Get-Part $me "Code ???? ????" | Out-Null
+    Check "there's nothing to skip yet" (-not (Find-Part $me "Skip intro"))
+    Press $me "Copy link"
+    Start-Sleep 1
+    $script:friend = Open-App "Friend" "--join", (Get-Clipboard)
+    Wait-For "the friend watches too" 30 { (Read-Log $friend) -match $Jumped -and (Is-Playing $friend) -and (Is-Playing $me) }
+    Start-Sleep 4
+    Focus-App $me
+    Seek-To $me 22
+    Start-Sleep 4
+    Get-Part $me "Skip intro" | Out-Null
+    Picture "skip-intro"
+    Press $friend "Skip intro"
+    Start-Sleep 4
+    Check-Place $friend "The friend is past the opening" 79 95
+    Check "the button is gone" (-not (Find-Part $friend "Skip intro"))
+    Focus-App $me
+    Check-Place $me "And so am I" 79 98
+    Check "there's nothing to skip anymore" (-not (Find-Part $me "Skip intro"))
+  }
+
+  Part "The next episode by itself" {
+    Focus-App $me
+    Seek-To $me 142
+    Get-Part $me "Next episode in *" | Out-Null
+    Get-Part $me "Not now" | Out-Null
+    Picture "next-in"
+    Focus-App $friend
+    Check "a friend isn't asked" (-not (Find-Part $friend "Not now"))
+    Focus-App $me
+    ($after, $theirs) = (Log-Length $me), (Log-Length $friend)
+    Wait-For "the next episode starts" 30 { (Get-SkipEpisode) -eq 2 }
+    Wait-For "both watch it" 30 {
+      $mine = (Read-Log $me $after) -match $Jumped -and (Is-Playing $me)
+      $mine -and (Read-Log $friend $theirs) -match $Jumped -and (Is-Playing $friend)
+    }
+    Get-Part $me "Skip Show S01E02*" | Out-Null
+    Close-App $friend
+    Start-Sleep 4
+    # Nobody knows where this one's credits are, so it's at the end that it asks.
+    Seek-To $me 171
+    Start-Sleep 4
+    Check "it doesn't ask before the end" (-not (Find-Part $me "Not now"))
+    Get-Part $me "Next episode in *" 20 | Out-Null
+    Press $me "Not now"
+    Start-Sleep 14
+    Picture "stays"
+    Check "it stays with this one" ((Get-SkipEpisode) -eq 2 -and -not (Find-Part $me "Not now"))
     Close-App $me
   }
 } finally {

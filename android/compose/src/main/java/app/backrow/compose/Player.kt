@@ -115,6 +115,7 @@ fun Player(s: Movie, room: Room?, panels: Panels, stage: Stage) {
             appears(),
             fadesAway(),
         ) { Words("Loading…", 17, Ink.text, 500) }
+        SkipButtons(controls = showing, covered = tracksOpen, panels)
         if (room != null) PartyOver(room, panels, controls = showing)
         AnimatedVisibility(
             tracksOpen,

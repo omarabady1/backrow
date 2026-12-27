@@ -1,5 +1,5 @@
-// What check-features.ps1 uses instead of the internet, on this PC only: an addon with one show, its
-// videos, and a slow way to the room server. `node stand-in.mjs MOVIE SERVER_PORT`.
+// What check-features.ps1 uses instead of the internet, on this PC only: an addon with two shows,
+// their videos, where one's opening and credits are, and a slow way to the room server. `node stand-in.mjs MOVIE SERVER_PORT`.
 import { createReadStream, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { connect, createServer as listen } from "node:net";
@@ -13,9 +13,11 @@ const SLOW_PORT = 8792;
 const DELAY_MS = 800;
 const HERE = `http://127.0.0.1:${ADDON_PORT}`;
 const SHOW = { id: "check:1", type: "series", name: "Check Show" };
+/** The service with the parts to skip goes by IMDb ids, so this one has something like it. */
+const SKIP_SHOW = { id: "tt9000001", type: "series", name: "Skip Show" };
 
-const episode = (number, title, released) => ({
-  id: `${SHOW.id}:1:${number}`,
+const episode = (number, title, released, show = SHOW) => ({
+  id: `${show.id}:1:${number}`,
   season: 1,
   episode: number,
   title,
@@ -27,6 +29,24 @@ const episodes = [
   // Not out yet, so nothing offers it.
   episode(3, "Third", "2099-01-01"),
 ];
+const skipEpisodes = ["Opening", "Ending", "Last"].map((title, at) =>
+  episode(at + 1, title, `2020-02-0${at + 1}`, SKIP_SHOW),
+);
+
+/** Of the first episode only, as TheIntroDB says it. */
+function partsToSkip(asked) {
+  const [season, number] = ["season", "episode"].map((name) => asked.get(name));
+  if (asked.get("imdb_id") !== SKIP_SHOW.id || season !== "1" || number !== "1") return;
+  return {
+    tvdb_id: 1,
+    type: "tv",
+    season: 1,
+    episode: 1,
+    group_duration_ms: Number(asked.get("duration_ms")),
+    intro: [{ start_ms: 20_000, end_ms: 80_000 }],
+    credits: [{ start_ms: 140_000, end_ms: null }],
+  };
+}
 
 /** What a download is tried with: slow enough to pause it, and to watch it meanwhile. */
 const SLOW_QUALITY = "2160p";
@@ -48,13 +68,16 @@ function answer(path) {
       name: "Stand-in",
       description: "For checking BackRow",
       types: ["series"],
-      idPrefixes: ["check:"],
+      idPrefixes: ["check:", SKIP_SHOW.id],
       resources: ["catalog", "meta", "stream"],
       catalogs: [{ type: "series", id: "shows", name: "Check shows" }],
     };
   }
   const [, resource, , id] = path.replace(/\.json$/, "").split("/").map(decodeURIComponent);
-  if (resource === "catalog") return { metas: [SHOW] };
+  if (resource === "catalog") return { metas: [SHOW, SKIP_SHOW] };
+  if (resource === "meta" && id === SKIP_SHOW.id) {
+    return { meta: { ...SKIP_SHOW, videos: skipEpisodes } };
+  }
   if (resource === "meta") return { meta: { ...SHOW, videos: episodes } };
   if (resource === "stream") {
     return { streams: ["720p", "1080p", SLOW_QUALITY].map((quality) => stream(id, quality)) };
@@ -87,11 +110,11 @@ function video(request, response) {
 }
 
 createServer((request, response) => {
-  const { pathname } = new URL(request.url, HERE);
+  const { pathname, searchParams } = new URL(request.url, HERE);
   // The check reads here which episode was asked for.
   console.log(`${request.method} ${request.url} ${request.headers.range ?? ""}`);
   if (pathname.startsWith("/video/")) return video(request, response);
-  const json = answer(pathname);
+  const json = pathname === "/skips" ? partsToSkip(searchParams) : answer(pathname);
   response.writeHead(json ? 200 : 404, { "content-type": "application/json" });
   response.end(JSON.stringify(json ?? {}));
 }).listen(ADDON_PORT, "127.0.0.1");

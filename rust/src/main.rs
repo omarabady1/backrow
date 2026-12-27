@@ -44,6 +44,8 @@ mod server;
 mod settings_view;
 mod shell;
 mod show_picks;
+mod skips;
+mod skips_view;
 mod sound;
 mod subtitle_menu;
 mod subtitle_search;

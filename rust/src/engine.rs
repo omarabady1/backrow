@@ -383,6 +383,8 @@ pub struct Snapshot {
     pub time: f64,
     pub duration: f64,
     pub playing: bool,
+    /// It has played to its very end, and stands still there.
+    pub at_end: bool,
     pub tracks: Vec<Track>,
     pub sound: Sound,
     /// How far this copy is from where the room is, in seconds.
@@ -791,6 +793,7 @@ impl Worker {
             },
             _ => media.loaded && !media.paused,
         };
+        self.view.at_end = media.loaded && media.ended;
         self.view.download = self.torrents.as_ref().and_then(Torrents::progress);
         self.view.trying_link =
             matches!(self.link_for, Some(LinkFor::Playing { number: None, .. }));

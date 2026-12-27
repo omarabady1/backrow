@@ -223,7 +223,8 @@ def code_for_friends():
 
 def open_app():
     shell(f"am force-stop {package}")
-    print(shell(f"am start -W -n {activity} --es server http://127.0.0.1:{ports['room server']}"))
+    print(shell(f"am start -W -n {activity} --es server http://127.0.0.1:{ports['room server']}"
+                f" --es skips http://127.0.0.1:{ports['addon']}/skips"))
     time.sleep(12)
     if not shell(f"pidof {package}").strip():
         problems.append("the app closed by itself at the start")
@@ -528,6 +529,40 @@ def show():
     picture("17-another")
 
 
+def said_title(episode):
+    return any(episode in words for words, _ in nodes())
+
+
+def skips():
+    """Past the opening of an episode, and on to the next one by itself, which has nothing to skip."""
+    need("Shows")
+    scroll_to("Skip Show")
+    need("Skip Show")
+    time.sleep(3)
+    shell("input swipe 500 1700 500 900 400")
+    time.sleep(1)
+    need(r"1\. First")
+    need("A link")
+    need("I have the rights to share and watch this show")
+    need("Play")
+    expect("there's no way past the opening", at := find("Skip intro", 15))
+    picture("40-skip-intro")
+    if at:
+        shell(f"input tap {at[0]} {at[1]}")
+    # The credits are 8 seconds on, and the next episode 10 after that.
+    expect("the next episode isn't announced", find(r"Next episode in \d+.*", 15))
+    picture("41-next-in")
+    time.sleep(22)
+    expect("the next episode doesn't show", has_movie("42-next"))
+    tap_middle(2)
+    time.sleep(1)
+    expect("it isn't the next episode", said_title("S01E02"))
+    expect("there's something to skip where nothing is known",
+           not any(words == "Skip intro" for words, _ in nodes()))
+    shell("input keyevent BACK")
+    time.sleep(2)
+
+
 def settings():
     """The download that stayed, and where it is."""
     here = shell("ls -R /sdcard/Download/BackRow")
@@ -542,7 +577,7 @@ def settings():
 
 
 # Each from the start, so one that gets stuck doesn't keep the others from being tried.
-for part in (addon, quick, downloads, movie, show, settings, folder):
+for part in (addon, quick, downloads, movie, show, skips, settings, folder):
     open_app()
     try:
         part()
