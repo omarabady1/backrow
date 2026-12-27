@@ -511,8 +511,10 @@ try {
     # A second name counts, and this one is only a space.
     $script:friend = Open-App "Nameless" "--name", '" "'
     Press $friend "Join a party"
+    # The ticket folds out first, which takes a slow machine a while.
+    Start-Sleep 4
     Press $friend "Invite code"
-    Press-Key $friend $link
+    Press-Key $friend "^v"
     # The ticket has the link's code on it, not the link.
     Wait-For "the ticket shows the code $code" 10 { (Read-Field $friend "Invite code") -eq $code }
     Press $friend "Join them"
