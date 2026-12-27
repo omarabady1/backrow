@@ -174,14 +174,20 @@ fun FloatingWords(movie: Movie, party: PartyNow) {
     val download by Movies.download.collectAsState()
     // There are no controls for them to make room for.
     LaunchedEffect(Unit) { Subtitles.lift(0f) }
+    // The next episode starts by itself here too, or waits for a source to be chosen.
+    val offer by Skips.now.collectAsState()
+    val sources by Sources.now.collectAsState()
+    val next = (offer as? Offer.Next)?.seconds
     val room = party.room
     val line = when {
         party.closed != null -> "The party is over"
         !movie.isOpen -> if (room != null) "Waiting for the next movie" else "The movie is closed"
         movie.failed -> "This can't be played."
         !movie.loaded -> movie.finding ?: "Opening…"
+        sources != null -> sources?.button
         room?.waits != null -> room.waits.title
         room?.me?.ready == true -> "Waiting for the others"
+        next != null -> "Next episode in $next"
         !movie.playing -> room?.deed?.takeIf { room.hasCompany && it.lasts }?.line
         !movie.buffering -> null
         download?.waitsForWifi != null -> "Waiting for Wi-Fi"
