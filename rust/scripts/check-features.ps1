@@ -602,24 +602,27 @@ try {
   Part "My List" {
     $script:me = Open-App "Omar"
     Get-Part $me "Check Show" 30 | Out-Null
-    Check "there's no list yet" (-not (Find-Part $me "My List"))
+    Press $me "My List"
+    Get-Part $me "Nothing here yet*" | Out-Null
+    Press $me "Home"
     Press $me "Check Show"
     Press $me "Add to My List"
     Get-Part $me "Remove from My List" | Out-Null
     Start-Sleep 1
     Picture "my-list-button"
     Press $me "Back"
-    Get-Part $me "My List" | Out-Null
+    Start-Sleep 2
+    Check "it isn't on Home" (-not (Find-Part $me "Remove Check Show from My List"))
     Close-App $me
     $script:me = Open-App "Omar"
-    Get-Part $me "My List" 30 | Out-Null
-    # The show is there once more, in the addon's own list, and the cross only in this one.
+    Press $me "My List" 30
     $box = (Get-Part $me "Remove Check Show from My List").Cached.BoundingRectangle
     [Check.Window]::SetCursorPos($box.X + 10, $box.Y + 60) | Out-Null
     Start-Sleep 1
     Picture "my-list"
     Press $me "Remove Check Show from My List"
-    Wait-For "the row goes with the last one" 5 { -not (Find-Part $me "My List") }
+    Get-Part $me "Nothing here yet*" | Out-Null
+    Press $me "Home"
     Press $me "Check Show"
     Get-Part $me "Add to My List" | Out-Null
     Close-App $me

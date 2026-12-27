@@ -1,11 +1,11 @@
-//! The movies and shows that were put aside for later, for a row on Home. Kept in my_list.json.
+//! The movies and shows that were put aside for later, for a screen of their own. Kept in my_list.json.
 
 use crate::addon_parse::Card;
 use crate::addons::write_whole;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// Newest first. It keeps what's shown of each, so the row is there before any addon answers.
+/// Newest first. It keeps what's shown of each, so it's there before any addon answers.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct MyList(Vec<Card>);
