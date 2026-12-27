@@ -564,6 +564,21 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_services_own_answer() {
+        // Shaped as for Attack on Titan, season 1, episode 5, in December 2026.
+        let json = r#"{"tvdb_id":267440,"type":"tv","season":1,"episode":5,
+            "group_duration_ms":1447000,
+            "intro":[{"start_ms":52000,"end_ms":144000,"confidence":0.85,"submission_count":9}],
+            "recap":[{"start_ms":0,"end_ms":0,"confidence":0.6,"submission_count":1}],
+            "credits":[{"start_ms":1341000,"end_ms":1431000,"confidence":0.9,"submission_count":9}],
+            "preview":[{"start_ms":1431000,"end_ms":null,"confidence":0.9,"submission_count":4}]}"#;
+        let parts = read(json.as_bytes(), 1447.0);
+        let kinds: Vec<Kind> = parts.iter().map(|part| part.kind).collect();
+        assert_eq!(kinds, [Kind::Intro, Kind::Credits, Kind::Preview]);
+        assert_eq!(tail(&parts, 1447.0), Some(1341.0));
+    }
+
+    #[test]
     fn offers_to_skip_while_a_part_plays() {
         let (mut skips, _folder) = skips(TIMES);
         let now = Instant::now();
