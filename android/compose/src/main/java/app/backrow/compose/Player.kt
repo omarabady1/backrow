@@ -88,6 +88,7 @@ fun Player(s: Movie, room: Room?, panels: Panels, stage: Stage) {
     Box(
         Modifier
             .fillMaxSize()
+            .pinchToFill()
             .clickable(remember { MutableInteractionSource() }, indication = null) {
                 // A touch shows the controls, and another puts them away.
                 if (tracksOpen) tracksOpen = false else controls = busy || !controls
@@ -314,6 +315,7 @@ private fun BoxScope.BottomBar(
             Spacer(Modifier.weight(1f))
             if (!narrow) DownloadWords()
             PauseDownload(touched)
+            FillButton(touched)
             RoundButton(Icon.TRACKS, "Subtitles", 48.dp, 24.dp, press = toggleTracks)
         }
     }

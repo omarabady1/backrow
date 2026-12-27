@@ -1,5 +1,6 @@
 package app.backrow.phone
 
+import android.app.Activity
 import android.content.Context
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -13,8 +14,13 @@ class MovieView(context: Context) : SurfaceView(context), SurfaceHolder.Callback
     override fun surfaceCreated(holder: SurfaceHolder) = Native.surface(holder.surface)
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        Native.surfaceSize(width, height)
+        tellSize(width, height)
         drawAgain()
+    }
+
+    private fun tellSize(width: Int, height: Int) {
+        val floats = (context as? Activity)?.isInPictureInPictureMode == true
+        Native.surfaceSize(width, height, floats)
     }
 
     /**
@@ -25,7 +31,7 @@ class MovieView(context: Context) : SurfaceView(context), SurfaceHolder.Callback
         for (after in REDRAWS_MS) {
             postDelayed({
                 val size = holder.surfaceFrame
-                if (holder.surface?.isValid == true) Native.surfaceSize(size.width(), size.height())
+                if (holder.surface?.isValid == true) tellSize(size.width(), size.height())
             }, after)
         }
     }

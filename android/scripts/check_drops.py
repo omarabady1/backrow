@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""What goes wrong in a party, on an emulator: lost connections, the app put away, bad invites.
+"""What goes wrong in a party, on an emulator: lost connections, the app put away and in its small
+window, bad invites.
 
 check_drops.py APK TOOLS PICTURES
 
@@ -290,10 +291,65 @@ if re.findall(r"playing=(\w+)", friend.said())[-1] != "true":
     tap("Play")
     friend.says(r"(here=2 playing=true)", 15, mark)
 
-step("the app is put away for longer than Android lets it run")
+step("the app is left, and the movie goes on in a small window")
 time.sleep(3)
 mark = friend.mark()
 shell("input keyevent HOME")
+box = phone.small_window()
+if not box:
+    wrong("there's no small window")
+time.sleep(6)
+phone.picture("12-small-window")
+if "playing=false" in friend.said()[mark:]:
+    wrong("the movie stopped for the friend when the app was left")
+if box:
+    print("WINDOW", box)
+    shape = (box[2] - box[0]) / (box[3] - box[1])
+    if abs(shape - 16 / 9) > 0.05:
+        wrong(f"the small window isn't of the movie's shape but {shape:.2f}")
+    middle_of = lambda box: f"input tap {(box[0] + box[2]) // 2} {(box[1] + box[3]) // 2}"
+    # The first touch brings Android's own buttons, and makes it larger.
+    shell(middle_of(box))
+    time.sleep(1.5)
+    phone.picture("12-its-button")
+    mark = friend.mark()
+    shell(middle_of(phone.small_window() or box))
+    friend.says(r"(playing=false)", 8, mark, "after a pause in the small window, the friend's app")
+    time.sleep(7)
+    phone.picture("12-window-paused")
+    # The friend presses play by now, and waits for this phone to.
+    shell(middle_of(phone.small_window() or box))
+    time.sleep(1.5)
+    phone.picture("12-its-play-button")
+    if "playing=true" not in friend.said()[mark:].split("playing=false", 1)[-1]:
+        shell(middle_of(phone.small_window() or box))
+    friend.says(r"playing=false[^$]*?(playing=true)", 15, mark, "after play in the small window, the friend's app")
+
+    step("the phone is locked with the small window open")
+    time.sleep(3)
+    mark = friend.mark()
+    shell("input keyevent SLEEP")
+    friend.says(r"(playing=false)", 8, mark, "with the phone locked, the friend's app")
+    shell("input keyevent WAKEUP; wm dismiss-keyguard")
+    time.sleep(3)
+    phone.picture("12-unlocked")
+    print(shell(f"am start -W -n {ACTIVITY}"))
+    time.sleep(4)
+    phone.picture("12-whole-again")
+    if phone.small_window(2):
+        wrong("the small window didn't become the whole one")
+    mark = friend.mark()
+    tap("Play")
+    friend.says(r"(here=2 playing=true)", 15, mark, "back from the small window, the friend's app")
+
+step("the small window is closed, for longer than Android lets the app run")
+time.sleep(3)
+shell("input keyevent HOME")
+phone.small_window()
+mark = friend.mark()
+if not phone.close_window():
+    phone.picture("12-not-closed")
+    wrong("the small window couldn't be closed")
 friend.says(r"(playing=false)", 8, mark, "with the app put away, the friend's app")
 time.sleep(75)
 if "playing=true" in friend.said()[mark:].split("playing=false", 1)[-1]:

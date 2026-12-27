@@ -16,6 +16,8 @@ import time
 from functools import partial
 from pathlib import Path
 
+from PIL import Image
+
 from emulator import ACTIVITY, PACKAGE, Phone, adb, shell
 
 which, apk, tools, pictures = sys.argv[1:]
@@ -272,7 +274,13 @@ def leaving():
     phone.tap("Play")
     time.sleep(3)
     shell("input keyevent HOME")
-    time.sleep(6)
+    if not phone.small_window():
+        phone.problems.append("it doesn't go on in a small window")
+    phone.picture("4-small-window")
+    if not phone.close_window():
+        phone.problems.append("the small window couldn't be closed")
+    phone.picture("4-closed")
+    time.sleep(4)
     open_app(4)
     phone.picture("4-came-back")
     controls()
@@ -313,6 +321,65 @@ def leaving():
     open_app(12)
     phone.picture("8-opened-again")
     phone.expect("what was playing can be carried on with", "Continue watching|Carry on.*")
+
+
+def filling():
+    """A movie that fills a wide screen, with its subtitles still there."""
+    def beside():
+        """How red it is where there's black beside a whole picture."""
+        picture = Image.open(phone.pictures / f"{name}.png").convert("RGB")
+        wide, tall = picture.size
+        return max(picture.getpixel((wide // 40, tall * part // 10))[0] for part in (4, 5, 6))
+
+    play("Ticket Check", "A link")
+    time.sleep(8)
+    controls()
+    name = "fill-1-whole"
+    phone.picture(name)
+    whole = beside()
+    phone.tap("Fill the screen")
+    time.sleep(2)
+    name = "fill-2-filled"
+    phone.picture(name)
+    filled = beside()
+    print("BESIDE", whole, filled)
+    if not whole < 20 < filled:
+        phone.problems.append(f"the movie doesn't fill the screen: {whole} and then {filled}")
+    phone.expect("there's no way back to the whole picture", "Show the whole picture")
+    # Each kind of the movie's own subtitles, which are at the bottom.
+    for i, row in enumerate(("Arabic · With styling", "English")):
+        controls()
+        phone.tap("Subtitles")
+        time.sleep(1)
+        phone.tap("In the file.*")
+        time.sleep(1)
+        phone.picture(f"fill-3-menu-{i}")
+        phone.tap(row)
+        time.sleep(1)
+        phone.back()
+        phone.tap("Play")
+        time.sleep(6)
+        phone.picture(f"fill-4-subtitles-{i}")
+
+    # It's for the next movies too.
+    controls()
+    phone.tap("Leave")
+    time.sleep(2)
+    close_app()
+    open_app()
+    play("Ticket Check", "A link")
+    time.sleep(8)
+    controls()
+    name = "fill-5-another-time"
+    phone.picture(name)
+    if beside() < 20:
+        phone.problems.append("the next movie doesn't fill the screen")
+    phone.tap("Show the whole picture")
+    time.sleep(2)
+    name = "fill-6-whole-again"
+    phone.picture(name)
+    if beside() > 20:
+        phone.problems.append("the whole picture doesn't come back")
 
 
 def starts():
@@ -473,7 +540,7 @@ open_app()
 BAD = ("Gone", "Not a video", "Silent", "Nobody has it")
 parts = {
     "pages": [partial(pages, name) for name in PHONES],
-    "away": [going_back, leaving, turning],
+    "away": [going_back, leaving, filling, turning],
     "trouble": [*(partial(bad_source, source) for source in BAD), offline],
     "motion": [motion],
     "starts": [starts],

@@ -4,7 +4,7 @@
 use crate::own_files::Picked;
 use crate::{App, Start};
 use jni::objects::{GlobalRef, JByteArray, JObject, JString, JValue};
-use jni::sys::jint;
+use jni::sys::{jboolean, jint};
 use jni::{JNIEnv, JavaVM};
 use std::ffi::c_void;
 use std::fmt::Write as _;
@@ -39,11 +39,19 @@ static DRAWING: LazyLock<Sender<Draw>> = LazyLock::new(|| {
 /// What Android says about the surface mpv draws on.
 enum Draw {
     On(GlobalRef),
-    Size(i32, i32),
+    Size(Size),
     /// The surface goes once this is answered.
     Off(Sender<()>),
     /// The app came, which can be after its surface.
     Started,
+}
+
+/// The surface's size, and whether it's the small window that floats over other apps.
+#[derive(Clone, Copy, PartialEq)]
+struct Size {
+    width: i32,
+    height: i32,
+    floats: bool,
 }
 
 /// Where mpv draws. It has a thread of its own, because mpv answers only between two steps of its
@@ -51,7 +59,7 @@ enum Draw {
 #[derive(Default)]
 struct Drawing {
     surface: Option<GlobalRef>,
-    size: Option<(i32, i32)>,
+    size: Option<Size>,
     /// mpv has the surface.
     shown: bool,
     nudged: bool,
@@ -68,7 +76,7 @@ impl Drawing {
                     self.size = None;
                     self.show();
                 }
-                Draw::Size(width, height) => self.fit((width, height)),
+                Draw::Size(size) => self.fit(size),
                 Draw::Off(done) => {
                     self.hide();
                     self.surface = None;
@@ -106,7 +114,7 @@ impl Drawing {
         self.shown = false;
     }
 
-    fn fit(&mut self, size: (i32, i32)) {
+    fn fit(&mut self, size: Size) {
         let again = self.size.replace(size) == Some(size);
         let Some(app) = app().filter(|_| self.shown) else {
             return;
@@ -214,11 +222,15 @@ fn start() -> Result<App, String> {
     App::start(start, changed)
 }
 
-fn fit(app: &App, (width, height): (i32, i32)) {
+fn fit(app: &App, size: Size) {
+    let (width, height) = (size.width, size.height);
     app.set("android-surface-size", &format!("{width}x{height}"));
     // mpv makes subtitles as large as goes with the window's height. In a tall window they'd be too
-    // large for the picture, so there they go with that.
-    let (by_window, size) = if height > width {
+    // large for the picture, so there they go with that. In the small one they'd be too small to
+    // read.
+    let (by_window, size) = if size.floats {
+        ("yes", "66")
+    } else if height > width {
         ("no", "66")
     } else {
         ("yes", "44")
@@ -430,6 +442,13 @@ pub extern "system" fn Java_app_backrow_phone_Native_surfaceSize(
     _: JObject,
     width: jint,
     height: jint,
+    floats: jboolean,
 ) {
-    DRAWING.send(Draw::Size(width, height)).ok();
+    let floats = floats != 0;
+    let size = Size {
+        width,
+        height,
+        floats,
+    };
+    DRAWING.send(Draw::Size(size)).ok();
 }

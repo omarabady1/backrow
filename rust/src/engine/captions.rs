@@ -1268,8 +1268,8 @@ impl Worker {
         } else {
             100.0
         };
-        let place = place.min(100.0 - self.captions.lift * 100.0);
-        let margins = if look.position == Position::Bottom {
+        let place = self.place_filled(place.min(100.0 - self.captions.lift * 100.0));
+        let margins = if look.position == Position::Bottom || self.filled.is_some() {
             "yes"
         } else {
             "no"
