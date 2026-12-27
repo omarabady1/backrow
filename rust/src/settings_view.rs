@@ -233,8 +233,8 @@ fn episodes(ui: &Ui) -> El {
     block("episodes-block")
         .child(setting(
             "Skip buttons",
-            "To go past an intro, recap or credits. TheIntroDB is asked when they are for what you \
-             play, and knows many shows but not all.",
+            "A button past the intro, recap or credits. TheIntroDB says when they are, for many \
+             shows but not all.",
             Some(switch("Skip buttons", skip, turn_skip)),
         ))
         .child(

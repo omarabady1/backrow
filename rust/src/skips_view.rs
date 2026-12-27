@@ -71,16 +71,19 @@ pub fn corner(ui: &Ui, width: f32) -> Option<El> {
     if is_covered(ui) {
         return None;
     }
-    let what = match ui.skips.offer? {
+    let beside_panel = width - free_width(ui, width) + side_pad(width);
+    let (what, right) = match ui.skips.offer? {
         Offer::Skip { kind, fresh } => {
             if !fresh && !ui.controls {
                 return None;
             }
-            skip_button(kind)
+            // There's room for it under the chat, but not under the episodes.
+            let under = ui.browse.panel.is_none();
+            let right = if under { side_pad(width) } else { beside_panel };
+            (skip_button(kind), right)
         }
-        Offer::Next(seconds) => next_card(&next(ui)?.title, seconds),
+        Offer::Next(seconds) => (next_card(&next(ui)?.title, seconds), beside_panel),
     };
-    let right = width - free_width(ui, width) + side_pad(width);
     Some(
         row()
             .key("corner")
