@@ -9,7 +9,10 @@ data class Card(
     val name: String,
     val year: String?,
     val poster: String?,
-)
+) {
+    /** Its own among all titles: a movie and a show can have the same id. */
+    val key get() = "$kind/$id"
+}
 
 private fun JSONObject.card() = Card(
     kind = getString("kind"),
@@ -28,6 +31,8 @@ data class Home(
     /** What to say when there's nothing to browse. */
     val nothing: String? = null,
     val watching: List<Started> = emptyList(),
+    /** What was put aside for later. */
+    val myList: List<Card> = emptyList(),
     val featured: Featured? = null,
     val rows: List<Row> = emptyList(),
     /** An earlier party's movie, to be sure about the rights to before it's started again. */
@@ -76,6 +81,8 @@ data class Title(
     /** The details are here. */
     val ready: Boolean,
     val problem: String?,
+    /** It's on My List. */
+    val listed: Boolean,
     /** "Play S1 E2" */
     val play: String,
     /** "Download S1 E2" */
@@ -148,6 +155,7 @@ object Browse {
                     part = if (it.isNull("part")) null else it.getDouble("part").toFloat(),
                 )
             },
+            myList = json.list("my_list", Card::key) { it.card() },
             featured = json.optJSONObject("featured")?.let {
                 Featured(
                     it.getJSONObject("card").card(),
@@ -191,6 +199,7 @@ object Browse {
                 cast = it.words("cast"),
                 ready = it.getBoolean("ready"),
                 problem = it.text("problem"),
+                listed = it.getBoolean("listed"),
                 play = it.getString("play"),
                 download = it.getString("download"),
                 next = it.getString("next"),
@@ -259,6 +268,9 @@ object Browse {
 
     /** The same, to have it on the phone. */
     fun download(episode: String? = null) = send("download", "episode" to episode)
+
+    /** Puts the open title on My List, or takes it off. */
+    fun list(on: Boolean) = send("list", "on" to on)
     fun carryOn(key: String) = send("carryOn", "key" to key)
     fun forget(key: String) = send("forget", "key" to key)
     fun answer(yes: Boolean) = send("answer", "yes" to yes)

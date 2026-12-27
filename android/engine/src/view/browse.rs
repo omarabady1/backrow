@@ -49,6 +49,7 @@ pub struct Home<'a> {
     /// What to say when there's nothing to browse.
     nothing: Option<&'static str>,
     watching: Vec<Started>,
+    my_list: Vec<Card<'a>>,
     featured: Option<Featured<'a>>,
     rows: Vec<Row<'a>>,
     question: Option<Asks<'a>>,
@@ -96,6 +97,7 @@ pub fn home(app: &Glue) -> Home<'_> {
     let failed = browse.lists.as_ref().map_or(&[][..], |lists| &lists.failed);
     let nothing = browse.lists.is_some() && browse.rows.is_empty() && failed.is_empty();
     let watching = browse.watching.all().iter();
+    let my_list = browse.my_list.all().iter();
     Home {
         category: browse.category.name(),
         loading: browse.lists.is_none(),
@@ -104,6 +106,10 @@ pub fn home(app: &Glue) -> Home<'_> {
         watching: watching
             .filter(|_| browse.category == Category::Home)
             .filter_map(|watched| Some(started(app, watched, watched.offer()?)))
+            .collect(),
+        my_list: my_list
+            .filter(|_| browse.category == Category::Home)
+            .map(Into::into)
             .collect(),
         featured: browse.featured().map(|card| Featured {
             card: card.into(),
@@ -236,6 +242,8 @@ pub struct Title {
     /// The details are here.
     ready: bool,
     problem: Option<String>,
+    /// It's on My List.
+    listed: bool,
     /// "Play S1 E2"
     play: String,
     /// "Download S1 E2"
@@ -318,6 +326,7 @@ pub fn title(app: &Glue) -> Option<Title> {
         None => what.into(),
     };
     Some(Title {
+        listed: browse.is_listed(),
         play: named("Play"),
         download: named("Download"),
         next: next.map_or(&card.id, |episode| &episode.id).clone(),
@@ -412,6 +421,10 @@ pub enum Command {
     Download {
         episode: Option<String>,
     },
+    /// Puts the open title on My List, or takes it off.
+    List {
+        on: bool,
+    },
     CarryOn {
         key: String,
     },
@@ -437,7 +450,7 @@ fn known(browse: &Browse, kind: &str, id: &str) -> Option<parse::Card> {
     let on_shelves = browse.shelves.values().flat_map(|shelf| &shelf.titles);
     let found = browse.found.1.iter().flat_map(|found| &found.groups);
     let found = found.flat_map(|(_, titles)| titles);
-    let mut all = on_shelves.chain(found);
+    let mut all = on_shelves.chain(found).chain(browse.my_list.all());
     all.find(|card| card.kind == kind && card.id == id).cloned()
 }
 
@@ -560,6 +573,7 @@ pub fn take(app: &mut Glue, command: Command) {
                 app.choose_download(watch);
             }
         }
+        Command::List { on } => app.browse.list_open(on),
         Command::CarryOn { key } => app.carry_on(&key),
         Command::Forget { key } => app.browse.forget_watching(&key),
         Command::Answer { yes } => app.answer(yes),

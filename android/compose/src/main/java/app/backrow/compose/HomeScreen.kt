@@ -65,7 +65,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 
 private val Categories = listOf("Home", "Movies", "Shows", "Anime")
-private val PosterWide = 118.dp
+val PosterWide = 118.dp
 
 /** The first screen: what to carry on with, and the addons' lists. */
 @Composable
@@ -95,6 +95,9 @@ private fun Lists(home: Home, movie: Movie, list: LazyListState, openAddons: () 
         }
         if (home.watching.isNotEmpty()) {
             item("watching", "watching") { Box(softly()) { Watching(home.watching) } }
+        }
+        if (home.myList.isNotEmpty()) {
+            item("my-list", "my-list") { Box(softly()) { MyListRow(home.myList) } }
         }
         items(home.rows, { it.key }, { "row" }) { Box(softly()) { Shelf(it) } }
         when {
@@ -201,7 +204,7 @@ fun Backdrop(address: String?, modifier: Modifier) = Box(modifier.fillMaxWidth()
 }
 
 @Composable
-private fun Heading(line: String, about: String? = null) = Row(
+fun Heading(line: String, about: String? = null) = Row(
     Modifier.padding(Edge, 10.dp),
     Arrangement.spacedBy(10.dp),
     Alignment.CenterVertically,

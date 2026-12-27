@@ -53,6 +53,9 @@ mod movie_index;
 #[path = "../../../rust/src/mpv.rs"]
 mod mpv;
 #[allow(dead_code)]
+#[path = "../../../rust/src/my_list.rs"]
+mod my_list;
+#[allow(dead_code)]
 #[path = "../../../rust/src/others.rs"]
 mod others;
 #[allow(dead_code)]
