@@ -94,6 +94,8 @@ data class SubtitleLists(
     val onTime: Boolean = true,
     val matches: Boolean = true,
     val timed: String? = null,
+    /** Its lines can be pressed as they're heard. */
+    val canPress: Boolean = false,
     val look: SubtitleLook = SubtitleLook("medium", "bottom", "none"),
 )
 
@@ -111,6 +113,12 @@ object Subtitles {
     fun add(path: String) = area.send("add", "path" to path)
     fun shift(steps: Int) = area.send("shift", "steps" to steps)
     fun onTime() = area.send("onTime")
+
+    /** Whether the lines to press are on screen. */
+    fun list(open: Boolean) = area.send("list", "open" to open)
+
+    /** This is said right now. */
+    fun hear(line: SubtitleLine) = area.send("hear", "line" to line.own)
     fun match(on: Boolean) = area.send("match", "on" to on)
     fun lift(part: Float) = area.send("lift", "part" to part.toDouble())
     fun look(look: SubtitleLook) = area.send(
@@ -131,6 +139,7 @@ object Subtitles {
             onTime = getBoolean("on_time"),
             matches = getBoolean("matches"),
             timed = text("timed"),
+            canPress = getBoolean("can_press"),
             look = getJSONObject("look").run {
                 SubtitleLook(getString("size"), getString("position"), getString("background"))
             },
@@ -155,14 +164,18 @@ object Subtitles {
     )
 }
 
+/** The pages of the menu, each a step further than the one before it. */
+private enum class Page { LISTS, SETTINGS, LINES }
+
 /** What the movie has, what's online, their timing and look, beside the movie. */
 @Composable
 fun SubtitleMenu(addFile: () -> Unit, close: () -> Unit) {
     val menu by Subtitles.now.collectAsState()
     var tab by remember { mutableStateOf(menu.first) }
-    var settings by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf(Page.LISTS) }
     LaunchedEffect(Unit) { Subtitles.find() }
-    BackHandler { if (settings) settings = false else close() }
+    val back = { page = Page.entries[page.ordinal - 1] }
+    BackHandler { if (page == Page.LISTS) close() else back() }
     Column(
         Modifier
             .safeDrawingPadding()
@@ -175,30 +188,45 @@ fun SubtitleMenu(addFile: () -> Unit, close: () -> Unit) {
             .solid()
             .padding(12.dp),
     ) {
-        AnimatedContent(settings, transitionSpec = { turns(targetState) }, label = "page") { look ->
+        AnimatedContent(page, transitionSpec = { turns(targetState > initialState) }, label = "page") {
             Column(Modifier.fillMaxSize()) {
-                if (look) {
-                    MenuHead("Timing and look", close, back = { settings = false })
-                    Problem(menu)
-                    Settings(menu)
-                } else {
-                    MenuHead("Subtitles", close) { small ->
-                        Comes(Unit.takeIf { menu.on }, enter = appears(), exit = fadesAway()) {
-                            QuietButton("Turn off", Subtitles::turnOff)
+                when (it) {
+                    Page.LISTS -> {
+                        MenuHead("Subtitles", close) { small ->
+                            Comes(Unit.takeIf { menu.on }, enter = appears(), exit = fadesAway()) {
+                                QuietButton("Turn off", Subtitles::turnOff)
+                            }
+                            val look = { page = Page.SETTINGS }
+                            if (small) {
+                                RoundButton(Icon.SETTINGS, "Timing and look", 44.dp, 20.dp, press = look)
+                            } else {
+                                QuietButton("Timing and look", look)
+                            }
                         }
-                        val look = { settings = true }
-                        if (small) {
-                            RoundButton(Icon.SETTINGS, "Timing and look", 44.dp, 20.dp, press = look)
-                        } else {
-                            QuietButton("Timing and look", look)
-                        }
+                        Problem(menu)
+                        Lists(menu, tab, { tab = it }, addFile)
                     }
-                    Problem(menu)
-                    Lists(menu, tab, { tab = it }, addFile)
+                    Page.SETTINGS -> {
+                        MenuHead("Timing and look", close, back)
+                        Problem(menu)
+                        Settings(menu) { page = Page.LINES }
+                    }
+                    Page.LINES -> {
+                        MenuHead("Press the line you hear", close, back) { PauseButton() }
+                        LinesPage(menu)
+                    }
                 }
             }
         }
     }
+}
+
+/** The player's own is behind the menu, and a line is easier to find while the movie waits. */
+@Composable
+private fun PauseButton() {
+    val movie by Movies.now.collectAsState()
+    val (label, icon) = if (movie.playing) "Pause" to Icon.PAUSE else "Play" to Icon.PLAY
+    RoundButton(icon, label, 44.dp, 20.dp, filled = true, press = Movies::togglePlay)
 }
 
 /** Narrower than this, at the usual size of letters, the head has no room for all its words. */
@@ -327,29 +355,11 @@ private fun ChoiceRow(row: SubtitleRow, modifier: Modifier) = Row(
 }
 
 @Composable
-private fun Settings(menu: SubtitleLists) = Column(
+private fun Settings(menu: SubtitleLists, pressLines: () -> Unit) = Column(
     Modifier.verticalScroll(rememberScrollState()),
     Arrangement.spacedBy(8.dp),
 ) {
-    Setting("Timing") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            StepButton(Icon.MINUS, "Show subtitles earlier") { Subtitles.shift(-1) }
-            Box(
-                Modifier
-                    .width((112 * LocalDensity.current.fontScale).dp)
-                    .height(48.dp)
-                    .clip(Corner)
-                    .clickable(
-                        enabled = !menu.onTime,
-                        onClickLabel = "Back to on time",
-                        role = Role.Button,
-                        onClick = Subtitles::onTime,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) { Words(menu.offset, 14, Ink.text, 500) }
-            StepButton(Icon.PLUS, "Show subtitles later") { Subtitles.shift(1) }
-        }
-    }
+    TimingSetting(menu)
     Setting("Match the movie") {
         OnOff(
             menu.matches,
@@ -358,6 +368,9 @@ private fun Settings(menu: SubtitleLists) = Column(
         )
     }
     Comes(menu.timed, enter = opens(), exit = closes()) { Words(it, 13) }
+    Comes(Unit.takeIf { menu.canPress }, enter = opens(), exit = closes()) {
+        Setting("Still off?") { QuietButton("Press the line you hear", pressLines) }
+    }
     val look = menu.look
     LookSetting("Size", look.size, "small" to "Small", "medium" to "Medium", "large" to "Large") {
         Subtitles.look(look.copy(size = it))
@@ -371,6 +384,27 @@ private fun Settings(menu: SubtitleLists) = Column(
     ) { Subtitles.look(look.copy(position = it)) }
     LookSetting("Background", look.background, "none" to "Outline", "box" to "Box") {
         Subtitles.look(look.copy(background = it))
+    }
+}
+
+@Composable
+fun TimingSetting(menu: SubtitleLists) = Setting("Timing") {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        StepButton(Icon.MINUS, "Show subtitles earlier") { Subtitles.shift(-1) }
+        Box(
+            Modifier
+                .width((112 * LocalDensity.current.fontScale).dp)
+                .height(48.dp)
+                .clip(Corner)
+                .clickable(
+                    enabled = !menu.onTime,
+                    onClickLabel = "Back to on time",
+                    role = Role.Button,
+                    onClick = Subtitles::onTime,
+                ),
+            contentAlignment = Alignment.Center,
+        ) { Words(menu.offset, 14, Ink.text, 500) }
+        StepButton(Icon.PLUS, "Show subtitles later") { Subtitles.shift(1) }
     }
 }
 

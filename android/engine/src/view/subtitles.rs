@@ -5,6 +5,7 @@ use crate::app::Glue;
 use crate::engine::{self, Search, Showing, Snapshot, Track, is_same};
 use crate::subtitle_menu::{self as menu, Line};
 use crate::subtitles::{Choice, Language, Look, OFFSET_STEP_SEC, offset_name};
+use crate::sync::format_time;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -29,6 +30,14 @@ pub enum Command {
         steps: i32,
     },
     OnTime,
+    /// The lines to press are on screen, or not anymore.
+    List {
+        open: bool,
+    },
+    /// This one is said right now.
+    Hear {
+        line: f64,
+    },
     Look {
         look: Look,
     },
@@ -54,6 +63,8 @@ impl From<Command> for engine::Command {
                 engine::Command::ShiftSubtitles(f64::from(steps) * OFFSET_STEP_SEC)
             }
             Command::OnTime => engine::Command::SetSubtitleOffset(0.0),
+            Command::List { open } => engine::Command::ListLines(open),
+            Command::Hear { line } => engine::Command::HearLine(line),
             Command::Look { look } => engine::Command::SubtitleLook(look),
             Command::Match { on } => engine::Command::TimeSubtitles(on),
             Command::Lift { part } => engine::Command::LiftSubtitles(part),
@@ -74,7 +85,29 @@ pub struct View {
     /// They're timed to the movie by themselves, and how that went for these.
     matches: bool,
     timed: Option<&'static str>,
+    /// Its lines can be pressed as they're heard.
+    can_press: bool,
     look: Look,
+}
+
+/// The lines to press, while they're on screen.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Lines {
+    all: Vec<Said>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct Said {
+    /// Tells it from the others, and comes back when it's pressed.
+    own: f64,
+    at: String,
+    text: String,
+}
+
+/// Which of them the movie is at. It's apart, since the lines are many and this changes often.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SaidNow {
+    line: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -199,6 +232,22 @@ pub fn flash(app: &Glue) -> Option<Flash> {
     })
 }
 
+pub fn lines(app: &Glue) -> Option<Lines> {
+    let subtitles = &app.s.subtitles;
+    let offset = subtitles.movie.offset_sec;
+    let all = subtitles.lines.iter().map(|line| Said {
+        own: line.own,
+        at: format_time(line.at + offset),
+        text: line.text.clone(),
+    });
+    let all: Vec<Said> = all.collect();
+    (!all.is_empty()).then_some(Lines { all })
+}
+
+pub fn said_now(app: &Glue) -> Option<SaidNow> {
+    menu::line_now(&app.s).map(|line| SaidNow { line })
+}
+
 pub fn take(app: &mut Glue, command: Command) {
     app.send(command.into());
 }
@@ -230,6 +279,7 @@ fn view(s: &Snapshot, title: Option<&str>) -> View {
         on_time: offset == 0.0,
         matches: subtitles.times,
         timed: menu::how_timed(subtitles.timed),
+        can_press: menu::has_lines(s),
         look: subtitles.look,
     }
 }
@@ -285,6 +335,8 @@ mod tests {
             r#"{"do":"pick","choice":{"kind":"off"}}"#,
             r#"{"do":"shift","steps":-2}"#,
             r#"{"do":"onTime"}"#,
+            r#"{"do":"list","open":true}"#,
+            r#"{"do":"hear","line":1101.881}"#,
             r#"{"do":"match","on":false}"#,
             r#"{"do":"lift","part":0.25}"#,
             look,
