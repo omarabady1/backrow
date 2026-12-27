@@ -1015,8 +1015,6 @@ pub const SEARCH: &str = "Search";
 pub const TITLE: &str = "Title";
 /// The row on Home of what was started.
 pub const WATCHING: &str = "Continue watching";
-/// The one of what was put aside for later.
-pub const MY_LIST: &str = "My List";
 
 impl Default for Shelf {
     fn default() -> Shelf {

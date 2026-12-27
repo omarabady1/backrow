@@ -8,13 +8,6 @@ use crate::playing::Watch;
 use crate::watching::{Offer, Watched};
 use serde::{Deserialize, Serialize};
 
-const CATEGORIES: [Category; 4] = [
-    Category::Home,
-    Category::Movies,
-    Category::Shows,
-    Category::Anime,
-];
-
 /// A title as a list shows it.
 #[derive(Serialize)]
 pub struct Card<'a> {
@@ -95,22 +88,26 @@ pub fn home(app: &Glue) -> Home<'_> {
     let first = browse.rows.first().map(|row| &row.addon_id);
     let several = browse.rows.iter().any(|row| Some(&row.addon_id) != first);
     let failed = browse.lists.as_ref().map_or(&[][..], |lists| &lists.failed);
-    let nothing = browse.lists.is_some() && browse.rows.is_empty() && failed.is_empty();
+    let is_my_list = browse.category == Category::MyList;
+    let (loading, failed, nothing) = if is_my_list {
+        // No addon has a say in it.
+        (false, &[][..], browse.my_list.all().is_empty())
+    } else {
+        let nothing = browse.lists.is_some() && browse.rows.is_empty() && failed.is_empty();
+        (browse.lists.is_none(), failed, nothing)
+    };
     let watching = browse.watching.all().iter();
     let my_list = browse.my_list.all().iter();
     Home {
         category: browse.category.name(),
-        loading: browse.lists.is_none(),
+        loading,
         failed,
         nothing: nothing.then(|| browse.category.none()),
         watching: watching
             .filter(|_| browse.category == Category::Home)
             .filter_map(|watched| Some(started(app, watched, watched.offer()?)))
             .collect(),
-        my_list: my_list
-            .filter(|_| browse.category == Category::Home)
-            .map(Into::into)
-            .collect(),
+        my_list: my_list.filter(|_| is_my_list).map(Into::into).collect(),
         featured: browse.featured().map(|card| Featured {
             card: card.into(),
             background: card.background.as_deref(),
@@ -523,7 +520,7 @@ pub fn take(app: &mut Glue, command: Command) {
     };
     match command {
         Command::Show { category } => {
-            let mut all = CATEGORIES.into_iter();
+            let mut all = Category::ALL.into_iter();
             if let Some(category) = all.find(|known| known.name() == category) {
                 app.show(category);
             }

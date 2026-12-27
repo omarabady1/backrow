@@ -1,13 +1,12 @@
-//! My List: the button on a title's page that puts it there, and the row on Home.
+//! My List: the button on a title's page that puts it there, and the screen with all of them.
 
 use crate::addon_parse::Card;
-use crate::browse::{Browse, MY_LIST};
-use crate::browse_view::{BESIDE_SIGHT, GAP, PAD, POSTER, POSTER_TEXT, poster};
+use crate::browse::Browse;
+use crate::browse_view::{BAR, GAP, PAD, POSTER_TEXT, grid, note, poster};
+use crate::catalog::Category;
 use crate::ui::Ui;
 use crate::widgets::*;
-use rune::{El, Tx, col, el, row, text};
-
-const STRIP: &str = "my-list-strip";
+use rune::{El, GrowthSpec, col, el, row, text};
 
 /// Puts the open title on My List, or takes it off. The words stay as they are, so nothing beside it
 /// moves; a tick says that it's there.
@@ -30,95 +29,65 @@ pub fn list_button(browse: &Browse) -> El {
         .label(label)
         .help(label)
         .child(draw(path, 19.0, false, color))
-        .child(text(MY_LIST).font(style(14.5, 700.0)).color(color))
-        .on_press(move |ui: &mut Ui, tx: &mut Tx| {
-            ui.browse.list_open(!on);
-            if !on {
-                // It's the first in the row, which may be further along.
-                tx.scroll_to_instant(STRIP, 0.0, 0.0);
-            }
-        })
+        .child(
+            text(Category::MyList.name())
+                .font(style(14.5, 700.0))
+                .color(color),
+        )
+        .on_press(move |ui: &mut Ui| ui.browse.list_open(!on))
 }
 
-/// What was put aside for later. None when that's nothing.
-pub fn my_list(browse: &Browse, width: f32) -> Option<El> {
+/// The screen with what was put aside for later, newest first.
+pub fn my_list(browse: &Browse, width: f32) -> El {
+    let page = col().pt(BAR).pb(48.0);
     let titles = browse.my_list.all().len();
     if titles == 0 {
-        return None;
+        return page.child(note("nothing", Category::MyList.none(), None));
     }
-    let overflows = titles as f32 * (POSTER + GAP) - GAP > width - 2.0 * PAD;
-    let arrow = |path: &'static str, label: &'static str, by: f32| {
-        icon_button(path, label, false, move |ui: &mut Ui, tx: &mut Tx| {
-            let left = ui.browse.tops.get(MY_LIST).copied().unwrap_or_default();
-            tx.scroll_to(STRIP, (left + by * width).max(0.0), 0.0);
-        })
-    };
-    let head = row()
-        .w(width)
-        .px(PAD)
-        .pb(6.0)
-        .center_y()
-        .child(loud(MY_LIST, 34.0))
-        .child(el().grow(1.0))
-        .children(overflows.then(|| {
-            row()
-                .gap(6.0)
-                .child(arrow(icon::LEFT, "Scroll My List back", -0.85))
-                .child(arrow(icon::RIGHT, "Scroll My List on", 0.85))
-        }));
-    let posters = row()
-        .key("listed")
-        .h_full()
-        .gap(GAP)
-        .virtual_cols(
-            titles,
-            POSTER,
-            |ui: &Ui, i| match ui.browse.my_list.all().get(i) {
-                Some(card) => format!("{}|{}", card.kind, card.id).into(),
+    let (columns, each) = grid(width - 2.0 * PAD);
+    let posters = col()
+        .key(format!("grid-{columns}"))
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            titles.div_ceil(columns),
+            each * 1.5 + POSTER_TEXT + 22.0,
+            move |ui: &Ui, i| match ui.browse.my_list.all().get(i * columns) {
+                Some(card) => key(card).into(),
                 None => i.to_string().into(),
             },
-            |ui: &Ui, i| {
-                let card = ui.browse.my_list.all().get(i);
-                card.map_or_else(el, |card| listed(ui, card))
+            move |ui: &Ui, i| {
+                let line = ui.browse.my_list.all().chunks(columns).nth(i);
+                let line = line.unwrap_or_default().iter();
+                row()
+                    .gap(GAP)
+                    .pb(22.0)
+                    .children(line.map(|card| listed(ui, card, each)))
             },
-        )
-        .virtual_overscan(BESIDE_SIGHT, BESIDE_SIGHT / 2.0);
-    let strip = row()
-        .key(STRIP)
-        .size(width, POSTER * 1.5 + POSTER_TEXT)
-        .px(PAD)
-        .scroll_x()
-        .child(posters)
-        // It comes back where it was, as after a movie.
-        .on_mount(|ui: &mut Ui, tx: &mut Tx| {
-            let left = ui.browse.tops.get(MY_LIST).copied().unwrap_or_default();
-            if left > 0.0 {
-                tx.scroll_to_instant(STRIP, left, 0.0);
-            }
-            tx.live_only();
-        })
-        .on_scroll_offset_state(|ui: &mut Ui, at, tx| {
-            ui.browse.tops.insert(MY_LIST, at.offset[0]);
-            tx.live_only();
-        });
-    Some(
+        );
+    page.child(
         col()
             .key("my-list")
-            .w(width)
+            .px(PAD)
             .pt(26.0)
-            .child(head)
-            .child(strip),
+            .gap(12.0)
+            .child(loud(Category::MyList.name(), 34.0))
+            .child(posters),
     )
 }
 
-/// A title in the row. Under the mouse it can be taken off there.
-fn listed(ui: &Ui, card: &Card) -> El {
+/// A movie and a show can have the same id.
+fn key(card: &Card) -> String {
+    format!("{}|{}", card.kind, card.id)
+}
+
+/// A title on the list. Under the mouse it can be taken off there.
+fn listed(ui: &Ui, card: &Card, width: f32) -> El {
     let gone = card.clone();
-    // Movies and shows can have the same ids.
-    let place = format!("{STRIP}/{}", card.kind);
-    el().w(POSTER)
+    let place = format!("my-list/{}", card.kind);
+    el().key(key(card))
+        .w(width)
         .hover_group()
-        .child(poster(ui, card, POSTER, &place))
+        .child(poster(ui, card, width, &place))
         .child(
             icon_button(
                 icon::CLOSE,
@@ -127,7 +96,7 @@ fn listed(ui: &Ui, card: &Card) -> El {
                 move |ui: &mut Ui| ui.browse.list(gone.clone(), false),
             )
             .label(format!("Remove {} from My List", card.name))
-            .absolute(POSTER - 40.0, 8.0)
+            .absolute(width - 40.0, 8.0)
             .size(32.0, 32.0)
             .fill(ink::page().alpha(0.72))
             .hover_fill(ink::page())

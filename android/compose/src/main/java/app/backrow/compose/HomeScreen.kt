@@ -64,8 +64,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 
-private val Categories = listOf("Home", "Movies", "Shows", "Anime")
-val PosterWide = 118.dp
+private val Categories = listOf("Home", "Movies", "Shows", "Anime", "My List")
+private val PosterWide = 118.dp
 
 /** The first screen: what to carry on with, and the addons' lists. */
 @Composable
@@ -73,14 +73,15 @@ fun HomeScreen(toTop: Flow<Unit>, openAddons: () -> Unit) {
     val home by Browse.home.collectAsState()
     val movie by Movies.now.collectAsState()
     BackHandler(home.category != "Home") { Browse.show("Home") }
-    // Each of the four stays where it was scrolled to.
+    // Each of them stays where it was scrolled to.
     val lists = Categories.associateWith { key(it) { rememberLazyListState() } }
     LaunchedEffect(toTop) { toTop.collectLatest { lists.getValue(Categories[0]).animateScrollToItem(0) } }
     Lists(home, movie, lists[home.category] ?: lists.getValue(Categories[0]), openAddons)
 }
 
 @Composable
-private fun Lists(home: Home, movie: Movie, list: LazyListState, openAddons: () -> Unit) {
+private fun Lists(home: Home, movie: Movie, list: LazyListState, openAddons: () -> Unit) = BoxWithConstraints {
+    val columns = columns(maxWidth)
     LazyColumn(
         Modifier
             .fillMaxSize()
@@ -96,8 +97,8 @@ private fun Lists(home: Home, movie: Movie, list: LazyListState, openAddons: () 
         if (home.watching.isNotEmpty()) {
             item("watching", "watching") { Box(softly()) { Watching(home.watching) } }
         }
-        if (home.myList.isNotEmpty()) {
-            item("my-list", "my-list") { Box(softly()) { MyListRow(home.myList) } }
+        itemsIndexed(home.myList.chunked(columns), { i, _ -> "my-list $i" }, { _, _ -> "my-list" }) { _, line ->
+            MyListLine(line, columns)
         }
         items(home.rows, { it.key }, { "row" }) { Box(softly()) { Shelf(it) } }
         when {
@@ -107,6 +108,7 @@ private fun Lists(home: Home, movie: Movie, list: LazyListState, openAddons: () 
                     Browse.again()
                 }
             }
+            home.nothing != null && home.category == "My List" -> item("nothing") { Note(home.nothing) }
             home.nothing != null -> item("nothing") {
                 Note(home.nothing.orEmpty(), button = "Open addons", press = openAddons)
             }
@@ -128,7 +130,7 @@ fun Note(
     if (button != null) Pill(button, Paint.Pink, press = press)
 }
 
-/** The name of the app, the four lists, and a title to begin with. */
+/** The name of the app, the lists, and a title to begin with. */
 @Composable
 private fun Top(home: Home) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     val featured = home.featured
@@ -141,7 +143,7 @@ private fun Top(home: Home) = BoxWithConstraints(Modifier.fillMaxWidth()) {
         wide -> 380.dp
         else -> 460.dp
     }
-    // Each of the four lists has its own, and they go over into each other.
+    // Each of the lists has its own, and they go over into each other.
     val turns: AnimatedContentTransitionScope<*>.() -> ContentTransform = {
         appears(TRAVELS) togetherWith fadesAway(TRAVELS) using null
     }
@@ -184,7 +186,8 @@ private fun Top(home: Home) = BoxWithConstraints(Modifier.fillMaxWidth()) {
 
 @Composable
 private fun Categories(home: Home, edge: PaddingValues) =
-    Choices(Categories, { it }, { it == home.category }, edge) { Browse.show(it) }
+    // As close as it takes for all of them to be in sight on most phones.
+    Choices(Categories, { it }, { it == home.category }, edge, 12.dp, 6.dp) { Browse.show(it) }
 
 /** A wide picture that goes over into the page. */
 @Composable
@@ -204,7 +207,7 @@ fun Backdrop(address: String?, modifier: Modifier) = Box(modifier.fillMaxWidth()
 }
 
 @Composable
-fun Heading(line: String, about: String? = null) = Row(
+private fun Heading(line: String, about: String? = null) = Row(
     Modifier.padding(Edge, 10.dp),
     Arrangement.spacedBy(10.dp),
     Alignment.CenterVertically,

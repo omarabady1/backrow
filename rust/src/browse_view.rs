@@ -32,8 +32,8 @@ pub const PAD: f32 = 28.0;
 pub const GAP: f32 = 14.0;
 /// How round posters and other pictures are.
 pub const PICTURE_ROUND: f32 = 4.0;
-const BAR: f32 = 68.0;
-pub const POSTER: f32 = 176.0;
+pub const BAR: f32 = 68.0;
+const POSTER: f32 = 176.0;
 /// The name and year under a poster.
 pub const POSTER_TEXT: f32 = 52.0;
 /// Rows load this far before they come on screen.
@@ -42,7 +42,7 @@ const AHEAD: f32 = 400.0;
 const SHELF: f32 = 26.0 + 43.0 + POSTER * 1.5 + POSTER_TEXT;
 /// How much of a long list is laid out on each side of what's in sight, in times that. The less, the
 /// quicker the window is drawn again.
-pub const BESIDE_SIGHT: f32 = 0.75;
+const BESIDE_SIGHT: f32 = 0.75;
 /// The page for joining a party.
 const JOIN: &str = "join";
 /// About how tall an episode is, with the space under it.
@@ -141,13 +141,18 @@ fn bar(ui: &Ui, width: f32) -> El {
     let browse = &ui.browse;
     let searching = !browse.query().is_empty();
     // The smallest window has just enough room.
-    let tight = width < 800.0;
+    let tight = width < 980.0;
+    let tightest = width < 820.0;
     let tab = |category: Category| {
         let on = browse.category == category && !searching && !ui.joining && ui.torn.is_none();
         let tab = row()
             .key(format!("tab-{}", category.name()))
             .h(44.0)
-            .px(if tight { 9.0 } else { 14.0 })
+            .px(match () {
+                _ if tightest => 7.0,
+                _ if tight => 9.0,
+                _ => 14.0,
+            })
             .center()
             .radius(ROUND);
         slot(tab, on.then(|| chosen("tabs", ROUND, ink::raised_hover())))
@@ -216,6 +221,7 @@ fn bar(ui: &Ui, width: f32) -> El {
             .grow(1.0),
         )
         .children((!browse.search.text.is_empty()).then_some(clear));
+    let join = if tightest { "Join" } else { "Join a party" };
     row()
         .key("browse-bar")
         // What's scrolled under it isn't there to press.
@@ -226,9 +232,9 @@ fn bar(ui: &Ui, width: f32) -> El {
         .px(if tight { 16.0 } else { PAD })
         .gap(if tight { 6.0 } else { 14.0 })
         .center_y()
-        .child(mark(ink::accent(), Color::srgb(0x8f4a4c), ink::text()))
+        .children((!tightest).then(|| mark(ink::accent(), Color::srgb(0x8f4a4c), ink::text())))
         .children(
-            (width >= 940.0).then(|| text("BackRow").font(style(20.0, 700.0)).color(ink::text())),
+            (width >= 1090.0).then(|| text("BackRow").font(style(20.0, 700.0)).color(ink::text())),
         )
         .child(row().gap(2.0).children(Category::ALL.map(tab)))
         .child(el().grow(1.0))
@@ -239,7 +245,9 @@ fn bar(ui: &Ui, width: f32) -> El {
                 .gap(8.0)
                 .center_y()
                 .child(
-                    button("Join a party", Paint::Pink, |ui: &mut Ui| ui.show_joining())
+                    button(join, Paint::Pink, |ui: &mut Ui| ui.show_joining())
+                        .key("join-party")
+                        .label("Join a party")
                         .h(44.0)
                         .px(if tight { 10.0 } else { 18.0 }),
                 )
@@ -314,6 +322,9 @@ pub fn note(key: &'static str, line: &str, action: Option<El>) -> El {
 
 fn category(ui: &Ui, width: f32, height: f32) -> El {
     let browse = &ui.browse;
+    if browse.category == Category::MyList {
+        return my_list(browse, width);
+    }
     let is_home = browse.category == Category::Home;
     let page = col()
         .pt(BAR)
@@ -323,8 +334,7 @@ fn category(ui: &Ui, width: f32, height: f32) -> El {
             browse
                 .featured()
                 .map(|card| featured(browse, card, width, height)),
-        )
-        .children(is_home.then(|| my_list(browse, width)).flatten());
+        );
     let again = || pill("Try again", false, |ui: &mut Ui| ui.browse.load_lists());
     let Some(lists) = &browse.lists else {
         return page.child(note("loading", "Loading…", None).enter_delay(0.4));
@@ -855,15 +865,20 @@ fn the_found(ui: &Ui, group: usize) -> &[Card] {
         .map_or(&[], |(_, titles)| titles)
 }
 
+/// How many posters go side by side in this much room, and how wide each is.
+pub fn grid(room: f32) -> (usize, f32) {
+    let columns = ((room + GAP) / (140.0 + GAP)).floor().max(1.0);
+    let each = ((room + GAP) / columns - GAP).floor();
+    (columns as usize, each)
+}
+
 fn search_results(browse: &Browse, width: f32) -> El {
     let page = col().pt(BAR).pb(48.0);
     let Some((query, Found { groups, failed })) = browse.results() else {
         return page.child(note("searching", "Searching…", None).enter_delay(0.3));
     };
     let room = width - 2.0 * PAD;
-    let columns = ((room + GAP) / (140.0 + GAP)).floor().max(1.0);
-    let each = ((room + GAP) / columns - GAP).floor();
-    let columns = columns as usize;
+    let (columns, each) = grid(room);
     let mut page = page.children(groups.iter().enumerate().map(|(group, (kind, titles))| {
         let lines = titles.len().div_ceil(columns);
         let grid = col()

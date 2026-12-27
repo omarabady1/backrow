@@ -3,21 +3,23 @@
 use crate::addon_parse::{Day, Episode};
 use crate::addons::Row;
 
-/// The browsing screens: everything, or one kind.
+/// The browsing screens: everything, one kind, or what was put aside for later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Category {
     Home,
     Movies,
     Shows,
     Anime,
+    MyList,
 }
 
 impl Category {
-    pub const ALL: [Category; 4] = [
+    pub const ALL: [Category; 5] = [
         Category::Home,
         Category::Movies,
         Category::Shows,
         Category::Anime,
+        Category::MyList,
     ];
 
     pub fn name(self) -> &'static str {
@@ -26,6 +28,7 @@ impl Category {
             Category::Movies => "Movies",
             Category::Shows => "Shows",
             Category::Anime => "Anime",
+            Category::MyList => "My List",
         }
     }
 
@@ -38,6 +41,9 @@ impl Category {
             Category::Movies => "None of your addons has movie lists.",
             Category::Shows => "None of your addons has show lists.",
             Category::Anime => "None of your addons has anime lists.",
+            Category::MyList => {
+                "Nothing here yet. Press My List on the page of a movie or show to keep it here for later."
+            }
         }
     }
 }
@@ -77,6 +83,7 @@ pub fn category_rows(rows: &[Row], category: Category) -> Vec<Row> {
     };
     let kind = match category {
         Category::Home => return rows.to_vec(),
+        Category::MyList => return Vec::new(),
         Category::Anime => {
             let own = rows.iter().filter(|row| is_anime_list(row)).cloned();
             let others = ["series", "movie"].into_iter().flat_map(|kind| {
