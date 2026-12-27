@@ -48,7 +48,9 @@ fun TitleScreen(title: Title, stage: Stage) = BoxWithConstraints(
         .background(Ink.page)
         .solid(),
 ) {
-    BackHandler { Browse.close() }
+    // After a movie both pages come back at once, and Back is for the one on top.
+    val covered by Downloads.isOpen.collectAsState()
+    BackHandler(!covered) { Browse.close() }
     val wide = maxWidth > 600.dp
     // A phone on its side: what it's about, and the way to play it, are there without scrolling.
     val short = maxHeight < SHORT

@@ -8,6 +8,7 @@
 use crate::addons::write_whole;
 use crate::sync::now_ms;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -95,6 +96,8 @@ pub struct Library {
     suggested: PathBuf,
     saved: Mutex<Saved>,
     changes: AtomicU64,
+    /// Those that are on their way out, which can take a moment.
+    deleting: Mutex<HashSet<String>>,
 }
 
 pub fn file(data: &Path) -> PathBuf {
@@ -162,6 +165,7 @@ impl Library {
             suggested,
             saved: Mutex::new(saved),
             changes: AtomicU64::new(0),
+            deleting: Mutex::default(),
         }
     }
 
@@ -211,8 +215,22 @@ impl Library {
     /// Newest first.
     pub fn downloads(&self) -> Vec<Download> {
         let mut all = self.lock().downloads.clone();
+        all.retain(|download| !self.is_deleting(&download.info_hash));
         all.reverse();
         all
+    }
+
+    pub fn is_deleting(&self, info_hash: &str) -> bool {
+        self.deleting.lock().unwrap().contains(info_hash)
+    }
+
+    pub fn set_deleting(&self, info_hash: &str, on: bool) {
+        let mut deleting = self.deleting.lock().unwrap();
+        if on {
+            deleting.insert(info_hash.into());
+        } else {
+            deleting.remove(info_hash);
+        }
     }
 
     pub fn download(&self, info_hash: &str) -> Option<Download> {
@@ -502,7 +520,11 @@ mod tests {
         library.sweep_at(u64::MAX);
         library.delete_movie("aa", 1, Some(&first)).unwrap();
         assert!(!first.exists() && second.exists());
+        // It's off the list before its files are gone.
+        library.set_deleting("aa", true);
+        assert!(library.downloads().is_empty());
         library.delete_movie("aa", 2, Some(&second)).unwrap();
+        library.set_deleting("aa", false);
         assert!(!dir.exists() && library.downloads().is_empty());
     }
 

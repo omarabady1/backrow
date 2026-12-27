@@ -258,8 +258,6 @@ pub struct Downloads {
     all: Vec<Entry>,
     /// Whether they may use the connection there is.
     allowed: bool,
-    /// Torrents with a movie that's being deleted. They start again after it.
-    deleting: Arc<Mutex<HashSet<String>>>,
     /// What went wrong with a deletion.
     not_deleted: Arc<Mutex<Option<String>>>,
     saved_at: Instant,
@@ -340,7 +338,6 @@ impl Downloads {
             all: items.into_iter().map(Entry::new).collect(),
             // The phone's app says so once it knows which connection it's on.
             allowed: !cfg!(target_os = "android"),
-            deleting: Arc::default(),
             not_deleted: Arc::default(),
             saved_at: Instant::now(),
             looked_at: None,
@@ -477,8 +474,8 @@ impl Downloads {
                 other.job = None;
             }
         }
-        self.deleting.lock().unwrap().insert(stored.clone());
-        let (library, deleting) = (self.library.clone(), self.deleting.clone());
+        self.library.set_deleting(&stored, true);
+        let library = self.library.clone();
         let (id, not_deleted) = (stored.clone(), self.not_deleted.clone());
         let file = entry.item.file();
         let path = entry.item.path.clone();
@@ -486,7 +483,7 @@ impl Downloads {
             if let Err(problem) = library.delete_movie(&id, file, path.as_deref()) {
                 *not_deleted.lock().unwrap() = Some(problem);
             }
-            deleting.lock().unwrap().remove(&id);
+            library.set_deleting(&id, false);
         };
         match torrents {
             Some(torrents) if entry.item.is_torrent() => torrents.end_job(&stored, delete),
@@ -614,7 +611,7 @@ impl Downloads {
     fn begin(&mut self, at: usize, torrents: Option<&Torrents>) {
         let entry = &mut self.all[at];
         let stored = entry.item.stored.clone();
-        if stored.is_some_and(|stored| self.deleting.lock().unwrap().contains(&stored)) {
+        if stored.is_some_and(|stored| self.library.is_deleting(&stored)) {
             return;
         }
         entry.doing = Doing::Looking;

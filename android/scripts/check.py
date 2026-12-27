@@ -376,6 +376,7 @@ def downloads():
     need("Delete it")
     time.sleep(3)
     expect("a deleted movie is still there", not saved())
+    expect("a deleted movie is still in the list", find("Nothing downloaded yet.*"))
     picture("37-deleted")
     shell("input keyevent BACK")
     time.sleep(2)
