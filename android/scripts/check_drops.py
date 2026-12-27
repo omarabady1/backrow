@@ -307,23 +307,24 @@ if box:
     shape = (box[2] - box[0]) / (box[3] - box[1])
     if abs(shape - 16 / 9) > 0.05:
         wrong(f"the small window isn't of the movie's shape but {shape:.2f}")
-    middle_of = lambda box: f"input tap {(box[0] + box[2]) // 2} {(box[1] + box[3]) // 2}"
-    # The first touch brings Android's own buttons, and makes it larger.
-    shell(middle_of(box))
-    time.sleep(1.5)
-    phone.picture("12-its-button")
+
+    def press_its_button(name):
+        """Its button is under the middle, which is the way back to the whole window."""
+        left, top, right, bottom = phone.small_window() or box
+        # The first touch brings Android's own buttons, which go again after a few seconds.
+        for down in (0.4, 0.8):
+            shell(f"input tap {(left + right) // 2} {int(top + (bottom - top) * down)}")
+            time.sleep(1)
+        phone.picture(name)
+
     mark = friend.mark()
-    shell(middle_of(phone.small_window() or box))
+    press_its_button("12-its-pause-button")
     friend.says(r"(playing=false)", 8, mark, "after a pause in the small window, the friend's app")
     time.sleep(7)
     phone.picture("12-window-paused")
     # The friend presses play by now, and waits for this phone to.
-    shell(middle_of(phone.small_window() or box))
-    time.sleep(1.5)
-    phone.picture("12-its-play-button")
-    if "playing=true" not in friend.said()[mark:].split("playing=false", 1)[-1]:
-        shell(middle_of(phone.small_window() or box))
-    friend.says(r"playing=false[^$]*?(playing=true)", 15, mark, "after play in the small window, the friend's app")
+    press_its_button("12-its-play-button")
+    friend.says(r"playing=false[\s\S]*?(playing=true)", 15, mark, "after play in the small window, the friend's app")
 
     step("the phone is locked with the small window open")
     time.sleep(3)

@@ -273,7 +273,7 @@ def leaving():
     # Leaving the app while it plays.
     phone.tap("Play")
     time.sleep(3)
-    shell("input keyevent HOME")
+    phone.film("4-leaving", lambda: shell("input keyevent HOME"), seconds=3)
     if not phone.small_window():
         phone.problems.append("it doesn't go on in a small window")
     phone.picture("4-small-window")
@@ -366,6 +366,8 @@ def filling():
     phone.tap("Leave")
     time.sleep(2)
     close_app()
+    # The movie turned it, and it stays that way.
+    usual()
     open_app()
     play("Ticket Check", "A link")
     time.sleep(8)
