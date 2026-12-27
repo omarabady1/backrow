@@ -21,7 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -37,6 +37,9 @@ private val SHAPES = 0.42..2.38
 
 /** As most movies are, until it's known. */
 private const val USUAL_SHAPE = 16.0 / 9
+
+/** Clear of the buttons Android draws at the corners, in the middle and at the bottom. */
+private val ABOVE = BiasAlignment(0f, -0.5f)
 
 /** What the small window has to know of the movie. */
 private data class Scene(
@@ -188,7 +191,7 @@ fun FloatingWords(movie: Movie, party: PartyNow) {
         else -> "Loading…"
     }
     val dark = if (movie.loaded) Color.Transparent else Color.Black
-    Box(Modifier.fillMaxSize().background(dark), Alignment.Center) {
+    Box(Modifier.fillMaxSize().background(dark), ABOVE) {
         if (line == null) return@Box
         Words(
             line,
