@@ -40,6 +40,7 @@ pub(crate) fn say_browsing(app: &Glue, told: &Said) {
     for (area, row) in browse::rows(app) {
         told.say(&area, &row);
     }
+    told.say("my_list", &browse::my_list(app));
     told.say("search", &browse::search(app));
     told.say("title", &browse::title(app));
     told.say("episodes", &browse::episodes(app));

@@ -14,12 +14,12 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 5] = [
+    /// The ones that show the addons' lists.
+    pub const ALL: [Category; 4] = [
         Category::Home,
         Category::Movies,
         Category::Shows,
         Category::Anime,
-        Category::MyList,
     ];
 
     pub fn name(self) -> &'static str {

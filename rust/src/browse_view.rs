@@ -143,8 +143,17 @@ fn bar(ui: &Ui, width: f32) -> El {
     // The smallest window has just enough room.
     let tight = width < 980.0;
     let tightest = width < 820.0;
+    let is_on = |category: Category| {
+        browse.category == category && !searching && !ui.joining && ui.torn.is_none()
+    };
+    let go = |ui: &mut Ui, tx: &mut Tx, category: Category| {
+        ui.joining = false;
+        ui.browse.show(category);
+        tx.scroll_to_instant(format!("page-{}", category.name()), 0.0, 0.0);
+    };
+    let on_my_list = is_on(Category::MyList);
     let tab = |category: Category| {
-        let on = browse.category == category && !searching && !ui.joining && ui.torn.is_none();
+        let on = is_on(category);
         let tab = row()
             .key(format!("tab-{}", category.name()))
             .h(44.0)
@@ -161,11 +170,7 @@ fn bar(ui: &Ui, width: f32) -> El {
                     .font(style(15.0, 600.0))
                     .color(ink::text()),
             )
-            .on_press(move |ui: &mut Ui, tx: &mut Tx| {
-                ui.joining = false;
-                ui.browse.show(category);
-                tx.scroll_to_instant(format!("page-{}", category.name()), 0.0, 0.0);
-            })
+            .on_press(move |ui: &mut Ui, tx: &mut Tx| go(ui, tx, category))
     };
     let clear = icon_button(
         icon::CLOSE,
@@ -250,6 +255,13 @@ fn bar(ui: &Ui, width: f32) -> El {
                         .label("Join a party")
                         .h(44.0)
                         .px(if tight { 10.0 } else { 18.0 }),
+                )
+                .child(
+                    pill("My List", on_my_list, move |ui: &mut Ui, tx: &mut Tx| {
+                        go(ui, tx, Category::MyList)
+                    })
+                    .h(44.0)
+                    .px(if tight { 10.0 } else { 16.0 }),
                 )
                 .child(
                     pill("Addons", false, |ui: &mut Ui| ui.browse.manage())
