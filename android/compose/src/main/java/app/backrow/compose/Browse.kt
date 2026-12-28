@@ -31,8 +31,6 @@ data class Home(
     /** What to say when there's nothing to browse. */
     val nothing: String? = null,
     val watching: List<Started> = emptyList(),
-    /** What was put aside for later. */
-    val myList: List<Card> = emptyList(),
     val featured: Featured? = null,
     val rows: List<Row> = emptyList(),
     /** An earlier party's movie, to be sure about the rights to before it's started again. */
@@ -54,6 +52,9 @@ data class Started(
     val wide: String?,
     val part: Float?,
 )
+
+/** What was put aside for later. */
+data class MyList(val titles: List<Card> = emptyList(), val nothing: String? = null)
 
 data class Titles(val titles: List<Card>, val failed: Boolean, val empty: Boolean)
 
@@ -155,7 +156,6 @@ object Browse {
                     part = if (it.isNull("part")) null else it.getDouble("part").toFloat(),
                 )
             },
-            myList = json.list("my_list", Card::key) { it.card() },
             featured = json.optJSONObject("featured")?.let {
                 Featured(
                     it.getJSONObject("card").card(),
@@ -168,6 +168,11 @@ object Browse {
             },
             startAgain = json.optJSONObject("question")?.getString("title"),
         )
+    }.now
+
+    val myList = Area("my_list") { json ->
+        if (json == null) return@Area MyList()
+        MyList(json.list("titles", Card::key) { it.card() }, json.text("nothing"))
     }.now
 
     /** Nothing while nothing is typed. */

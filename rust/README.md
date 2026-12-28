@@ -23,8 +23,8 @@ party on one PC.
   the same spot: in its party while that's open, and else in a new one. A show whose episode you
   finished offers the next one. The cross on a card takes it off the row. It shows once a minute has
   been watched, and goes when only the credits are left.
-- **My List:** the button on a title's page puts it aside for later, on a screen of its own
-  with the newest first. The same button, or the cross on its poster there, takes it off.
+- **My List:** the button on a title's page puts it aside for later, on a page of its own
+  with the newest first, behind My List beside Addons. The same button, or the cross on its poster there, takes it off.
 - **Watch:** Play on a title's page lists the sources your addons have for it. Or use a file on your
   PC. The source that's playing, or that you used last time, is marked and comes first. The arrow in
   the player's corner goes back to where you were, as do the mouse's back button and Alt+Left.

@@ -58,6 +58,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -65,10 +68,12 @@ import app.backrow.phone.MovieView
 import app.backrow.phone.Stage
 import kotlinx.coroutines.flow.MutableSharedFlow
 
-private enum class Tab(val label: String, val icon: String) {
+/** The words under a tab have to be short for all of them to fit. [says] is the whole of it. */
+private enum class Tab(val label: String, val icon: String, val says: String = label) {
     Home("Home", Icon.HOME),
     Search("Search", Icon.SEARCH),
-    Join("Join a party", Icon.PEOPLE),
+    MyList("My List", Icon.LIST),
+    Join("Join", Icon.PEOPLE, "Join a party"),
     Addons("Addons", Icon.ADDONS),
     Settings("Settings", Icon.SETTINGS),
 }
@@ -219,6 +224,7 @@ private fun Pages(tab: Tab, problem: String, stage: Stage, show: (Tab) -> Unit) 
                 tabs.SaveableStateProvider(it) {
                     when (it) {
                         Tab.Search -> SearchScreen(stage)
+                        Tab.MyList -> MyListScreen()
                         Tab.Settings -> SettingsScreen(stage.folder)
                         else -> HomeScreen(toTop, Addons::open)
                     }
@@ -274,12 +280,13 @@ private fun Tabs(now: Tab, pick: (Tab) -> Unit) = BoxWithConstraints(
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .selectable(tab == now, role = Role.Tab) { pick(tab) },
+                    .selectable(tab == now, role = Role.Tab) { pick(tab) }
+                    .semantics { contentDescription = tab.says },
                 Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                 Alignment.CenterHorizontally,
             ) {
                 Drawing(tab.icon, 24.dp, color)
-                Words(tab.label, size, color, 600, oneLine = true)
+                Words(tab.label, size, color, 600, Modifier.clearAndSetSemantics {}, oneLine = true)
             }
         }
     }

@@ -40,7 +40,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** What the browsing screens are made of. */
@@ -76,9 +75,6 @@ fun <T> Choices(
     label: (T) -> String,
     isOn: (T) -> Boolean,
     edge: PaddingValues = PaddingValues(0.dp),
-    /** On each side of the words, and between one and the next. */
-    beside: Dp = 16.dp,
-    between: Dp = 8.dp,
     pick: (T) -> Unit,
 ) {
     val at = all.indexOfFirst(isOn)
@@ -90,7 +86,7 @@ fun <T> Choices(
     LazyRow(
         state = list,
         contentPadding = edge,
-        horizontalArrangement = Arrangement.spacedBy(between),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.marks(list, at, Ink.raised, Ink.pink, Orientation.Horizontal),
     ) {
         itemsIndexed(all, { i, _ -> i }) { _, one ->
@@ -100,7 +96,7 @@ fun <T> Choices(
                     .height(44.dp)
                     .clip(Corner)
                     .selectable(on, role = Role.Tab) { pick(one) }
-                    .padding(horizontal = beside),
+                    .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center,
             ) { Words(label(one), 15, changing(if (on) Ink.page else Ink.text), 600) }
         }
